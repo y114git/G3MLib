@@ -69,6 +69,10 @@ public static class YySound
             sound.AudioID = data.EmbeddedAudio.Count;
             data.EmbeddedAudio.Add(audio);
         }
+        if (new FileInfo(audioPath).Length > int.MaxValue)
+        {
+            throw new InvalidDataException($"\"{Path.GetFileName(audioPath)}\" is larger than 2 GB, which a data file cannot hold.");
+        }
         audio.Data = File.ReadAllBytes(audioPath);
         return sound;
     }
