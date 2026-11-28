@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.8] - 2026-11-28
+
+### Fixed
+
+- Reading a `.yy` sound whose audio file is larger than 2 GB fails with a message that names the file instead of an out-of-memory error.
+
+### Changed
+
+- The package ships a symbols package with Source Link, so a debugger can step into G3MLib code.
+
 ## [1.1.7] - 2026-11-25
 
 ### Fixed
