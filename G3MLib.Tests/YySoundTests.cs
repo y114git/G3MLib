@@ -77,4 +77,17 @@ public sealed class YySoundTests : IDisposable
         using var data = Load("data-2026.win");
         Assert.Throws<NotSupportedException>(() => YySound.Read(WriteSource(1, "snd_test.wav", [1]), data));
     }
+
+    [Fact]
+    public void MissingAudioFileLeavesTheDataUnchanged()
+    {
+        using var data = Load("data-2022.win");
+        var yyPath = WriteSource(0, "snd_test.wav", [1]);
+        File.Delete(Path.Combine(Path.GetDirectoryName(yyPath)!, "snd_test.wav"));
+        var sounds = data.Sounds.Count;
+        var audio = data.EmbeddedAudio.Count;
+
+        Assert.Throws<FileNotFoundException>(() => YySound.Read(yyPath, data));
+        Assert.Equal((sounds, audio), (data.Sounds.Count, data.EmbeddedAudio.Count));
+    }
 }

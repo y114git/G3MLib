@@ -38,6 +38,15 @@ public static class YySound
         if (groupId != data.GetBuiltinSoundGroupID())
             throw new NotSupportedException($"Sound \"{name}\" is in audio group \"{groupName}\", which is stored in a separate file.");
 
+        // Read the audio before touching the data, so a missing or oversized file leaves the sound unchanged.
+        byte[]? audioBytes = null;
+        if (compression != Streamed && audioPath is not null)
+        {
+            if (new FileInfo(audioPath).Length > Array.MaxLength)
+                throw new InvalidDataException($"\"{Path.GetFileName(audioPath)}\" is larger than 2 GB, which a data file cannot hold.");
+            audioBytes = File.ReadAllBytes(audioPath);
+        }
+
         var sound = data.Sounds.ByName(name);
         if (sound is null)
         {
@@ -59,7 +68,7 @@ public static class YySound
             _ => GameMakerSound.AudioEntryFlags.IsEmbedded | GameMakerSound.AudioEntryFlags.Regular,
         };
 
-        if (compression == Streamed || audioPath is null)
+        if (audioBytes is null)
             return sound;
         var audio = sound.AudioFile;
         if (audio is null)
@@ -69,11 +78,7 @@ public static class YySound
             sound.AudioID = data.EmbeddedAudio.Count;
             data.EmbeddedAudio.Add(audio);
         }
-        if (new FileInfo(audioPath).Length > int.MaxValue)
-        {
-            throw new InvalidDataException($"\"{Path.GetFileName(audioPath)}\" is larger than 2 GB, which a data file cannot hold.");
-        }
-        audio.Data = File.ReadAllBytes(audioPath);
+        audio.Data = audioBytes;
         return sound;
     }
 
