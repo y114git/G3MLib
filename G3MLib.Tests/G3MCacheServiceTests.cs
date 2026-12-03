@@ -43,4 +43,28 @@ public sealed class G3MCacheServiceTests
             }
         }
     }
+
+    [Fact]
+    public void BuildInfoSnapshotHandlesNullVariablesAndNullRoomOrder()
+    {
+        var sourcePath = Path.GetTempFileName();
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            data.FORM.RemoveChunk("VARI");
+            data.GeneralInfo.RoomOrder = null;
+
+            var snapshot = G3MCacheService.BuildInfoSnapshot(sourcePath, data);
+
+            Assert.NotNull(snapshot);
+            Assert.Equal(0, snapshot.ResourceCounts["Variables"]);
+            Assert.Empty(snapshot.VariablesByInstanceType);
+            Assert.Empty(snapshot.RoomOrderPreview);
+            Assert.Equal(0, snapshot.RoomOrderCount);
+        }
+        finally
+        {
+            File.Delete(sourcePath);
+        }
+    }
 }

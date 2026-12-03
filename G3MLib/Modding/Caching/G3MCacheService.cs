@@ -267,9 +267,9 @@ public static class G3MCacheService
 			Version = GeneralInfoUtil.GetVersionDisplay(generalInfo),
 			GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(data),
 			ResourceCounts = counts,
-			VariablesByInstanceType = (from g in data.Variables?.GroupBy(v => v.InstanceType.ToString())
+			VariablesByInstanceType = (from g in (data.Variables ?? []).GroupBy(v => v.InstanceType.ToString())
 									   orderby g.Count() descending
-									   select g).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal) ?? [],
+									   select g).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal),
 			FirstFunction = (data.Functions == null || data.Functions.Count <= 0) ? null : data.Functions[0]?.Name?.Content
 		};
 		object lastFunction;
@@ -287,8 +287,8 @@ public static class G3MCacheService
 		obj.ChildCodeCount = (data.Code?.Count ?? 0) - topLevelCode;
 		obj.AudioGroups = data.AudioGroups?.Select(g => g?.Name?.Content ?? "?").ToList() ?? [];
 		obj.Extensions = data.Extensions?.Select(e => e?.Name?.Content ?? "?").ToList() ?? [];
-		obj.RoomOrderPreview = (from r in generalInfo?.RoomOrder?.Take(10)
-								select r?.Resource?.Name?.Content ?? "?").ToList() ?? [];
+		obj.RoomOrderPreview = (from r in (generalInfo?.RoomOrder ?? []).Take(10)
+								select r?.Resource?.Name?.Content ?? "?").ToList();
 		obj.RoomOrderCount = (generalInfo?.RoomOrder?.Count).GetValueOrDefault();
 		return obj;
 	}
