@@ -40,7 +40,11 @@ public static class PatchInputService
 			write(staged);
 			CommitDataFile(staged, destination);
 		}
-		finally { Directory.Delete(stagingDirectory, recursive: true); }
+		finally
+		{
+			try { DirectoryMover.Delete(stagingDirectory); }
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+		}
 	}
 
 	internal static void CommitDataFile(string stagedPath, string outputPath)
