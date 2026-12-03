@@ -1,0 +1,193 @@
+using G3MLib.DataFile;
+using G3MLib.DataFile.Models;
+using G3MLib.Modding.Caching;
+using G3MLib.Modding.Logging;
+using G3MLib.Modding.Merging;
+using G3MLib.Modding.Patching;
+
+namespace G3MLib.Tests;
+
+[Collection(nameof(ModdingCancellationTests))]
+public sealed class MergeServiceTests
+{
+    private static GameMakerData Read(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return GameMakerIO.Read(stream);
+    }
+
+    private static void Write(string path, GameMakerData data)
+    {
+        using var stream = File.Create(path);
+        GameMakerIO.Write(stream, data);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RawDataInputWithExternalAudioGroupDoesNotTreatUnchangedSoundsAsModified(bool sequential)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergesndhash-").FullName;
+        try
+        {
+            using (var group = GameMakerData.CreateNew2026LTS())
+            {
+                group.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = [1, 2, 3, 4] });
+                Write(Path.Combine(directory, "audiogroup1.dat"), group);
+            }
+
+            var original = Path.Combine(directory, "original.win");
+            uint baseWidth;
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                baseWidth = data.Rooms[0].Width;
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("music") });
+                data.Sounds.Add(new GameMakerSound
+                {
+                    Name = data.Strings.MakeString("snd_music"),
+                    Type = data.Strings.MakeString(".ogg"),
+                    GroupID = 1,
+                    AudioGroup = data.AudioGroups[1],
+                    AudioID = 0,
+                    Volume = 1.0f,
+                });
+                Write(original, data);
+            }
+
+            var soundMod = Path.Combine(directory, "sound_mod.win");
+            using (var data = Read(original))
+            {
+                data.Sounds.ByName("snd_music").Volume = 0.25f;
+                Write(soundMod, data);
+            }
+            var soundPatch = Path.Combine(directory, "sound.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, soundMod, soundPatch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var roomWin = Path.Combine(directory, "room_mod.win");
+            using (var data = Read(original))
+            {
+                data.Rooms[0].Width = baseWidth + 10;
+                Write(roomWin, data);
+            }
+
+            var output = Path.Combine(directory, "merged.win");
+            var cacheOptions = G3MCacheOptions.FromDirectory(Path.Combine(directory, "cache"));
+            var result = await MergeService.MergePatchesAsync(
+                original,
+                [soundPatch, roomWin],
+                new MergeOptions { ApplyPath = output, UseSequentialMerge = sequential, CacheOptions = cacheOptions },
+                TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(0, result.TotalConflicts);
+            using var merged = Read(output);
+            Assert.Equal(0.25f, merged.Sounds.ByName("snd_music").Volume);
+            Assert.Equal(baseWidth + 10, merged.Rooms[0].Width);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedMergeCleansUpConvertedPatchInputs(bool failInZipLoad)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergetemp-").FullName;
+        var tempDir = Path.Combine(directory, "temp");
+        Directory.CreateDirectory(tempDir);
+        TempRoot.Redirect(tempDir);
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                Write(original, data);
+                data.Rooms[0].Width++;
+                Write(modified, data);
+            }
+
+            var bad = Path.Combine(directory, failInZipLoad ? "corrupt.g3mpatch" : "corrupt.xdelta");
+            await File.WriteAllTextAsync(bad, "not a valid archive or patch", TestContext.Current.CancellationToken);
+
+            var result = await MergeService.MergePatchesAsync(
+                original,
+                [modified, bad],
+                new MergeOptions { OutputPath = Path.Combine(directory, "out.g3mpatch") },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.Success);
+            var leaked = Directory.GetFileSystemEntries(tempDir, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetFileName(path) is not ("g3mlib_seq_hash" or "g3mlib_seq_import"))
+                .ToArray();
+            Assert.Empty(leaked);
+        }
+        finally
+        {
+            TempRoot.Redirect(null);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FastMergeReleasesOriginalDataBeforeManifestAndApply()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergemem-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            var patch1 = Path.Combine(directory, "patch1.g3mpatch");
+            var patch2 = Path.Combine(directory, "patch2.g3mpatch");
+
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = new byte[16 * 1024 * 1024] });
+                Write(original, data);
+
+                var mod1 = Path.Combine(directory, "mod1.win");
+                data.Rooms[0].Width += 10;
+                Write(mod1, data);
+                Assert.True((await PatchService.CreatePatchAsync(original, mod1, patch1, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+                var mod2 = Path.Combine(directory, "mod2.win");
+                data.Rooms[0].Width -= 10;
+                data.Rooms[0].Height += 20;
+                Write(mod2, data);
+                Assert.True((await PatchService.CreatePatchAsync(original, mod2, patch2, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            }
+
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            long memoryBeforeRelease = 0;
+            long memoryAfterRelease = 0;
+            using (LogService.BeginScope(null, progress =>
+            {
+                if (progress.Total == 100 && progress.Current == 65)
+                    memoryBeforeRelease = GC.GetTotalMemory(forceFullCollection: true);
+                else if (progress.Total == 100 && progress.Current == 75)
+                    memoryAfterRelease = GC.GetTotalMemory(forceFullCollection: true);
+            }))
+            {
+                var output = Path.Combine(directory, "merged.g3mpatch");
+                var result = await MergeService.MergePatchesAsync(
+                    original,
+                    [patch1, patch2],
+                    new MergeOptions { OutputPath = output },
+                    TestContext.Current.CancellationToken);
+                Assert.True(result.Success, result.Error);
+            }
+
+            Assert.True(memoryBeforeRelease > 0);
+            Assert.True(memoryAfterRelease > 0);
+            Assert.True(memoryBeforeRelease - memoryAfterRelease >= 12L * 1024 * 1024,
+                $"Expected original data payload to be collected (before={memoryBeforeRelease}, after={memoryAfterRelease}).");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+}

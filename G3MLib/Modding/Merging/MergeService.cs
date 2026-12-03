@@ -133,7 +133,7 @@ public static partial class MergeService
 
 	private static async ValueTask<(Dictionary<string, Dictionary<string, string>> Hashes, DataFileInfo Info, Dictionary<string, Dictionary<string, int>> NameCounts, Dictionary<string, IReadOnlyList<string>> OrderedNames)> GetUncachedOriginalSnapshotAsync(GameMakerData data, string path, G3MCacheOptions? cacheOptions)
 	{
-		var hashes = ResourceHashService.HashAll(data);
+		var hashes = ResourceHashService.HashAll(data, path);
 		var nameCounts = PatchService.GetResourceNameCountsForReuse(data);
 		var orderedNames = PatchService.GetOrderSensitiveResourceNamesForReuse(data);
 		DataFileInfo info = new()
@@ -839,15 +839,14 @@ public static partial class MergeService
 		LogService.SetOperation("Merging");
 		LogService.Progress(0, 100);
 
+		GameMakerData? originalData = null;
 		try
 		{
 			stepSw.Restart();
 			LogService.Progress(1, 100);
 
-			GameMakerData originalData;
 			using (var stream = OpenDataReadStream(originalPath))
 				originalData = await GameMakerIO.ReadAsync(stream).ConfigureAwait(false);
-			using var originalDataLifetime = originalData;
 
 			var originalAssetOrder = ExtractAssetOrder(originalData);
 			var originalEmbeddedTextureCount = originalData.EmbeddedTextures?.Count ?? 0;
@@ -888,7 +887,16 @@ public static partial class MergeService
 					var requiresConversion = RequiresPatchConversion(path);
 					if (requiresConversion)
 						await conversionSemaphore.WaitAsync().ConfigureAwait(false);
-					try { return await PatchService.EnsureG3MPatchAsync(originalPath, path, null, sharedOriginalHashes, sharedOriginalInfo, sharedOriginalNameCounts, sharedOriginalOrderedNames, options.CacheOptions).ConfigureAwait(false); }
+					try
+					{
+						var zipPath = await PatchService.EnsureG3MPatchAsync(originalPath, path, null, sharedOriginalHashes, sharedOriginalInfo, sharedOriginalNameCounts, sharedOriginalOrderedNames, options.CacheOptions).ConfigureAwait(false);
+						if (zipPath != path)
+						{
+							lock (tempFiles)
+								tempFiles.Add(zipPath);
+						}
+						return zipPath;
+					}
 					finally
 					{
 						if (requiresConversion)
@@ -913,7 +921,6 @@ public static partial class MergeService
 
 			for (var i = 0; i < patchPaths.Count; i++)
 			{
-				if (zipPaths[i] != patchPaths[i]) tempFiles.Add(zipPaths[i]);
 				LogService.Log($"[Bench] Patch {i + 1}/{patchPaths.Count} ({patchNames[i]}): " +
 					$"{patchFileSystems[i].FileCount} files + {patchFileSystems[i].GmlEntries.Count} GML + {patchFileSystems[i].AsmEntries.Count} ASM");
 			}
@@ -925,7 +932,7 @@ public static partial class MergeService
 
 			// Prepare decompiler for 3-way code merge
 			var decompileCache = new Dictionary<string, string?>();
-			GlobalDecompileContext decompileCtx = new(originalData);
+			GlobalDecompileContext? decompileCtx = new(originalData);
 			// Pre-compute asset index remaps (patch order → merged order)
 			// so hardcoded numeric asset ids in GML/ASM code are corrected.
 			var patchAssetOrders = LoadPatchAssetOrders(patchFileSystems);
@@ -1295,6 +1302,8 @@ public static partial class MergeService
 			}
 
 			// Release original data
+			decompileCtx = null;
+			originalData.Dispose();
 			originalData = null;
 			decompileCache.Clear();
 			GC.Collect(2, GCCollectionMode.Aggressive, true, true);
@@ -1388,6 +1397,7 @@ public static partial class MergeService
 		}
 		finally
 		{
+			originalData?.Dispose();
 			LogService.Suppress = false;
 			foreach (var temp in tempFiles)
 				try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
@@ -1479,7 +1489,7 @@ public static partial class MergeService
 							await normSemaphore.WaitAsync().ConfigureAwait(false);
 							try
 							{
-								return await PatchService.EnsureG3MPatchAsync(
+								var zipPath = await PatchService.EnsureG3MPatchAsync(
 									originalPath,
 									patchPaths[idx],
 									null,
@@ -1488,6 +1498,12 @@ public static partial class MergeService
 									sharedOriginalNameCounts,
 									sharedOriginalOrderedNames,
 									options.CacheOptions).ConfigureAwait(false);
+								if (!string.Equals(zipPath, patchPaths[idx], StringComparison.OrdinalIgnoreCase))
+								{
+									lock (tempFiles)
+										tempFiles.Add(zipPath);
+								}
+								return zipPath;
 							}
 							finally
 							{
@@ -1497,11 +1513,6 @@ public static partial class MergeService
 					}
 
 					normalizedPatchPaths = await Task.WhenAll(normalizeTasks).ConfigureAwait(false);
-					foreach (var i in Enumerable.Range(0, normalizedPatchPaths.Length))
-					{
-						if (!string.Equals(normalizedPatchPaths[i], patchPaths[i], StringComparison.OrdinalIgnoreCase))
-							tempFiles.Add(normalizedPatchPaths[i]);
-					}
 				}
 				precomputeSw.Stop();
 			}
