@@ -125,7 +125,7 @@ public sealed class AudioGroupFileTests : IDisposable
 
         using var target = GameMakerData.CreateNew2026LTS();
         target.AudioGroups.Add(new GameMakerAudioGroup { Name = target.Strings.MakeString("default") });
-        ResourceImportService.Import("Sounds", target, Path.Combine(output, "Sounds"));
+        ResourceImportService.Import("Sounds", target, Path.Combine(output, "Sounds"), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(Bytes(7, 9), target.Sounds.ByName("snd_a").AudioFile.Data);
 
         // With a data file path the main group stays out, as before.

@@ -60,7 +60,7 @@ public sealed class CodeEntriesImportTests : IDisposable
         using var data = GameMakerData.CreateNew2026LTS();
         var typeDir = WriteEntry("gml_Script_bad", "var b = (;");
 
-        var error = Assert.Throws<InvalidOperationException>(() => ResourceImportService.Import("CodeEntries", data, typeDir));
+        var error = Assert.Throws<InvalidOperationException>(() => ResourceImportService.Import("CodeEntries", data, typeDir, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("gml_Script_bad", error.Message);
     }
 

@@ -19,25 +19,25 @@ public sealed class DataAccessGateTests
     public async Task WriterExcludesReadersAndReadersShare()
     {
         var gate = new DataAccessGate();
-        using (gate.BeginRead())
+        using (gate.BeginRead(cancellationToken: TestContext.Current.CancellationToken))
         {
             using var second = await OnOtherFlow(() => gate.BeginRead(TimeSpan.FromSeconds(5)));
             await Assert.ThrowsAsync<TimeoutException>(() => OnOtherFlow(() => gate.BeginWrite(TimeSpan.FromMilliseconds(50))));
         }
 
-        using (gate.BeginWrite())
+        using (gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken))
         {
             await Assert.ThrowsAsync<TimeoutException>(() => OnOtherFlow(() => gate.BeginRead(TimeSpan.FromMilliseconds(50))));
         }
 
-        using var free = gate.BeginWrite(TimeSpan.Zero);
+        using var free = gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
     }
 
     [Fact]
     public async Task WaiterContinuesWhenTheHolderReleases()
     {
         var gate = new DataAccessGate();
-        var holder = gate.BeginWrite();
+        var holder = gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
         var waiter = OnOtherFlow(() => gate.BeginRead(TimeSpan.FromSeconds(10)));
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.False(waiter.IsCompleted);
@@ -49,7 +49,7 @@ public sealed class DataAccessGateTests
     public async Task CancellationStopsTheWait()
     {
         var gate = new DataAccessGate();
-        using var holder = gate.BeginWrite();
+        using var holder = gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
         using var source = new CancellationTokenSource(50);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OnOtherFlow(() => gate.BeginRead(null, source.Token)));
     }
@@ -58,19 +58,19 @@ public sealed class DataAccessGateTests
     public void NestedScopesOfTheSameCodeDoNotWaitOnThemselves()
     {
         var gate = new DataAccessGate();
-        using (gate.BeginWrite())
+        using (gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken))
         {
-            using var again = gate.BeginWrite(TimeSpan.Zero);
-            using var read = gate.BeginRead(TimeSpan.Zero);
+            using var again = gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
+            using var read = gate.BeginRead(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
         }
 
-        using (gate.BeginRead())
+        using (gate.BeginRead(cancellationToken: TestContext.Current.CancellationToken))
         {
-            using var read = gate.BeginRead(TimeSpan.Zero);
-            Assert.Throws<InvalidOperationException>(() => gate.BeginWrite(TimeSpan.Zero));
+            using var read = gate.BeginRead(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Throws<InvalidOperationException>(() => gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken));
         }
 
-        using var free = gate.BeginWrite(TimeSpan.Zero);
+        using var free = gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -78,14 +78,14 @@ public sealed class DataAccessGateTests
     {
         var gate = new DataAccessGate();
         var proceed = new TaskCompletionSource();
-        var scope = gate.BeginWrite();
+        var scope = gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
         var late = Task.Run(async () =>
         {
             await proceed.Task;
             return gate.BeginWrite(TimeSpan.Zero);
         }, TestContext.Current.CancellationToken);
         scope.Dispose();
-        using var other = gate.BeginRead(TimeSpan.Zero);
+        using var other = gate.BeginRead(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
         proceed.SetResult();
         // The task inherited the disposed scope; it must ask the gate for real and so find it busy
         await Assert.ThrowsAsync<TimeoutException>(() => late);
@@ -95,15 +95,15 @@ public sealed class DataAccessGateTests
     public async Task InfiniteTimeoutWaitsAndOtherNegativeTimeoutsThrow()
     {
         var gate = new DataAccessGate();
-        Assert.Throws<ArgumentOutOfRangeException>(() => gate.BeginRead(TimeSpan.FromMilliseconds(-5)));
-        var holder = gate.BeginWrite();
+        Assert.Throws<ArgumentOutOfRangeException>(() => gate.BeginRead(TimeSpan.FromMilliseconds(-5), cancellationToken: TestContext.Current.CancellationToken));
+        var holder = gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
         var waiter = OnOtherFlow(() => gate.BeginRead(Timeout.InfiniteTimeSpan));
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.False(waiter.IsCompleted);
         holder.Dispose();
         (await waiter).Dispose();
 
-        using var big = gate.BeginWrite(TimeSpan.MaxValue);
+        using var big = gate.BeginWrite(TimeSpan.MaxValue, cancellationToken: TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -114,9 +114,9 @@ public sealed class DataAccessGateTests
         await File.WriteAllTextAsync(path, "G3MLib.DataFile.GameMakerIO.Write(new System.IO.MemoryStream(), Data);", TestContext.Current.CancellationToken);
         try
         {
-            var result = await ScriptRunner.RunAsync(path, new ScriptGlobals(data), timeout: TimeSpan.FromSeconds(60));
+            var result = await ScriptRunner.RunAsync(path, new ScriptGlobals(data), timeout: TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(result.Success, result.Error);
-            using var free = data.Gate.BeginWrite(TimeSpan.Zero);
+            using var free = data.Gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
         }
         finally { File.Delete(path); }
     }
@@ -125,11 +125,11 @@ public sealed class DataAccessGateTests
     public async Task PublicMutatorsWaitForAHeldReader()
     {
         using var data = GameMakerData.CreateNew2026LTS();
-        var index = ReferenceIndex.Build(data);
+        var index = ReferenceIndex.Build(data, cancellationToken: TestContext.Current.CancellationToken);
         var empty = Directory.CreateTempSubdirectory("g3mlib-gate-").FullName;
         try
         {
-            var holder = data.Gate.BeginRead();
+            var holder = data.Gate.BeginRead(cancellationToken: TestContext.Current.CancellationToken);
             var order = OnOtherFlow(() => { ResourceImportService.ImportAssetOrder(data, empty); return true; });
             var clear = OnOtherFlow(() => index.ClearUsages(new GameMakerSprite()));
             await Task.Delay(150, TestContext.Current.CancellationToken);

@@ -55,7 +55,7 @@ public sealed class ScriptGlobalsTests : IDisposable
         var entered = false;
         ScriptGlobals globals = new(data) { MainThreadAction = action => { entered = true; action(); } };
         var script = WriteScript("noop.csx", "");
-        using var holder = data.Gate.BeginWrite();
+        using var holder = data.Gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
 
         Task<ScriptRunResult> run;
         using (ExecutionContext.SuppressFlow())
@@ -72,17 +72,17 @@ public sealed class ScriptGlobalsTests : IDisposable
         ScriptGlobals globals = new();
         var script = WriteScript("wait.csx", "CancellationToken.WaitHandle.WaitOne(10000); CancellationToken.ThrowIfCancellationRequested();");
 
-        var result = await ScriptRunner.RunAsync(script, globals, timeout: TimeSpan.FromMilliseconds(100));
+        var result = await ScriptRunner.RunAsync(script, globals, timeout: TimeSpan.FromMilliseconds(100), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Cancelled);
         Assert.Contains("timed out", result.Error);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ScriptRunner.RunAsync(script, globals, timeout: TimeSpan.Zero));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ScriptRunner.RunAsync(script, globals, timeout: TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task InfiniteTimeoutRunsWithoutALimit()
     {
-        var result = await ScriptRunner.RunAsync(WriteScript("infinite.csx", ""), new ScriptGlobals(), timeout: Timeout.InfiniteTimeSpan);
+        var result = await ScriptRunner.RunAsync(WriteScript("infinite.csx", ""), new ScriptGlobals(), timeout: Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
     }
@@ -92,17 +92,17 @@ public sealed class ScriptGlobalsTests : IDisposable
     {
         ScriptGlobals globals = new();
 
-        var result = await ScriptRunner.RunAsync(WriteScript("make.csx", "MakeNewDataFile();"), globals);
+        var result = await ScriptRunner.RunAsync(WriteScript("make.csx", "MakeNewDataFile();"), globals, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.NotNull(globals.Data);
-        using var free = globals.Data.Gate.BeginWrite(TimeSpan.Zero);
+        using var free = globals.Data.Gate.BeginWrite(TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
     }
 
     [Fact]
     public async Task ScriptFailureIsNotReportedAsCancelled()
     {
-        var result = await ScriptRunner.RunAsync(WriteScript("fail.csx", "throw new System.InvalidOperationException(\"x\");"), new ScriptGlobals());
+        var result = await ScriptRunner.RunAsync(WriteScript("fail.csx", "throw new System.InvalidOperationException(\"x\");"), new ScriptGlobals(), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.False(result.Cancelled);
@@ -116,7 +116,7 @@ public sealed class ScriptGlobalsTests : IDisposable
         ScriptGlobals globals = new(data, "data.win") { MessageHandler = messages.Add };
         var script = WriteScript("a.csx", "EnsureDataLoaded(); ScriptMessage(Data.Rooms.Count.ToString() + FilePath); SetProgressBar(\"x\", \"y\", 5, 10); IncrementProgress();");
 
-        var result = await ScriptRunner.RunAsync(script, globals);
+        var result = await ScriptRunner.RunAsync(script, globals, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal([data.Rooms.Count + "data.win"], messages);
@@ -133,7 +133,7 @@ public sealed class ScriptGlobalsTests : IDisposable
         List<string> messages = [];
         globals.MessageHandler = messages.Add;
 
-        var result = await ScriptRunner.RunAsync(script, globals);
+        var result = await ScriptRunner.RunAsync(script, globals, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(["GameMakerRoom"], messages);
@@ -144,13 +144,13 @@ public sealed class ScriptGlobalsTests : IDisposable
     {
         ScriptGlobals globals = new();
 
-        var noData = await ScriptRunner.RunAsync(WriteScript("nodata.csx", "EnsureDataLoaded();"), globals);
-        var error = await ScriptRunner.RunAsync(WriteScript("error.csx", "ScriptError(\"stop\", \"Title\");"), globals);
+        var noData = await ScriptRunner.RunAsync(WriteScript("nodata.csx", "EnsureDataLoaded();"), globals, cancellationToken: TestContext.Current.CancellationToken);
+        var error = await ScriptRunner.RunAsync(WriteScript("error.csx", "ScriptError(\"stop\", \"Title\");"), globals, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("No data file is currently loaded!", noData.Error);
         Assert.Equal("stop", error.Error);
         Assert.False(globals.ScriptExecutionSuccess);
         Assert.Equal("Title", globals.ScriptErrorType);
-        var broken = await ScriptRunner.RunAsync(WriteScript("broken.csx", "int x = ;"), globals);
+        var broken = await ScriptRunner.RunAsync(WriteScript("broken.csx", "int x = ;"), globals, cancellationToken: TestContext.Current.CancellationToken);
         Assert.StartsWith("Compilation error:", broken.Error, StringComparison.Ordinal);
     }
 
@@ -159,7 +159,7 @@ public sealed class ScriptGlobalsTests : IDisposable
     {
         ScriptGlobals globals = new();
 
-        var result = await ScriptRunner.RunAsync(WriteScript("dialog.csx", "PromptChooseDirectory();"), globals);
+        var result = await ScriptRunner.RunAsync(WriteScript("dialog.csx", "PromptChooseDirectory();"), globals, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("UI host", result.Error, StringComparison.Ordinal);
@@ -175,8 +175,8 @@ public sealed class ScriptGlobalsTests : IDisposable
         List<string> messages = [];
         ScriptGlobals globals = new() { MessageHandler = messages.Add };
 
-        var ok = await ScriptRunner.RunAsync(WriteScript(Path.Combine("mod", "parent.csx"), "RunUMTScript(\"child.csx\");"), globals);
-        var escape = await ScriptRunner.RunAsync(WriteScript(Path.Combine("mod", "escape.csx"), "RunUMTScript(\"../outside.csx\");"), globals);
+        var ok = await ScriptRunner.RunAsync(WriteScript(Path.Combine("mod", "parent.csx"), "RunUMTScript(\"child.csx\");"), globals, cancellationToken: TestContext.Current.CancellationToken);
+        var escape = await ScriptRunner.RunAsync(WriteScript(Path.Combine("mod", "escape.csx"), "RunUMTScript(\"../outside.csx\");"), globals, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(ok.Success, ok.Error);
         Assert.Equal(["child"], messages);

@@ -1160,9 +1160,9 @@ public class PatchServiceTests
             using (var archive = ZipFile.Open(bad, ZipArchiveMode.Create))
                 archive.CreateEntry("../escape.txt").Open().Dispose();
 
-            PatchFileSystem.ExtractToDirectory(good, Path.Combine(dir, "out"));
+            PatchFileSystem.ExtractToDirectory(good, Path.Combine(dir, "out"), cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(File.Exists(Path.Combine(dir, "out", "Sprites", "a.txt")));
-            Assert.Throws<InvalidDataException>(() => PatchFileSystem.ExtractToDirectory(bad, Path.Combine(dir, "out2")));
+            Assert.Throws<InvalidDataException>(() => PatchFileSystem.ExtractToDirectory(bad, Path.Combine(dir, "out2"), cancellationToken: TestContext.Current.CancellationToken));
             Assert.False(File.Exists(Path.Combine(dir, "escape.txt")));
 
             using CancellationTokenSource cancelled = new();

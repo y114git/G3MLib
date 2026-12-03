@@ -5,7 +5,7 @@ namespace G3MLib.Tests;
 public sealed class DirectoryMoverTests
 {
     [Fact]
-    public void MoveWaitsForAFileAScannerHoldsForAMoment()
+    public async Task MoveWaitsForAFileAScannerHoldsForAMoment()
     {
         var root = Directory.CreateTempSubdirectory("g3mlib-mover-").FullName;
         try
@@ -16,14 +16,14 @@ public sealed class DirectoryMoverTests
             File.WriteAllText(file, "x");
             var target = Path.Combine(root, "Scripts");
             // On Windows a folder with an open file in it cannot be renamed; elsewhere the move simply works at once.
-            var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
             var release = Task.Run(() =>
             {
                 Thread.Sleep(250);
                 held.Dispose();
-            });
+            }, TestContext.Current.CancellationToken);
             DirectoryMover.Move(source, target);
-            release.Wait();
+            await release;
             Assert.Equal("x", File.ReadAllText(Path.Combine(target, "a.gml")));
             Assert.False(Directory.Exists(source));
         }

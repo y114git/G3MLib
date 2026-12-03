@@ -123,22 +123,22 @@ public sealed class CompilerSyntaxTests
     }
 
     [Fact]
-    public void SelfReferencingMacroFailsInsteadOfLooping()
+    public async Task SelfReferencingMacroFailsInsteadOfLooping()
     {
         var task = Task.Run(() => Record.Exception(() => CompileUser("var n = LOOP;", null, group => group.Macros["LOOP"] = "LOOP + 1")), TestContext.Current.CancellationToken);
-        Assert.True(task.Wait(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken), "the compile did not end");
-        Assert.NotNull(task.Result);
+        // a TimeoutException here means the compile did not end
+        Assert.NotNull(await task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
     }
 
     [Fact]
-    public void MacrosThatDoubleAtEveryLevelStopAtTheSizeLimit()
+    public async Task MacrosThatDoubleAtEveryLevelStopAtTheSizeLimit()
     {
         var task = Task.Run(() => Record.Exception(() => CompileUser("var n = M0;", null, group =>
         {
             for (var i = 0; i < 30; i++) group.Macros["M" + i] = $"M{i + 1} + M{i + 1}";
             group.Macros["M30"] = "1";
         })), TestContext.Current.CancellationToken);
-        Assert.True(task.Wait(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken), "the compile did not end");
-        Assert.NotNull(task.Result);
+        // a TimeoutException here means the compile did not end
+        Assert.NotNull(await task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
     }
 }

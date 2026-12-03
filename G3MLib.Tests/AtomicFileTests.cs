@@ -102,11 +102,18 @@ public sealed class AtomicFileTests
                 firstIsWriting.Set();
                 secondDone.Wait(TimeSpan.FromSeconds(10));
                 stream.WriteByte(1);
-            }));
-            Assert.True(firstIsWriting.Wait(TimeSpan.FromSeconds(10)));
-            AtomicFile.Write(path, stream => stream.Write([2, 2, 2]));
-            secondDone.Set();
-            await first;
+            }), TestContext.Current.CancellationToken);
+            try
+            {
+                Assert.True(firstIsWriting.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+                AtomicFile.Write(path, stream => stream.Write([2, 2, 2]));
+            }
+            finally
+            {
+                // release the first writer before its events are disposed
+                secondDone.Set();
+                await first;
+            }
             Assert.Equal([(byte)1, 1], File.ReadAllBytes(path));
             Assert.Equal([path], Directory.GetFiles(directory));
         }

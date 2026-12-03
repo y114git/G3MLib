@@ -279,7 +279,7 @@ public sealed class BatchExportTests : IDisposable
         {
             ["Scripts"] = new HashSet<string> { "scr_x" },
             ["Options"] = new HashSet<string> { "x" },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal(before, data.Scripts.Count);
     }

@@ -40,7 +40,7 @@ public sealed class ResourceCloneServiceTests
         var number = 0;
         foreach (var resource in Clonable(data).ToList())
         {
-            var clone = ResourceCloneService.Clone(data, resource, $"g3m_clone_{number++}");
+            var clone = ResourceCloneService.Clone(data, resource, $"g3m_clone_{number++}", cancellationToken: TestContext.Current.CancellationToken);
             Assert.NotSame(resource, clone.Resource);
             Assert.Equal(resource.GetType(), clone.Resource.GetType());
             Assert.Contains(clone.Resource, clone.Added);
@@ -74,7 +74,7 @@ public sealed class ResourceCloneServiceTests
         var source = data.GameObjects.First(o => o.Events.Any(list => list.Any(e => e.Actions.Any(a => a.CodeId != null))));
         var name = source.Name.Content;
 
-        var clone = (GameMakerGameObject)ResourceCloneService.Clone(data, source, "obj_g3m_copy").Resource;
+        var clone = (GameMakerGameObject)ResourceCloneService.Clone(data, source, "obj_g3m_copy", cancellationToken: TestContext.Current.CancellationToken).Resource;
 
         Assert.Equal("obj_g3m_copy", clone.Name.Content);
         Assert.Equal(name, source.Name.Content);
@@ -96,14 +96,14 @@ public sealed class ResourceCloneServiceTests
     {
         using var data = Load("data-2026.win");
         var script = data.Scripts.First(x => x.Code != null);
-        var scriptClone = (GameMakerScript)ResourceCloneService.Clone(data, script, "scr_g3m_copy").Resource;
+        var scriptClone = (GameMakerScript)ResourceCloneService.Clone(data, script, "scr_g3m_copy", cancellationToken: TestContext.Current.CancellationToken).Resource;
         Assert.EndsWith("_scr_g3m_copy", scriptClone.Code.Name.Content);
         Assert.NotSame(script.Code, scriptClone.Code);
         Assert.Contains(scriptClone.Code, data.Code);
         if (data.CodeLocals != null && data.CodeLocals.For(script.Code) != null) Assert.NotNull(data.CodeLocals.For(scriptClone.Code));
 
         var sprite = data.Sprites.First(x => x.Textures.Count > 0 && x.Textures[0].Texture != null);
-        var spriteClone = (GameMakerSprite)ResourceCloneService.Clone(data, sprite, "spr_g3m_copy").Resource;
+        var spriteClone = (GameMakerSprite)ResourceCloneService.Clone(data, sprite, "spr_g3m_copy", cancellationToken: TestContext.Current.CancellationToken).Resource;
         Assert.Equal("spr_g3m_copy", spriteClone.Name.Content);
         Assert.Equal(sprite.V2Sequence is null, spriteClone.V2Sequence is null);
         if (sprite.V2Sequence != null)
@@ -123,7 +123,7 @@ public sealed class ResourceCloneServiceTests
         var oldIds = source.GameObjects.Select(i => i.InstanceID).ToHashSet();
         var orderBefore = data.GeneralInfo.RoomOrder.Count;
 
-        var clone = (GameMakerRoom)ResourceCloneService.Clone(data, source, "rm_g3m_copy").Resource;
+        var clone = (GameMakerRoom)ResourceCloneService.Clone(data, source, "rm_g3m_copy", cancellationToken: TestContext.Current.CancellationToken).Resource;
 
         Assert.Equal(source.GameObjects.Count, clone.GameObjects.Count);
         Assert.All(clone.GameObjects, i => Assert.DoesNotContain(i.InstanceID, oldIds));
@@ -142,7 +142,7 @@ public sealed class ResourceCloneServiceTests
             return;
         }
 
-        var clone = (GameMakerSound)ResourceCloneService.Clone(data, source, "snd_g3m_copy").Resource;
+        var clone = (GameMakerSound)ResourceCloneService.Clone(data, source, "snd_g3m_copy", cancellationToken: TestContext.Current.CancellationToken).Resource;
 
         Assert.NotSame(source.AudioFile, clone.AudioFile);
         Assert.Equal(source.AudioFile.Data, clone.AudioFile.Data);
@@ -155,10 +155,10 @@ public sealed class ResourceCloneServiceTests
         using var data = Load("data-2026.win");
         var sprite = data.Sprites.First();
 
-        Assert.Equal(RenameFailure.InvalidName, Assert.Throws<RenameException>(() => ResourceCloneService.Clone(data, sprite, "not valid")).Reason);
-        Assert.Equal(RenameFailure.NameInUse, Assert.Throws<RenameException>(() => ResourceCloneService.Clone(data, sprite, data.Sprites[^1].Name.Content)).Reason);
-        Assert.Throws<NotSupportedException>(() => ResourceCloneService.Clone(data, data.Code.First(), "x_code"));
-        Assert.Throws<NotSupportedException>(() => ResourceCloneService.Clone(data, data.Functions.First(), "x_function"));
+        Assert.Equal(RenameFailure.InvalidName, Assert.Throws<RenameException>(() => ResourceCloneService.Clone(data, sprite, "not valid", cancellationToken: TestContext.Current.CancellationToken)).Reason);
+        Assert.Equal(RenameFailure.NameInUse, Assert.Throws<RenameException>(() => ResourceCloneService.Clone(data, sprite, data.Sprites[^1].Name.Content, cancellationToken: TestContext.Current.CancellationToken)).Reason);
+        Assert.Throws<NotSupportedException>(() => ResourceCloneService.Clone(data, data.Code.First(), "x_code", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Throws<NotSupportedException>(() => ResourceCloneService.Clone(data, data.Functions.First(), "x_function", cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed class ResourceCloneServiceTests
     {
         using var data = Load("data-2026.win");
         var source = data.Rooms.First(r => r.GameObjects.Count > 0);
-        var clone = ResourceCloneService.Clone(data, source, "rm_g3m_undo");
+        var clone = ResourceCloneService.Clone(data, source, "rm_g3m_undo", cancellationToken: TestContext.Current.CancellationToken);
         var (obj, tile) = (data.GeneralInfo.LastObj, data.GeneralInfo.LastTile);
         data.GeneralInfo.LastObj++;
         var later = data.Strings.MakeString("g3m_string_added_after_the_clone");
@@ -185,7 +185,7 @@ public sealed class ResourceCloneServiceTests
     {
         using var data = Load("data-2026.win");
         var source = data.Sprites[0];
-        var holder = data.Gate.BeginWrite();
+        var holder = data.Gate.BeginWrite(cancellationToken: TestContext.Current.CancellationToken);
         Task<ResourceClone> clone;
         using (ExecutionContext.SuppressFlow())
             clone = Task.Run(() => ResourceCloneService.Clone(data, source, "spr_g3m_race"), TestContext.Current.CancellationToken);
@@ -208,7 +208,7 @@ public sealed class ResourceCloneServiceTests
         data.Functions.Add(new GameMakerFunction { Name = data.Strings.MakeString("gml_Script_scr_a") });
         data.Functions.Add(new GameMakerFunction { Name = data.Strings.MakeString("scr_a") });
 
-        var scriptClone = ResourceCloneService.Clone(data, data.Scripts[0], "scr_b");
+        var scriptClone = ResourceCloneService.Clone(data, data.Scripts[0], "scr_b", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains(data.Functions, f => f.Name.Content == "gml_Script_scr_b");
         Assert.Contains(data.Functions, f => f.Name.Content == "scr_b");
@@ -221,7 +221,7 @@ public sealed class ResourceCloneServiceTests
         room.GameObjects.Add(new GameMakerRoom.GameObject { InstanceID = 100001, CreationCode = custom });
         data.Rooms.Add(room);
 
-        var roomClone = ResourceCloneService.Clone(data, room, "rm_b");
+        var roomClone = ResourceCloneService.Clone(data, room, "rm_b", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Same(custom, Assert.Single(roomClone.SharedCode));
     }
@@ -241,7 +241,7 @@ public sealed class ResourceCloneServiceTests
         data.Rooms.Add(room);
         data.GeneralInfo.LastObj = 50;
 
-        var clone = (GameMakerRoom)ResourceCloneService.Clone(data, room, "rm_b").Resource;
+        var clone = (GameMakerRoom)ResourceCloneService.Clone(data, room, "rm_b", cancellationToken: TestContext.Current.CancellationToken).Resource;
 
         Assert.All(clone.GameObjects, i => Assert.True(i.InstanceID > 100));
         var names = clone.GameObjects.Select(i => i.CreationCode.Name.Content).ToList();
