@@ -18,9 +18,17 @@ internal static class OutputFileCommit
 			{
 				Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination)));
 				var backup = File.Exists(destination) ? Path.Combine(backupDirectory, committed.Count.ToString(CultureInfo.InvariantCulture)) : null;
-				if (backup is null) File.Move(source, destination);
-				else File.Replace(source, destination, backup);
-				committed.Add((destination, backup));
+				if (backup is null)
+				{
+					File.Move(source, destination);
+					committed.Add((destination, backup));
+				}
+				else
+				{
+					// Recorded first: Replace can fail after it already moved the destination to the backup path.
+					committed.Add((destination, backup));
+					File.Replace(source, destination, backup);
+				}
 			}
 		}
 		catch (Exception error)
@@ -32,7 +40,7 @@ internal static class OutputFileCommit
 				try
 				{
 					if (backup is null) File.Delete(destination);
-					else File.Move(backup, destination, overwrite: true);
+					else if (File.Exists(backup)) File.Move(backup, destination, overwrite: true);
 				}
 				catch (Exception rollbackError) { errors.Add(rollbackError); }
 			}
@@ -45,9 +53,11 @@ internal static class OutputFileCommit
 		}
 		finally
 		{
+			if (!keepBackups && committed.Any(entry => entry.Backup is not null && !File.Exists(entry.Destination)))
+				keepBackups = true;
 			if (!keepBackups)
 			{
-				try { Directory.Delete(backupDirectory, recursive: true); }
+				try { DirectoryMover.Delete(backupDirectory); }
 				catch (Exception error) when (error is IOException or UnauthorizedAccessException)
 				{ LogService.Warning("Could not remove output backups: " + error.Message); }
 			}

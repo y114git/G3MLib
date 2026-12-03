@@ -27,4 +27,23 @@ public sealed class OutputFileCommitTests
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
+
+    [Fact]
+    public void FailedReplaceKeepsTheOriginalFile()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("g3mlib-output-test-").FullName;
+        try
+        {
+            var source = Path.Combine(directory, "new.tmp");
+            var destination = Path.Combine(directory, "output.dat");
+            File.WriteAllText(source, "new");
+            File.WriteAllText(destination, "original");
+            // A source held open without sharing makes Replace fail.
+            using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsAny<IOException>(() => OutputFileCommit.Commit([(source, destination)]));
+            Assert.Equal("original", File.ReadAllText(destination));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
 }
