@@ -1,5 +1,6 @@
 using G3MLib.DataFile;
 using G3MLib.Modding.Caching;
+using G3MLib.Modding.Patching;
 
 namespace G3MLib.Tests;
 
@@ -41,6 +42,64 @@ public sealed class G3MCacheServiceTests
             {
                 Directory.Delete(directory, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task CacheRejectsChangedAudioGroupBesideUnchangedSource()
+    {
+        var directory = Directory.CreateTempSubdirectory("G3MLibTests-").FullName;
+        var sourcePath = Path.Combine(directory, "data.win");
+        var audioGroupPath = Path.Combine(directory, "audiogroup1.dat");
+        try
+        {
+            G3MDataInfoSnapshot snapshot;
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                using (var stream = File.Create(sourcePath))
+                {
+                    GameMakerIO.Write(stream, data);
+                }
+                snapshot = G3MCacheService.BuildInfoSnapshot(sourcePath, data);
+            }
+            await File.WriteAllBytesAsync(audioGroupPath, [1, 2, 3], TestContext.Current.CancellationToken);
+
+            var options = G3MCacheOptions.FromDirectory(Path.Combine(directory, "cache"));
+            await G3MCacheService.WriteDataInfoCacheAsync(sourcePath, snapshot, options);
+            Assert.NotNull(G3MCacheService.TryReadDataInfoSnapshot(sourcePath, options));
+
+            await File.WriteAllBytesAsync(audioGroupPath, [1, 2, 3, 4], TestContext.Current.CancellationToken);
+            Assert.Null(G3MCacheService.TryReadDataInfoSnapshot(sourcePath, options));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CacheRejectsChangedCustomAudioGroupPath()
+    {
+        var directory = Directory.CreateTempSubdirectory("G3MLibTests-").FullName;
+        var sourcePath = Path.Combine(directory, "data.win");
+        var audioGroupPath = Path.Combine(directory, "audio", "music.dat");
+        try
+        {
+            await File.WriteAllBytesAsync(sourcePath, [0], TestContext.Current.CancellationToken);
+            Directory.CreateDirectory(Path.GetDirectoryName(audioGroupPath)!);
+            await File.WriteAllBytesAsync(audioGroupPath, [1, 2, 3], TestContext.Current.CancellationToken);
+
+            var options = G3MCacheOptions.FromDirectory(Path.Combine(directory, "cache"));
+            Dictionary<string, Dictionary<string, string>> hashes = new() { ["Sounds"] = new() { ["snd_music"] = "hash" } };
+            await G3MCacheService.WriteDataCacheAsync(sourcePath, new DataFileInfo { AudioGroupFiles = ["audio/music.dat"] }, hashes, [], [], options);
+            Assert.NotNull(G3MCacheService.TryReadDataCache(sourcePath, options));
+
+            await File.WriteAllBytesAsync(audioGroupPath, [1, 2, 3, 4], TestContext.Current.CancellationToken);
+            Assert.Null(G3MCacheService.TryReadDataCache(sourcePath, options));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 

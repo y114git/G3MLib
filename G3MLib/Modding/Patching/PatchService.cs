@@ -945,6 +945,7 @@ public partial class PatchService
 					dataFileInfo.BytecodeVersion = originalData.GeneralInfo?.BytecodeVersion ?? 0;
 					dataFileInfo.GmsVersion = GeneralInfoUtil.GetVersionDisplay(originalData.GeneralInfo);
 					dataFileInfo.GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(originalData);
+					dataFileInfo.AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(originalData)];
 					originalInfo = dataFileInfo;
 					phaseSw.Restart();
 					LogService.Log("[PatchService] Hashing original resources in memory...");
@@ -1026,6 +1027,7 @@ public partial class PatchService
 					dataFileInfo2.BytecodeVersion = modifiedData.GeneralInfo?.BytecodeVersion ?? 0;
 					dataFileInfo2.GmsVersion = GeneralInfoUtil.GetVersionDisplay(modifiedData.GeneralInfo);
 					dataFileInfo2.GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(modifiedData);
+					dataFileInfo2.AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(modifiedData)];
 					modifiedInfo = dataFileInfo2;
 					phaseSw.Restart();
 					LogService.Log("[PatchService] Hashing modified resources in memory...");

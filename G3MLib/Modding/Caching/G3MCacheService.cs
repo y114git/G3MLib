@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using G3MLib.DataFile;
+using G3MLib.DataFile.Util;
 
 namespace G3MLib.Modding.Caching;
 
@@ -112,11 +113,17 @@ public static class G3MCacheService
 			return null;
 		}
 		using var zip = ZipFile.OpenRead(cachePath);
-		if (!IsValidForSource(ReadJson<G3MCacheManifest>(zip, ManifestEntryName), sourcePath))
+		var manifest = ReadJson<G3MCacheManifest>(zip, ManifestEntryName);
+		if (!IsValidForSource(manifest, sourcePath))
 		{
 			return null;
 		}
-		return ReadJson<G3MDataAnalysisCache>(zip, AnalysisEntryName);
+		var analysis = ReadJson<G3MDataAnalysisCache>(zip, AnalysisEntryName);
+		if (analysis?.DataInfo != null)
+		{
+			analysis.DataInfo.AudioGroupFiles = manifest?.AudioGroups?.Select(stamp => stamp.File).ToList();
+		}
+		return analysis;
 	}
 
 	public static async Task WriteDataInfoCacheAsync(string sourcePath, G3MDataInfoSnapshot infoSnapshot, G3MCacheOptions? options)
@@ -172,7 +179,8 @@ public static class G3MCacheService
 				SourceFile = Path.GetFileName(sourcePath),
 				SourceSize = info.Length,
 				SourceLastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
-				SourceMd5 = dataInfo.Md5
+				SourceMd5 = dataInfo.Md5,
+				AudioGroups = CollectAudioGroupStamps(sourcePath, dataInfo.AudioGroupFiles)
 			};
 			var analysis = new G3MDataAnalysisCache
 			{
@@ -299,6 +307,10 @@ public static class G3MCacheService
 		{
 			return false;
 		}
+		if (manifest.AudioGroups == null || !AudioGroupsMatch(manifest.AudioGroups, CollectAudioGroupStamps(sourcePath, manifest.AudioGroups.Select(stamp => stamp.File))))
+		{
+			return false;
+		}
 		var info = new FileInfo(sourcePath);
 		if (info.Length != manifest.SourceSize)
 		{
@@ -309,6 +321,52 @@ public static class G3MCacheService
 			return string.Equals(HashService.ComputeFileHash(sourcePath), manifest.SourceMd5, StringComparison.OrdinalIgnoreCase);
 		}
 		return info.LastWriteTimeUtc.Ticks == manifest.SourceLastWriteUtcTicks;
+	}
+
+	private static List<G3MCacheAudioGroupStamp> CollectAudioGroupStamps(string sourcePath, IEnumerable<string>? knownFiles)
+	{
+		var dataDir = Path.GetDirectoryName(Path.GetFullPath(sourcePath));
+		if (string.IsNullOrWhiteSpace(dataDir) || !Directory.Exists(dataDir))
+		{
+			return [];
+		}
+		var options = new EnumerationOptions
+		{
+			MatchCasing = MatchCasing.CaseInsensitive,
+			RecurseSubdirectories = false
+		};
+		// Custom audio group paths are only known from the data file, so writers pass them in and readers reuse the recorded list.
+		var files = Directory.EnumerateFiles(dataDir, "audiogroup*.dat", options)
+			.Select(path => Path.GetFileName(path))
+			.Concat(knownFiles ?? [])
+			.Distinct(StringComparer.OrdinalIgnoreCase);
+		List<G3MCacheAudioGroupStamp> stamps = [];
+		foreach (var file in files)
+		{
+			var path = Path.GetFullPath(Path.Combine(dataDir, file));
+			if (!Paths.IsWithinDirectory(dataDir, path))
+			{
+				continue;
+			}
+			var info = new FileInfo(path);
+			stamps.Add(new G3MCacheAudioGroupStamp
+			{
+				File = file,
+				Size = info.Exists ? info.Length : -1,
+				LastWriteUtcTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : 0
+			});
+		}
+		stamps.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.File, b.File));
+		return stamps;
+	}
+
+	private static bool AudioGroupsMatch(List<G3MCacheAudioGroupStamp> cached, List<G3MCacheAudioGroupStamp> current)
+	{
+		return cached.Count == current.Count
+			&& cached.OrderBy(stamp => stamp.File, StringComparer.OrdinalIgnoreCase).Zip(current).All(pair =>
+				string.Equals(pair.First.File, pair.Second.File, StringComparison.OrdinalIgnoreCase)
+				&& pair.First.Size == pair.Second.Size
+				&& pair.First.LastWriteUtcTicks == pair.Second.LastWriteUtcTicks);
 	}
 
 	private static string GetCachePath(string directory, string sourcePath)

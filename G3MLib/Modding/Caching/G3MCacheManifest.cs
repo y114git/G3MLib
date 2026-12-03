@@ -29,4 +29,19 @@ public sealed class G3MCacheManifest
 
 	[JsonPropertyName("sourceMd5")]
 	public string? SourceMd5 { get; set; }
+
+	[JsonPropertyName("audioGroups")]
+	public List<G3MCacheAudioGroupStamp>? AudioGroups { get; set; }
+}
+
+public sealed class G3MCacheAudioGroupStamp
+{
+	[JsonPropertyName("file")]
+	public string File { get; set; } = "";
+
+	[JsonPropertyName("size")]
+	public long Size { get; set; }
+
+	[JsonPropertyName("lastWriteUtcTicks")]
+	public long LastWriteUtcTicks { get; set; }
 }

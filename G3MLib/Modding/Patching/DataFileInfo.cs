@@ -4,6 +4,9 @@ namespace G3MLib.Modding.Patching;
 
 public class DataFileInfo
 {
+	// Audio group files the data declares. Only stamped into the analysis cache, never serialized.
+	internal IReadOnlyList<string>? AudioGroupFiles { get; set; }
+
 	[JsonPropertyName("filename")]
 	public string? Filename { get; set; }
 

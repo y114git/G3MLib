@@ -143,7 +143,8 @@ public static partial class MergeService
 			Md5 = await HashService.ComputeFileHashAsync(path).ConfigureAwait(false),
 			BytecodeVersion = data.GeneralInfo?.BytecodeVersion ?? 0,
 			GmsVersion = GeneralInfoUtil.GetVersionDisplay(data.GeneralInfo),
-			GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(data)
+			GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(data),
+			AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(data)]
 		};
 		await G3MCacheService.WriteDataCacheAsync(path, info, hashes, nameCounts, orderedNames, cacheOptions).ConfigureAwait(false);
 		return (hashes, info, nameCounts, orderedNames);
