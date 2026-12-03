@@ -103,4 +103,41 @@ public sealed class DataIntegrityServiceTests
         Assert.Equal(result.Repairs.Count, result.Issues.Count(i => i.Severity == IntegritySeverity.Repair));
         Assert.Contains(result.Issues, i => i.Code == "FUNC.RestoredMissing" && i.Chunk == "FUNC");
     }
+
+    [Fact]
+    public void ValidateAndRepairHandleAbsentOptionalChunks()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.FORM.RemoveChunk("CODE");
+        data.FORM.RemoveChunk("SCPT");
+        data.FORM.RemoveChunk("SPRT");
+        data.FORM.RemoveChunk("TPAG");
+        data.FORM.RemoveChunk("SOND");
+        data.FORM.RemoveChunk("ROOM");
+
+        Assert.Null(data.Code);
+        Assert.Null(data.Rooms);
+
+        var validateResult = DataIntegrityService.ValidateOnly(data);
+        var repairResult = DataIntegrityService.RepairAndValidate(data);
+
+        Assert.True(validateResult.Success);
+        Assert.True(repairResult.Success);
+    }
+
+    [Fact]
+    public void ValidateRoomsReportsStaleRoomOrderEntryOnce()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.Rooms.Add(new GameMakerRoom { Name = data.Strings.MakeString("room1"), Caption = data.Strings.MakeString("") });
+        data.Rooms.Add(new GameMakerRoom { Name = data.Strings.MakeString("room2"), Caption = data.Strings.MakeString("") });
+        GameMakerRoom staleRoom = new() { Name = data.Strings.MakeString("room_stale") };
+        data.GeneralInfo.RoomOrder.Add(new GameMakerResourceById<GameMakerRoom, GameMakerChunkROOM> { Resource = staleRoom });
+
+        var result = DataIntegrityService.ValidateOnly(data);
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "GEN8.RoomOrderMissingRoom");
+        Assert.Equal("GEN8", issue.Chunk);
+        Assert.Equal("room_stale", issue.Resource);
+    }
 }

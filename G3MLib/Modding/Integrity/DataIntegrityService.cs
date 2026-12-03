@@ -142,6 +142,12 @@ public static class DataIntegrityService
 					replacement = data.Functions.ByName(canonicalName);
 					if (replacement == null)
 					{
+						if (data.Strings == null)
+						{
+							// no string table to name a new function, so keep the old reference
+							referencedFunctions.Add(function);
+							continue;
+						}
 						replacement = data.Functions.Define(canonicalName, data.Strings);
 						functionSet.Add(replacement);
 						restored++;
@@ -392,7 +398,7 @@ public static class DataIntegrityService
 
 	private static void RepairCodeSerializationOrder(GameMakerData data, DataIntegrityResult result)
 	{
-		if (data.Code.Count < 2)
+		if (data.Code == null || data.Code.Count < 2)
 		{
 			return;
 		}
@@ -525,9 +531,9 @@ public static class DataIntegrityService
 	{
 		var relinked = 0;
 		var created = 0;
-		HashSet<GameMakerCode> codeSet = [.. data.Code];
+		HashSet<GameMakerCode> codeSet = [.. data.Code ?? []];
 		var scriptNames = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var script in data.Scripts)
+		foreach (var script in data.Scripts ?? [])
 		{
 			if (script == null || script.Name?.Content == null)
 			{
@@ -544,20 +550,23 @@ public static class DataIntegrityService
 				}
 			}
 		}
-		foreach (var code in data.Code)
+		if (data.Scripts != null && data.Strings != null)
 		{
-			var codeName = code?.Name?.Content;
-			if (!string.IsNullOrEmpty(codeName) && code.ParentEntry == null && codeName.StartsWith("gml_Script_", StringComparison.Ordinal) && !codeName.StartsWith("gml_Script_anon_", StringComparison.Ordinal))
+			foreach (var code in data.Code ?? [])
 			{
-				var scriptName = codeName["gml_Script_".Length..];
-				if (!string.IsNullOrEmpty(scriptName) && !scriptNames.Contains(codeName) && scriptNames.Add(scriptName))
+				var codeName = code?.Name?.Content;
+				if (!string.IsNullOrEmpty(codeName) && code.ParentEntry == null && codeName.StartsWith("gml_Script_", StringComparison.Ordinal) && !codeName.StartsWith("gml_Script_anon_", StringComparison.Ordinal))
 				{
-					data.Scripts.Add(new GameMakerScript
+					var scriptName = codeName["gml_Script_".Length..];
+					if (!string.IsNullOrEmpty(scriptName) && !scriptNames.Contains(codeName) && scriptNames.Add(scriptName))
 					{
-						Name = data.Strings.MakeString(scriptName),
-						Code = code
-					});
-					created++;
+						data.Scripts.Add(new GameMakerScript
+						{
+							Name = data.Strings.MakeString(scriptName),
+							Code = code
+						});
+						created++;
+					}
 				}
 			}
 		}
@@ -595,7 +604,7 @@ public static class DataIntegrityService
 	private static void ValidateScriptCodeFunction(GameMakerData data, HashSet<GameMakerCode> codeSet, HashSet<GameMakerFunction> functionSet, DataIntegrityResult result)
 	{
 		var scriptNames = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var script in data.Scripts)
+		foreach (var script in data.Scripts ?? [])
 		{
 			if (script != null && script.Name?.Content != null)
 			{
@@ -606,7 +615,7 @@ public static class DataIntegrityService
 				result.Error("SCPT.MissingCode", "SCPT", script.Name?.Content, $"Script '{script.Name?.Content ?? "<null>"}' references missing CodeEntry '{script.Code.Name?.Content ?? "<null>"}'");
 			}
 		}
-		foreach (var code in data.Code)
+		foreach (var code in data.Code ?? [])
 		{
 			var codeName = code?.Name?.Content;
 			if (string.IsNullOrEmpty(codeName))
@@ -654,7 +663,7 @@ public static class DataIntegrityService
 
 	private static void ValidateObjects(GameMakerData data, HashSet<GameMakerCode> codeSet, HashSet<GameMakerGameObject> objectSet, HashSet<GameMakerSprite> spriteSet, DataIntegrityResult result)
 	{
-		foreach (var obj in data.GameObjects)
+		foreach (var obj in data.GameObjects ?? [])
 		{
 			if (obj == null)
 			{
@@ -716,14 +725,14 @@ public static class DataIntegrityService
 
 	private static void ValidateTextures(GameMakerData data, HashSet<GameMakerSprite> spriteSet, HashSet<GameMakerTexturePageItem> texturePageItemSet, HashSet<GameMakerEmbeddedTexture> embeddedTextureSet, DataIntegrityResult result)
 	{
-		foreach (var tpi in data.TexturePageItems)
+		foreach (var tpi in data.TexturePageItems ?? [])
 		{
 			if (tpi?.TexturePage != null && !embeddedTextureSet.Contains(tpi.TexturePage))
 			{
 				result.Error("TPAG.MissingTexture", "TPAG", tpi.Name?.Content, "TexturePageItem '" + (tpi.Name?.Content ?? "<unnamed>") + "' references missing EmbeddedTexture");
 			}
 		}
-		foreach (var sprite in data.Sprites)
+		foreach (var sprite in data.Sprites ?? [])
 		{
 			if (sprite == null)
 			{
@@ -737,7 +746,7 @@ public static class DataIntegrityService
 				}
 			}
 		}
-		foreach (var background in data.Backgrounds)
+		foreach (var background in data.Backgrounds ?? [])
 		{
 			if (background?.Texture != null && !texturePageItemSet.Contains(background.Texture))
 			{
@@ -748,7 +757,7 @@ public static class DataIntegrityService
 				result.Error("BGND.MissingSprite", "BGND", background.Name?.Content, "Background '" + (background.Name?.Content ?? "<unnamed>") + "' references missing exported Sprite");
 			}
 		}
-		foreach (var font in data.Fonts)
+		foreach (var font in data.Fonts ?? [])
 		{
 			if (font?.Texture != null && !texturePageItemSet.Contains(font.Texture))
 			{
@@ -759,7 +768,7 @@ public static class DataIntegrityService
 
 	private static void ValidateSounds(GameMakerData data, HashSet<GameMakerAudioGroup> audioGroupSet, DataIntegrityResult result)
 	{
-		foreach (var sound in data.Sounds)
+		foreach (var sound in data.Sounds ?? [])
 		{
 			if (sound?.AudioGroup != null && !audioGroupSet.Contains(sound.AudioGroup))
 			{
@@ -777,7 +786,18 @@ public static class DataIntegrityService
 	private static void ValidateRooms(GameMakerData data, RoomReferenceSets sets, DataIntegrityResult result)
 	{
 		var (codeSet, objectSet, spriteSet, backgroundSet, sequenceSet, particleSystemSet) = sets;
-		foreach (var room in data.Rooms)
+		HashSet<GameMakerRoom> roomSet = [.. data.Rooms ?? []];
+		if (data.Rooms != null && data.GeneralInfo?.RoomOrder != null)
+		{
+			foreach (var roomRef in data.GeneralInfo.RoomOrder)
+			{
+				if (roomRef?.Resource != null && !roomSet.Contains(roomRef.Resource))
+				{
+					result.Error("GEN8.RoomOrderMissingRoom", "GEN8", roomRef.Resource.Name?.Content, "GeneralInfo room order references missing Room '" + (roomRef.Resource.Name?.Content ?? "<null>") + "'");
+				}
+			}
+		}
+		foreach (var room in data.Rooms ?? [])
 		{
 			if (room == null)
 			{
@@ -787,16 +807,6 @@ public static class DataIntegrityService
 			if (room.CreationCodeId != null && !codeSet.Contains(room.CreationCodeId))
 			{
 				result.Error("ROOM.MissingCreationCode", "ROOM", room.Name?.Content, $"Room '{name}' references missing CreationCode '{room.CreationCodeId.Name?.Content ?? "<null>"}'");
-			}
-			if (data.GeneralInfo?.RoomOrder != null)
-			{
-				foreach (var roomRef in data.GeneralInfo.RoomOrder)
-				{
-					if (roomRef?.Resource != null && !data.Rooms.Contains(roomRef.Resource))
-					{
-						result.Error("GEN8.RoomOrderMissingRoom", "GEN8", roomRef.Resource.Name?.Content, "GeneralInfo room order references missing Room '" + (roomRef.Resource.Name?.Content ?? "<null>") + "'");
-					}
-				}
 			}
 			foreach (var view in room.Views ?? [])
 			{
