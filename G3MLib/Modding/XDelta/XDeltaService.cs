@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using G3MLib.Modding.Logging;
 
 namespace G3MLib.Modding.XDelta;
 
@@ -54,7 +55,7 @@ public class XDeltaService
 
 		if (TryEnsureOutputDirectory(outputPath) is { } failure)
 			return failure;
-		return await ExecuteXDeltaAsync(["-e", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(modifiedPath), Path.GetFullPath(outputPath)]).ConfigureAwait(false);
+		return await ExecuteXDeltaAsync(["-e", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(modifiedPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
 	}
 
 	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath)
@@ -68,7 +69,7 @@ public class XDeltaService
 
 		if (TryEnsureOutputDirectory(outputPath) is { } failure)
 			return failure;
-		return await ExecuteXDeltaAsync(["-d", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(patchPath), Path.GetFullPath(outputPath)]).ConfigureAwait(false);
+		return await ExecuteXDeltaAsync(["-d", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(patchPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
 	}
 
 	public Task<XDeltaResult> ExecuteRawAsync(string[] args)
@@ -77,7 +78,7 @@ public class XDeltaService
 		return _xdeltaPath == null ? Task.FromResult(FailedExecutableResult()) : ExecuteXDeltaAsync(args);
 	}
 
-	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args)
+	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null)
 	{
 		try
 		{
@@ -98,7 +99,9 @@ public class XDeltaService
 
 			var outputTask = process.StandardOutput.ReadToEndAsync();
 			var errorTask = process.StandardError.ReadToEndAsync();
-			using CancellationTokenSource timeoutCts = new(_processTimeout);
+			var cancellation = ModdingCancellation.Token;
+			using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+			timeoutCts.CancelAfter(_processTimeout);
 			try
 			{
 				await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -112,7 +115,17 @@ public class XDeltaService
 				}
 				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
 				{
-					// the process already exited, the timeout result below is still returned
+					// the process already exited, the timeout or cancellation below still applies
+				}
+				if (cancellation.IsCancellationRequested)
+				{
+					// a killed xdelta leaves a partial file that would look like a finished output
+					if (outputPath != null)
+					{
+						try { File.Delete(outputPath); }
+						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+					}
+					cancellation.ThrowIfCancellationRequested();
 				}
 				return new XDeltaResult
 				{
@@ -135,7 +148,7 @@ public class XDeltaService
 				Output = output
 			};
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			return new XDeltaResult { Success = false, Error = ex.Message };
 		}
