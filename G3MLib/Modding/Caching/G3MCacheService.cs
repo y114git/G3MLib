@@ -147,6 +147,7 @@ public static class G3MCacheService
 			dataFileInfo.BytecodeVersion = infoSnapshot.BytecodeVersion;
 			dataFileInfo.GmsVersion = infoSnapshot.Version;
 			dataFileInfo.GeneralInfo = infoSnapshot.GeneralInfo;
+			dataFileInfo.AudioGroupFiles = infoSnapshot.AudioGroupFiles;
 			await WriteDataCacheAsync(sourcePath, dataFileInfo, [], [], new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase), options, infoSnapshot).ConfigureAwait(false);
 		}
 	}
@@ -294,6 +295,7 @@ public static class G3MCacheService
 		obj.TopLevelCodeCount = topLevelCode;
 		obj.ChildCodeCount = (data.Code?.Count ?? 0) - topLevelCode;
 		obj.AudioGroups = data.AudioGroups?.Select(g => g?.Name?.Content ?? "?").ToList() ?? [];
+		obj.AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(data)];
 		obj.Extensions = data.Extensions?.Select(e => e?.Name?.Content ?? "?").ToList() ?? [];
 		obj.RoomOrderPreview = (from r in (generalInfo?.RoomOrder ?? []).Take(10)
 								select r?.Resource?.Name?.Content ?? "?").ToList();

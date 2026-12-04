@@ -1379,7 +1379,7 @@ public static class DiffService
 				using var firstData = await GameMakerIO.ReadAsync(stream).ConfigureAwait(false);
 				var loadTime = diffPhaseSw.Elapsed;
 				diffPhaseSw.Restart();
-				hashes1 = ResourceHashService.HashAll(firstData);
+				hashes1 = ResourceHashService.HashAll(firstData, file1Path);
 				var info = new DataFileInfo
 				{
 					Filename = Path.GetFileName(file1Path),
@@ -1387,7 +1387,8 @@ public static class DiffService
 					Md5 = file1Md5,
 					BytecodeVersion = firstData.GeneralInfo?.BytecodeVersion ?? 0,
 					GmsVersion = GeneralInfoUtil.GetVersionDisplay(firstData.GeneralInfo),
-					GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(firstData)
+					GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(firstData),
+					AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(firstData)]
 				};
 				await G3MCacheService.WriteDataCacheAsync(file1Path, info, hashes1, PatchService.GetResourceNameCountsForReuse(firstData), PatchService.GetOrderSensitiveResourceNamesForReuse(firstData), cacheOptions).ConfigureAwait(false);
 				var logMessage2 = new LogInterpolatedStringHandler(40, 3, out shouldAppend);
@@ -1427,7 +1428,7 @@ public static class DiffService
 				using var firstData = await GameMakerIO.ReadAsync(stream).ConfigureAwait(false);
 				var loadTime = diffPhaseSw.Elapsed;
 				diffPhaseSw.Restart();
-				hashes2 = ResourceHashService.HashAll(firstData);
+				hashes2 = ResourceHashService.HashAll(firstData, file2Path);
 				var info2 = new DataFileInfo
 				{
 					Filename = Path.GetFileName(file2Path),
@@ -1435,7 +1436,8 @@ public static class DiffService
 					Md5 = file2Md5,
 					BytecodeVersion = firstData.GeneralInfo?.BytecodeVersion ?? 0,
 					GmsVersion = GeneralInfoUtil.GetVersionDisplay(firstData.GeneralInfo),
-					GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(firstData)
+					GeneralInfo = GeneralInfoUtil.ExtractGeneralInfo(firstData),
+					AudioGroupFiles = [.. PatchInputService.ExternalAudioGroupPaths(firstData)]
 				};
 				await G3MCacheService.WriteDataCacheAsync(file2Path, info2, hashes2, PatchService.GetResourceNameCountsForReuse(firstData), PatchService.GetOrderSensitiveResourceNamesForReuse(firstData), cacheOptions).ConfigureAwait(false);
 				var logMessage4 = new LogInterpolatedStringHandler(40, 3, out shouldAppend);

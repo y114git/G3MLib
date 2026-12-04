@@ -2,6 +2,7 @@ using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
 using G3MLib.Modding.Caching;
 using G3MLib.Modding.Diffing;
+using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;
 
@@ -112,5 +113,83 @@ public class DiffServiceTests
     {
         using var stream = File.Create(path);
         GameMakerIO.Write(stream, data);
+    }
+
+    [Fact]
+    public async Task DiffWritesPathAwareSoundHashesAndAudioGroupFilesToSharedCache()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var dir1 = Path.Combine(directory, "v1");
+            var dir2 = Path.Combine(directory, "v2");
+            var cacheDir = Path.Combine(directory, "cache");
+            var reportPath = Path.Combine(directory, "diff.md");
+            Directory.CreateDirectory(Path.Combine(dir1, "audio"));
+            Directory.CreateDirectory(Path.Combine(dir2, "audio"));
+
+            var file1Path = Path.Combine(dir1, "data.win");
+            var file2Path = Path.Combine(dir2, "data.win");
+            var group1Path = Path.Combine(dir1, "audio", "custom.dat");
+            var group2Path = Path.Combine(dir2, "audio", "custom.dat");
+
+            static void WriteAudioGroup(string path, byte[] audioBytes)
+            {
+                using var groupData = GameMakerData.CreateNew2026LTS();
+                groupData.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = audioBytes });
+                Write(path, groupData);
+            }
+
+            WriteAudioGroup(group1Path, [10, 20, 30, 40]);
+            WriteAudioGroup(group2Path, [99, 88, 77, 66]);
+
+            string expectedPathAwareSoundHash;
+            using (var d1 = GameMakerData.CreateNew2026LTS())
+            {
+                while (d1.AudioGroups.Count == 0)
+                    d1.AudioGroups.Add(new GameMakerAudioGroup { Name = d1.Strings.MakeString("audiogroup_default") });
+                var customGroup = new GameMakerAudioGroup
+                {
+                    Name = d1.Strings.MakeString("ag_custom"),
+                    Path = d1.Strings.MakeString("audio/custom.dat")
+                };
+                d1.AudioGroups.Add(customGroup);
+                d1.Sounds.Add(new GameMakerSound
+                {
+                    Name = d1.Strings.MakeString("snd_external"),
+                    Type = d1.Strings.MakeString(".ogg"),
+                    GroupID = 1,
+                    AudioGroup = customGroup,
+                    AudioID = 0
+                });
+                Write(file1Path, d1);
+                expectedPathAwareSoundHash = ResourceHashService.HashAll(d1, file1Path)["Sounds"]["snd_external"];
+                Assert.NotEqual(ResourceHashService.HashAll(d1)["Sounds"]["snd_external"], expectedPathAwareSoundHash);
+            }
+
+            using (var d2 = Read(file1Path))
+            {
+                d2.GeneralInfo.LastObj++;
+                Write(file2Path, d2);
+            }
+
+            var cacheOptions = G3MCacheOptions.FromDirectory(cacheDir);
+            var diff = await DiffService.CompareAsync(file1Path, file2Path, reportPath, DiffReportMode.Standard, cacheOptions, TestContext.Current.CancellationToken);
+            Assert.True(diff.Success, diff.Error);
+            Assert.NotNull(diff.ByType);
+            Assert.True(diff.ByType.TryGetValue("Sounds", out var soundDiff) && soundDiff.Changed == 1);
+
+            var cached1 = G3MCacheService.TryReadDataCache(file1Path, cacheOptions);
+            Assert.NotNull(cached1);
+            Assert.Equal(expectedPathAwareSoundHash, cached1.ResourceHashes["Sounds"]["snd_external"]);
+
+            WriteAudioGroup(group1Path, [1, 2, 3, 4, 5]);
+            Assert.Null(G3MCacheService.TryReadDataCache(file1Path, cacheOptions));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

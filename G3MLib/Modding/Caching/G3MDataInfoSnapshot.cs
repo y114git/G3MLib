@@ -4,6 +4,8 @@ namespace G3MLib.Modding.Caching;
 
 public sealed class G3MDataInfoSnapshot
 {
+	internal IReadOnlyList<string>? AudioGroupFiles { get; set; }
+
 	[JsonPropertyName("file")]
 	public string File { get; set; } = "";
 
