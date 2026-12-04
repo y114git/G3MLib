@@ -108,4 +108,41 @@ public sealed class QoiConverterTests
         pixels[offset + 2] = red;
         pixels[offset + 3] = alpha;
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void QoiRoundTripOfNoisyImagesWithLongRunsMatchesTheSource(int seed)
+    {
+        Random random = new(seed);
+        GMImage image = new(257, 129);
+        var pixels = image.GetRawImageData();
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            // Mix long runs, small steps, large jumps, alpha changes and a run that reaches the last pixel
+            var mode = i > pixels.Length - 4000 ? 0 : random.Next(6);
+            if (mode == 0 || i == 0)
+            {
+                pixels.Slice(i, 4).Fill(i == 0 ? (byte)0 : pixels[i - 4]);
+                continue;
+            }
+            for (var c = 0; c < 4; c++)
+            {
+                pixels[i + c] = mode switch
+                {
+                    1 => (byte)(pixels[i - 4 + c] + random.Next(-1, 2)),
+                    2 => (byte)(pixels[i - 4 + c] + random.Next(-15, 16)),
+                    3 => c == 3 ? pixels[i - 4 + c] : (byte)random.Next(256),
+                    4 => pixels[random.Next(i / 4) * 4 + c],
+                    _ => (byte)random.Next(256)
+                };
+            }
+        }
+        var expected = pixels.ToArray();
+
+        var decoded = QoiConverter.GetImageFromSpan(QoiConverter.GetArrayFromImage(image));
+
+        Assert.Equal(expected, decoded.GetRawImageData().ToArray());
+    }
 }

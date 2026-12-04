@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace G3MLib.DataFile.Util;
 
@@ -75,41 +76,41 @@ public static class QoiConverter
         var pixelData = bytes.Slice(HeaderSize, length);
 
         var pos = 0;
-        var run = 0;
         byte r = 0, g = 0, b = 0, a = 255;
-        Span<byte> index = stackalloc byte[64 * 4];
+        var pixel = 0xFF000000u;
+        Span<uint> index = stackalloc uint[64];
+        index.Clear();
 
         GMImage img = new(width, height);
-        var rawData = img.GetRawImageData();
-        var rawDataLength = rawData.Length;
-        for (var rawDataPos = 0; rawDataPos < rawDataLength; rawDataPos += 4)
+        // Pixels are written whole: blue, green, red, alpha in memory order
+        var pixels = MemoryMarshal.Cast<byte, uint>(img.GetRawImageData());
+        var pixelCount = pixels.Length;
+        var written = 0;
+        while (written < pixelCount)
         {
-            if (run > 0)
+            int b1 = ReadPixelDataByte(pixelData, ref pos);
+            var run = 0;
+
+            if ((b1 & QOI_MASK_2) == QOI_INDEX)
             {
-                run--;
+                pixel = index[b1 ^ QOI_INDEX];
+                b = (byte)pixel;
+                g = (byte)(pixel >> 8);
+                r = (byte)(pixel >> 16);
+                a = (byte)(pixel >> 24);
+            }
+            else if ((b1 & QOI_MASK_3) == QOI_RUN_8)
+            {
+                run = b1 & 0x1f;
+            }
+            else if ((b1 & QOI_MASK_3) == QOI_RUN_16)
+            {
+                int b2 = ReadPixelDataByte(pixelData, ref pos);
+                run = (((b1 & 0x1f) << 8) | b2) + 32;
             }
             else
             {
-                int b1 = ReadPixelDataByte(pixelData, ref pos);
-
-                if ((b1 & QOI_MASK_2) == QOI_INDEX)
-                {
-                    var indexPos = (b1 ^ QOI_INDEX) << 2;
-                    r = index[indexPos];
-                    g = index[indexPos + 1];
-                    b = index[indexPos + 2];
-                    a = index[indexPos + 3];
-                }
-                else if ((b1 & QOI_MASK_3) == QOI_RUN_8)
-                {
-                    run = b1 & 0x1f;
-                }
-                else if ((b1 & QOI_MASK_3) == QOI_RUN_16)
-                {
-                    int b2 = ReadPixelDataByte(pixelData, ref pos);
-                    run = (((b1 & 0x1f) << 8) | b2) + 32;
-                }
-                else if ((b1 & QOI_MASK_2) == QOI_DIFF_8)
+                if ((b1 & QOI_MASK_2) == QOI_DIFF_8)
                 {
                     r += (byte)(((b1 & 48) << 26 >> 30) & 0xff);
                     g += (byte)(((b1 & 12) << 28 >> 22 >> 8) & 0xff);
@@ -144,18 +145,23 @@ public static class QoiConverter
                     if ((b1 & 1) != 0)
                         a = ReadPixelDataByte(pixelData, ref pos);
                 }
-
-                var indexPos2 = ((r ^ g ^ b ^ a) & 63) << 2;
-                index[indexPos2] = r;
-                index[indexPos2 + 1] = g;
-                index[indexPos2 + 2] = b;
-                index[indexPos2 + 3] = a;
+                pixel = b | (uint)g << 8 | (uint)r << 16 | (uint)a << 24;
             }
 
-            rawData[rawDataPos] = b;
-            rawData[rawDataPos + 1] = g;
-            rawData[rawDataPos + 2] = r;
-            rawData[rawDataPos + 3] = a;
+            // Every code, runs included, stores the current colour in the index
+            index[(r ^ g ^ b ^ a) & 63] = pixel;
+
+            // A run repeats the colour for this pixel and the next run pixels; a run past the end is cut off
+            var count = Math.Min(run + 1, pixelCount - written);
+            if (count == 1)
+            {
+                pixels[written++] = pixel;
+            }
+            else
+            {
+                pixels.Slice(written, count).Fill(pixel);
+                written += count;
+            }
         }
 
         length += HeaderSize;
