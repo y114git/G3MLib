@@ -360,15 +360,15 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
     /// <summary>
     /// Parse a reference chain. This function assumes that all of the object data was read already, it only fills in ValueVariable/ValueFunction on instructions.
     /// </summary>
-    internal static void ParseReferenceChain<T>(GameMakerReader reader, T obj) where T : class, GameMakerObject, IReferencedObject
+    internal static void ParseReferenceChain<T>(GameMakerReader reader, T obj, uint firstAddress) where T : class, GameMakerObject, IReferencedObject
     {
         if (reader.gameMakerData.UnsupportedBytecodeVersion)
         {
             return;
         }
 
-        // Get address of first instruction in the reference chain
-        var addr = reader.GetAddressForGameMakerObject(obj.FirstAddress);
+        // Address of the first instruction in the reference chain, as read with the pointer to it
+        var addr = firstAddress;
 
         // Loop over all occurrences in the chain, assigning the variable/function references
         GameMakerInstruction? instr = null;
@@ -1684,7 +1684,7 @@ public class GameMakerCode : GameMakerNamedResource, GameMakerObjectWithBlobs, I
             Instructions.Capacity = checked((int)reader.BytecodeAddresses[(uint)instructionStartPos].InstructionCount);
             while (reader.AbsPosition < instructionEndPos)
             {
-                Instructions.Add(reader.ReadGameMakerObject<GameMakerInstruction>());
+                Instructions.Add(reader.ReadGameMakerInstruction());
             }
 
             // Set this flag for code editor, etc. to not get confused later
@@ -1732,7 +1732,7 @@ public class GameMakerCode : GameMakerNamedResource, GameMakerObjectWithBlobs, I
                 Instructions.Capacity = checked((int)info.InstructionCount);
                 while (reader.AbsPosition < instructionEndPos)
                 {
-                    Instructions.Add(reader.ReadGameMakerObject<GameMakerInstruction>());
+                    Instructions.Add(reader.ReadGameMakerInstruction());
                 }
 
                 // Return from instruction blob

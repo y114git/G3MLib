@@ -71,8 +71,9 @@ public class GameMakerVariable : GameMakerNamedResource, ISearchable, GameMakerI
         Occurrences = reader.ReadUInt32();
         if (Occurrences > 0)
         {
-            FirstAddress = reader.ReadGameMakerObjectPointer<GameMakerInstruction>();
-            GameMakerInstruction.ParseReferenceChain(reader, this);
+            var firstAddress = reader.ReadUInt32();
+            FirstAddress = reader.GetGameMakerObjectAtAddress<GameMakerInstruction>(firstAddress);
+            GameMakerInstruction.ParseReferenceChain(reader, this, firstAddress);
         }
         else
         {

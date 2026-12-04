@@ -647,7 +647,8 @@ public class GameMakerReader : AdaptiveBinaryReader
         {
             var objCountInt = checked((int)objCount);
             objectPool = new(objCountInt);
-            objectPoolRev = new(objCountInt);
+            // Instructions, most of the objects, are not in the reverse map, so it grows as needed
+            objectPoolRev = [];
         }
     }
 
@@ -748,6 +749,29 @@ public class GameMakerReader : AdaptiveBinaryReader
             result = new T();
             objectPool.Add(address, result);
             objectPoolRev.Add(result, address);
+        }
+
+        result.Unserialize(this);
+        return result;
+    }
+
+    /// <summary>
+    /// Reads an instruction into the object pool. Instructions are only looked up by address (reference chains),
+    /// never by object, so they stay out of the reverse map, which saves hashing millions of objects.
+    /// </summary>
+    internal GameMakerInstruction ReadGameMakerInstruction()
+    {
+        var address = (uint)AbsPosition;
+        GameMakerInstruction result;
+        if (objectPool.TryGetValue(address, out var obj))
+        {
+            result = (GameMakerInstruction)obj;
+            unreadObjects.Remove(address);
+        }
+        else
+        {
+            result = new GameMakerInstruction();
+            objectPool.Add(address, result);
         }
 
         result.Unserialize(this);

@@ -64,11 +64,9 @@ public class GameMakerFunction : GameMakerNamedResource, GameMakerInstruction.IR
         Occurrences = reader.ReadUInt32();
         if (Occurrences > 0)
         {
-            if (reader.gameMakerData.IsVersionAtLeast(2, 3))
-                FirstAddress = reader.GetGameMakerObjectAtAddress<GameMakerInstruction>(reader.ReadUInt32() - 4);
-            else
-                FirstAddress = reader.ReadGameMakerObjectPointer<GameMakerInstruction>();
-            GameMakerInstruction.ParseReferenceChain(reader, this);
+            var firstAddress = reader.gameMakerData.IsVersionAtLeast(2, 3) ? reader.ReadUInt32() - 4 : reader.ReadUInt32();
+            FirstAddress = reader.GetGameMakerObjectAtAddress<GameMakerInstruction>(firstAddress);
+            GameMakerInstruction.ParseReferenceChain(reader, this, firstAddress);
         }
         else
         {
