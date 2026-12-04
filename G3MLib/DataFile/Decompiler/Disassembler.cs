@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using G3MLib.DataFile.Models;
 
@@ -14,6 +15,40 @@ public readonly record struct DisassemblyLine(int InstructionOffset, int TextOff
 
 public static class Disassembler
 {
+    // Position of each variable per list version. IndexOf over all variables for every local made disassembling
+    // every entry of a large data file quadratic.
+    private sealed record VariablePositions(int Version, Dictionary<GameMakerVariable, int> Positions);
+
+    private static readonly ConditionalWeakTable<IList<GameMakerVariable>, VariablePositions> VariablePositionCache = new();
+
+    private static int IndexOfVariable(IList<GameMakerVariable> vars, GameMakerVariable variable)
+    {
+        if (vars is not IVersionedList versioned)
+        {
+            return vars.IndexOf(variable);
+        }
+        var version = versioned.Version;
+        if (!VariablePositionCache.TryGetValue(vars, out var cached) || cached.Version != version)
+        {
+            Dictionary<GameMakerVariable, int> positions = new(vars.Count, ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < vars.Count; i++)
+            {
+                if (vars[i] is { } item)
+                {
+                    positions.TryAdd(item, i);
+                }
+            }
+            // A list changed while it was read is not cached
+            if (versioned.Version != version)
+            {
+                return vars.IndexOf(variable);
+            }
+            cached = new VariablePositions(version, positions);
+            VariablePositionCache.AddOrUpdate(vars, cached);
+        }
+        return cached.Positions.TryGetValue(variable, out var position) ? position : -1;
+    }
+
     private static void AppendLocalVarDefinitionsToStringBuilder(StringBuilder sb, GameMakerCode code, IList<GameMakerVariable> vars, GameMakerCodeLocals locals)
     {
         if (locals is null)
@@ -35,7 +70,7 @@ public static class Disassembler
             if (refVar is not null)
             {
                 sb.Append(' ');
-                sb.Append(vars.IndexOf(refVar));
+                sb.Append(IndexOfVariable(vars, refVar));
             }
             sb.Append('\n');
         }
