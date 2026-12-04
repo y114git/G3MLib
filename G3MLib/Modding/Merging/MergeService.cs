@@ -450,7 +450,8 @@ public static partial class MergeService
 
 			foreach (var patch in candidatePatches)
 			{
-				if (!patch.AsmEntries.TryGetValue(parentName, out var asm) ||
+				if ((!patch.AsmEntries.TryGetValue(parentName, out var asm) &&
+					 !patch.AsmEntries.TryGetValue(ResourceExportService.SafeName(parentName), out asm)) ||
 					!asm.Contains("\n> ", StringComparison.Ordinal))
 				{
 					continue;
@@ -758,6 +759,12 @@ public static partial class MergeService
 		{
 			patch.RemoveGmlEntry(resourceName);
 			patch.RemoveAsmEntry(resourceName);
+			var safeCodeKey = ResourceExportService.SafeName(resourceName);
+			if (!string.Equals(safeCodeKey, resourceName, StringComparison.Ordinal))
+			{
+				patch.RemoveGmlEntry(safeCodeKey);
+				patch.RemoveAsmEntry(safeCodeKey);
+			}
 		}
 
 		foreach (var path in patch.GetAllFilePaths().Where(p => IsPathForResource(p, resourceType, resourceName)).ToList())
@@ -2439,10 +2446,16 @@ public static partial class MergeService
 			return 0;
 
 		var added = 0;
-		foreach (var code in originalData.Code)
+		foreach (var descriptor in CodeEntryArchiveIdentity.DescribeEntries(originalData))
 		{
-			var codeName = code?.Name?.Content;
+			if (descriptor.ParentArchiveKey != null)
+				continue;
+
+			var codeName = descriptor.LogicalName;
+			var archiveKey = descriptor.ArchiveKey;
 			if (string.IsNullOrWhiteSpace(codeName) ||
+				finalPfs.GmlEntries.ContainsKey(archiveKey) ||
+				finalPfs.AsmEntries.ContainsKey(archiveKey) ||
 				finalPfs.GmlEntries.ContainsKey(codeName) ||
 				finalPfs.AsmEntries.ContainsKey(codeName))
 			{
@@ -2456,7 +2469,7 @@ public static partial class MergeService
 				continue;
 			}
 
-			finalPfs.AddGmlEntry(codeName, RemapAssetIndicesGml(originalGml, originalAssetRemap), codeName);
+			finalPfs.AddGmlEntry(archiveKey, RemapAssetIndicesGml(originalGml, originalAssetRemap), codeName);
 			added++;
 		}
 
