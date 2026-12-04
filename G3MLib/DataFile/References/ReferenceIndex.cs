@@ -677,7 +677,7 @@ internal struct EdgeList
     public int Count;
     public int Pending;
 
-    public readonly ArraySegment<Edge> Used => new(Items, 0, Count);
+    public readonly ArraySegment<Edge> Used => Items is null ? default : new(Items, 0, Count);
 }
 
 // One use without its target; the member name is kept as an index into a shared table to keep the edge at 24 bytes.
