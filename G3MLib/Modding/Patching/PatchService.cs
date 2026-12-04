@@ -3335,7 +3335,7 @@ public partial class PatchService
 		}
 		var pending = CollectDeferredDeletions(manifest.Resources);
 		pending.RemoveAll(deletedBeforeImport.Contains);
-		var deletedScriptNames = pending.Where(p => p.ResourceType == "Scripts").Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+		DeferredDeletionState state = new(pending.Where(p => p.ResourceType == "Scripts").Select(p => p.Name).ToHashSet(StringComparer.Ordinal));
 		if (pending.Count == 0)
 		{
 			return 0;
@@ -3345,10 +3345,12 @@ public partial class PatchService
 		do
 		{
 			progressed = false;
+			// Built once per pass; a removal in this pass can only make the set too large, which the next pass corrects
+			state.ReferencedCode = null;
 			for (var i = 0; i < pending.Count;)
 			{
 				var (resourceType, name) = pending[i];
-				if (!TryRemoveDeferredResource(data, resourceType, name, deletedScriptNames, logPreserved: false, out var removed))
+				if (!TryRemoveDeferredResource(data, resourceType, name, state, logPreserved: false, out var removed))
 				{
 					pending.RemoveAt(i);
 					continue;
@@ -3365,9 +3367,10 @@ public partial class PatchService
 		}
 		while (progressed && pending.Count > 0);
 
+		state.ReferencedCode = null;
 		foreach (var (resourceType, name) in pending)
 		{
-			if (TryRemoveDeferredResource(data, resourceType, name, deletedScriptNames, logPreserved: true, out _))
+			if (TryRemoveDeferredResource(data, resourceType, name, state, logPreserved: true, out _))
 			{
 				handledByType[resourceType] = handledByType.GetValueOrDefault(resourceType) + 1;
 			}
@@ -3424,7 +3427,13 @@ public partial class PatchService
 		return appliedTypes;
 	}
 
-	private static bool TryRemoveDeferredResource(GameMakerData data, string resourceType, string name, HashSet<string> deletedScriptNames, bool logPreserved, out bool removed)
+	private sealed class DeferredDeletionState(HashSet<string> deletedScriptNames)
+	{
+		public HashSet<string> DeletedScriptNames { get; } = deletedScriptNames;
+		public HashSet<GameMakerCode>? ReferencedCode { get; set; }
+	}
+
+	private static bool TryRemoveDeferredResource(GameMakerData data, string resourceType, string name, DeferredDeletionState state, bool logPreserved, out bool removed)
 	{
 		removed = false;
 		return resourceType switch
@@ -3434,7 +3443,7 @@ public partial class PatchService
 			"Fonts" => TryRemoveReferencedOrNamed(data, data.Fonts, "Fonts", name, IsFontReferenced, null, logPreserved, out removed),
 			"Sounds" => TryRemoveReferencedOrNamed(data, data.Sounds, "Sounds", name, IsSoundReferenced, null, logPreserved, out removed),
 			"GameObjects" => TryRemoveReferencedOrNamed(data, data.GameObjects, "GameObjects", name, IsGameObjectReferenced, (_, idx) => AdjustCollisionEventSubtypesAfterObjectRemoval(data, idx), logPreserved, out removed),
-			"CodeEntries" => TryRemoveReferencedOrNamed(data, data.Code, "CodeEntries", name, (d, code) => IsCodeReferenced(d, code, deletedScriptNames), (code, _) => RemoveCodeChildrenAndLocals(data, code), logPreserved, out removed),
+			"CodeEntries" => TryRemoveReferencedOrNamed(data, data.Code, "CodeEntries", name, (d, code) => IsCodeReferenced(d, code, state.ReferencedCode ??= CollectReferencedCode(d, state.DeletedScriptNames)), (code, _) => RemoveCodeChildrenAndLocals(data, code), logPreserved, out removed),
 			"Scripts" => TryRemoveScriptOnlyWhenCodeIsGone(data, name, logPreserved, out removed),
 			_ => false,
 		};
@@ -3810,11 +3819,12 @@ public partial class PatchService
 		}
 	}
 
-	private static bool IsCodeReferenced(GameMakerData data, GameMakerCode code, HashSet<string>? ignoredScriptNames = null)
+	private static bool IsCodeReferenced(GameMakerData data, GameMakerCode code, HashSet<GameMakerCode>? referencedCode = null)
 	{
+		referencedCode ??= CollectReferencedCode(data, null);
 		foreach (var target in EnumerateCodeTreeRecursive(code))
 		{
-			if (IsSingleCodeEntryReferenced(data, target, ignoredScriptNames))
+			if (referencedCode.Contains(target))
 			{
 				return true;
 			}
@@ -3822,33 +3832,31 @@ public partial class PatchService
 		return false;
 	}
 
-	private static bool IsSingleCodeEntryReferenced(GameMakerData data, GameMakerCode code, HashSet<string>? ignoredScriptNames)
+	private static HashSet<GameMakerCode> CollectReferencedCode(GameMakerData data, HashSet<string>? ignoredScriptNames)
 	{
+		HashSet<GameMakerCode> used = new(ReferenceEqualityComparer.Instance);
+		void Use(GameMakerCode? code)
+		{
+			if (code != null)
+			{
+				used.Add(code);
+			}
+		}
 		foreach (var script in data.Scripts)
 		{
-			if (script?.Code == code)
+			var scriptName = script?.Name?.Content;
+			if (ignoredScriptNames == null || string.IsNullOrEmpty(scriptName) || !ignoredScriptNames.Contains(scriptName))
 			{
-				var scriptName = script.Name?.Content;
-				if (ignoredScriptNames != null && !string.IsNullOrEmpty(scriptName) && ignoredScriptNames.Contains(scriptName))
-				{
-					continue;
-				}
-				return true;
+				Use(script?.Code);
 			}
 		}
 		foreach (var item in data.GlobalInitScripts ?? [])
 		{
-			if (item?.Code == code)
-			{
-				return true;
-			}
+			Use(item?.Code);
 		}
 		foreach (var listItem2 in data.GameEndScripts ?? [])
 		{
-			if (listItem2?.Code == code)
-			{
-				return true;
-			}
+			Use(listItem2?.Code);
 		}
 		foreach (var gameObject in data.GameObjects)
 		{
@@ -3858,39 +3866,29 @@ public partial class PatchService
 				{
 					foreach (var listItem5 in listItem4.Actions ?? [])
 					{
-						if (listItem5?.CodeId == code)
-						{
-							return true;
-						}
+						Use(listItem5?.CodeId);
 					}
 				}
 			}
 		}
 		foreach (var room in data.Rooms)
 		{
-			if (room?.CreationCodeId == code)
-			{
-				return true;
-			}
+			Use(room?.CreationCodeId);
 			foreach (var inst in room?.GameObjects ?? [])
 			{
-				if (inst?.CreationCode == code || inst?.PreCreateCode == code)
-				{
-					return true;
-				}
+				Use(inst?.CreationCode);
+				Use(inst?.PreCreateCode);
 			}
 			foreach (var listItem6 in room?.Layers ?? [])
 			{
 				foreach (var inst2 in listItem6?.InstancesData?.Instances ?? [])
 				{
-					if (inst2?.CreationCode == code || inst2?.PreCreateCode == code)
-					{
-						return true;
-					}
+					Use(inst2?.CreationCode);
+					Use(inst2?.PreCreateCode);
 				}
 			}
 		}
-		return false;
+		return used;
 	}
 
 	private static bool IsGameObjectReferenced(GameMakerData data, GameMakerGameObject gameObject)

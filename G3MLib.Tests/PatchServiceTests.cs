@@ -1443,6 +1443,61 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task ApplyPatchDeletesRoomFromRoomOrderAndShiftsCollisionTargets()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "deletions.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                foreach (var name in new[] { "room_a", "room_b" })
+                {
+                    var room = new GameMakerRoom { Name = original.Strings.MakeString(name) };
+                    original.Rooms.Add(room);
+                    original.GeneralInfo.RoomOrder.Add(new GameMakerResourceById<GameMakerRoom, GameMakerChunkROOM> { Resource = room });
+                }
+                foreach (var name in new[] { "obj_gone", "obj_target", "obj_hitter" })
+                    original.GameObjects.Add(new GameMakerGameObject { Name = original.Strings.MakeString(name) });
+                CodeImportGroup group = new(original);
+                group.QueueReplace("gml_Object_obj_hitter_Collision_obj_target", "x = 1;");
+                group.Import();
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                var roomA = modified.Rooms.ByName("room_a");
+                modified.GeneralInfo.RoomOrder.Remove(modified.GeneralInfo.RoomOrder.First(r => r.Resource == roomA));
+                modified.Rooms.Remove(roomA);
+                modified.GameObjects.Remove(modified.GameObjects.ByName("obj_gone"));
+                foreach (var evt in modified.GameObjects.ByName("obj_hitter").Events[4])
+                    evt.EventSubtype--;
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var output = Read(outputPath);
+            Assert.Null(output.Rooms.ByName("room_a"));
+            Assert.Equal(["room_b"], output.GeneralInfo.RoomOrder.Select(r => r.Resource.Name.Content));
+            Assert.Null(output.GameObjects.ByName("obj_gone"));
+            var collision = Assert.Single(output.GameObjects.ByName("obj_hitter").Events[4]);
+            Assert.Same(output.GameObjects.ByName("obj_target"), output.GameObjects[(int)collision.EventSubtype]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ApplyPatchImportsScriptWhoseNameContainsCollision()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
