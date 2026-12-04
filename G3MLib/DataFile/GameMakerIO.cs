@@ -281,6 +281,21 @@ public class GameMakerReader : AdaptiveBinaryReader
 
     public GameMakerData ReadGameMakerData()
     {
+        try
+        {
+            return ReadGameMakerDataCore();
+        }
+        catch
+        {
+            // A read that fails returns no data to dispose: its spilled audio file is closed here instead of waiting for the finalizer
+            gameMakerData?.AudioSpill?.Dispose();
+            gameMakerData?.AudioSpill = null;
+            throw;
+        }
+    }
+
+    private GameMakerData ReadGameMakerDataCore()
+    {
         // Create new data context
         GameMakerData data = new();
         gameMakerData = data;
@@ -344,44 +359,50 @@ public class GameMakerReader : AdaptiveBinaryReader
         // Skip extra processing if it's not a regular data file (e.g., audio group files)
         if (data.FORM.GEN8 is not null)
         {
-            // Initialize GML builtins
-            data.BuiltinList = new BuiltinList(data);
-
-            // Initialize game-specific data resolver
-            try
-            {
-                Decompiler.GameSpecificResolver.Initialize(data);
-            }
-            catch (Exception e)
-            {
-                SubmitWarning($"Error initializing game-specific data resolver:\n{e.GetType().FullName}: {e.Message}", false);
-                data.GameSpecificRegistry = new(); // Use a blank registry...
-            }
-
-            // Link texture group information, if relevant
-            GameMakerEmbeddedTexture.FindAllTextureInfo(data);
-
-            // Iterate over function names to see if 2023.11+ naming process was used (if necessary)
-            if (data.Functions is not null && data.IsVersionAtLeast(2023, 8) && !data.IsVersionAtLeast(2023, 11))
-            {
-                foreach (var function in data.Functions)
-                {
-                    // If name starts with "gml_Script" and contains a @ character, it should be from 2023.11
-                    if (function?.Name?.Content is string functionName &&
-                        functionName.StartsWith("gml_Script_", StringComparison.Ordinal) &&
-                        functionName.Contains('@', StringComparison.Ordinal))
-                    {
-                        data.SetGMS2Version(2023, 11);
-                        break;
-                    }
-                }
-            }
+            FinishGameData(data);
         }
 
         // Process any errors that may have occurred during object counting
         ProcessObjectCountingErrors(poolSize);
 
         return data;
+    }
+
+    // Builtins, the game-specific resolver, texture groups and the 2023.11 naming check of a full data file
+    private void FinishGameData(GameMakerData data)
+    {
+        // Initialize GML builtins
+        data.BuiltinList = new BuiltinList(data);
+
+        // Initialize game-specific data resolver
+        try
+        {
+            Decompiler.GameSpecificResolver.Initialize(data);
+        }
+        catch (Exception e)
+        {
+            SubmitWarning($"Error initializing game-specific data resolver:\n{e.GetType().FullName}: {e.Message}", false);
+            data.GameSpecificRegistry = new(); // Use a blank registry...
+        }
+
+        // Link texture group information, if relevant
+        GameMakerEmbeddedTexture.FindAllTextureInfo(data);
+
+        // Iterate over function names to see if 2023.11+ naming process was used (if necessary)
+        if (data.Functions is not null && data.IsVersionAtLeast(2023, 8) && !data.IsVersionAtLeast(2023, 11))
+        {
+            foreach (var function in data.Functions)
+            {
+                // If name starts with "gml_Script" and contains a @ character, it should be from 2023.11
+                if (function?.Name?.Content is string functionName &&
+                    functionName.StartsWith("gml_Script_", StringComparison.Ordinal) &&
+                    functionName.Contains('@', StringComparison.Ordinal))
+                {
+                    data.SetGMS2Version(2023, 11);
+                    break;
+                }
+            }
+        }
     }
 
     public GameMakerDebugData ReadGameMakerDebugData()

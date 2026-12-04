@@ -123,7 +123,7 @@ public static class ResourceHashService
 		{
 			var gameMakerEmbeddedAudio = data.EmbeddedAudio[i];
 			var key = $"audio_{i:D4}";
-			var secondData = gameMakerEmbeddedAudio?.Data ?? [];
+			var secondData = gameMakerEmbeddedAudio?.ReadDataWithoutKeeping() ?? [];
 			result[key] = HexHash(secondData);
 		});
 		return new Dictionary<string, string>(result, StringComparer.OrdinalIgnoreCase);
@@ -1093,9 +1093,9 @@ public static class ResourceHashService
 				Dictionary<int, string> hashes = [];
 				foreach (var (i, audio) in audioGroupData.EmbeddedAudio.Index())
 				{
-					if (audio?.Data != null)
+					if (audio?.ReadDataWithoutKeeping() is { } bytes)
 					{
-						hashes[i] = HexHash(audio.Data);
+						hashes[i] = HexHash(bytes);
 					}
 				}
 				if (hashes.Count > 0)

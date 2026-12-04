@@ -117,6 +117,7 @@ public class GameMakerData : IDisposable
 
     /// <summary>The temporary file holding embedded audio bytes that were not asked for yet; closed by <see cref="Dispose"/>.</summary>
     internal Util.AudioSpill? AudioSpill;
+    internal bool AudioSpillFailed;
 
     /// <summary>
     /// General info of the data file.

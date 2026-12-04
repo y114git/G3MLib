@@ -58,6 +58,18 @@ public sealed class EmbeddedAudioSpillTests : IDisposable
     }
 
     [Fact]
+    public void LengthAndAOnePassReadLeaveTheBytesInTheTemporaryFile()
+    {
+        using var data = Read(WriteFile());
+        var entry = data.EmbeddedAudio[2];
+
+        Assert.Equal(Entries[2].Length, entry.DataLength);
+        Assert.Equal(Entries[2], entry.ReadDataWithoutKeeping());
+        Assert.True(entry.IsSpilled);
+        Assert.Equal(Entries[1].Length, data.EmbeddedAudio[1].DataLength);
+    }
+
+    [Fact]
     public void RewritingGivesTheSameBytesWithoutLoadingTheAudio()
     {
         var path = WriteFile();

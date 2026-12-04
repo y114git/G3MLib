@@ -612,7 +612,7 @@ public sealed partial class ProjectContext
         }
 
         // Clean up saving structures
-        _audioGroups = null;
+        ReleaseAudioGroups();
     }
 
     /// <summary>

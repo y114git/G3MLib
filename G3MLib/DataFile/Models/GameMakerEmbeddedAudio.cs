@@ -37,6 +37,12 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
         }
     }
 
+    /// <summary>The number of bytes in <see cref="Data"/>, without reading them into memory.</summary>
+    public int DataLength => Volatile.Read(ref _spill) is not null ? _spillLength : _data?.Length ?? 0;
+
+    /// <summary>The bytes, without keeping them in memory when they still wait in a temporary file (hashing or exporting every entry once).</summary>
+    internal byte[] ReadDataWithoutKeeping() => Volatile.Read(ref _spill) is { } spill ? spill.Copy(this) ?? Data : Data;
+
     internal long SpillOffset => _spillOffset;
 
     internal int SpillLength => _spillLength;

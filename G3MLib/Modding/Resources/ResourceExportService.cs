@@ -1425,11 +1425,11 @@ public static partial class ResourceExportService
 				var gameMakerEmbeddedAudio = data.EmbeddedAudio[i];
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
-				File.WriteAllBytes(Path.Combine(text2, text + ".bin"), gameMakerEmbeddedAudio?.Data ?? []);
+				File.WriteAllBytes(Path.Combine(text2, text + ".bin"), gameMakerEmbeddedAudio?.ReadDataWithoutKeeping() ?? []);
 				ExportText.WriteAllText(contents: JsonSerializer.Serialize(new Dictionary<string, object>
 				{
 					["index"] = i,
-					["bytes"] = (gameMakerEmbeddedAudio?.Data?.Length).GetValueOrDefault()
+					["bytes"] = gameMakerEmbeddedAudio?.DataLength ?? 0
 				}, s_jsonOpts), path: Path.Combine(text2, text + ".json"), encoding: Encoding.UTF8);
 				BatchRun.Item(text);
 			}

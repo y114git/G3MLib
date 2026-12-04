@@ -215,7 +215,7 @@ public partial class ProjectContext
         }
 
         // Clean up loading structures
-        _audioGroups = null;
+        ReleaseAudioGroups();
         _streamedSoundFilenames = null;
     }
 

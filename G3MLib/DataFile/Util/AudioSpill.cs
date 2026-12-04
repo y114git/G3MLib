@@ -27,18 +27,21 @@ internal sealed class AudioSpill : IDisposable
     internal static bool TrySpill(GameMakerReader reader, GameMakerEmbeddedAudio entry, int length)
     {
         var data = reader.gameMakerData;
-        if (data is null || length < MinLength)
+        if (data is null || length < MinLength || data.AudioSpillFailed)
             return false;
         data.AudioSpill ??= Create();
+        // a temp folder that refuses one file refuses the next: the rest of the entries are read into memory without trying again
+        data.AudioSpillFailed = data.AudioSpill is null;
         return data.AudioSpill is { } spill && spill.Append(reader, entry, length);
     }
 
     private static AudioSpill? Create()
     {
         var path = Path.Combine(Path.GetTempPath(), "g3mlib-audio-" + Guid.NewGuid().ToString("N") + ".tmp");
+        SafeFileHandle? handle = null;
         try
         {
-            var handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
+            handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
             // Windows deletes on close even after a crash; elsewhere the name goes now and the open handle keeps the bytes
             if (!OperatingSystem.IsWindows())
                 File.Delete(path);
@@ -46,6 +49,7 @@ internal sealed class AudioSpill : IDisposable
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
+            handle?.Dispose();
             return null;
         }
     }
@@ -94,6 +98,20 @@ internal sealed class AudioSpill : IDisposable
             var bytes = GC.AllocateUninitializedArray<byte>(entry.SpillLength);
             ReadAt(bytes, entry.SpillOffset);
             entry.SetLoaded(bytes);
+            return bytes;
+        }
+    }
+
+    /// <summary>A copy of the bytes of a spilled entry that the entry does not keep, for a reader that passes over every entry once. Null when the entry is no longer spilled.</summary>
+    internal byte[]? Copy(GameMakerEmbeddedAudio entry)
+    {
+        lock (_gate)
+        {
+            if (!entry.IsSpilledTo(this))
+                return null;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var bytes = GC.AllocateUninitializedArray<byte>(entry.SpillLength);
+            ReadAt(bytes, entry.SpillOffset);
             return bytes;
         }
     }

@@ -116,6 +116,16 @@ public partial class ProjectContext
         return new string(chars);
     }
 
+    // Each audio group read keeps its large audio in a temporary file until it is disposed
+    private void ReleaseAudioGroups()
+    {
+        foreach (var group in _audioGroups?.Values ?? Enumerable.Empty<GameMakerData>())
+        {
+            group.Dispose();
+        }
+        _audioGroups = null;
+    }
+
     /// <summary>
     /// Requests the <see cref="GameMakerData"/> for an audiogroup, from the loaded or saving data file's directory. Only works during loading a project.
     /// </summary>
