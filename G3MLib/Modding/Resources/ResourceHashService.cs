@@ -22,6 +22,8 @@ public static class ResourceHashService
 	public static Dictionary<string, Dictionary<string, string>> HashAll(GameMakerData data, string? dataFilePath = null)
 	{
 		ArgumentNullException.ThrowIfNull(data);
+		var pageIndexMap = BuildPageIndexMap(data);
+		var pixels = HashTexturePixels(data, pageIndexMap);
 		return new Dictionary<string, Dictionary<string, string>>
 		{
 			["GeneralInfo"] = HashGeneralInfo(data),
@@ -38,9 +40,9 @@ public static class ResourceHashService
 			["EmbeddedTextures"] = HashEmbeddedTextures(data),
 			["TexturePageItems"] = HashTexturePageItems(data),
 			["EmbeddedImages"] = HashEmbeddedImages(data),
-			["Sprites"] = HashSprites(data),
+			["Sprites"] = HashSprites(data, pageIndexMap, pixels.Frames),
 			["Backgrounds"] = HashBackgrounds(data),
-			["Fonts"] = HashFonts(data),
+			["Fonts"] = HashFonts(data, pixels.FontTextures),
 			["Sounds"] = HashSounds(data, dataFilePath),
 			["Paths"] = HashPaths(data),
 			["Tilesets"] = HashTilesets(data),
@@ -512,40 +514,84 @@ public static class ResourceHashService
 		return new Dictionary<string, string> { ["TexturePageItems"] = hash };
 	}
 
-	private static Dictionary<string, string> HashSprites(GameMakerData data)
+	private sealed record PixelHashes(ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> Frames, ConcurrentDictionary<GameMakerTexturePageItem, string> FontTextures);
+
+	private sealed class PageWork
+	{
+		public int Index = -1;
+		public HashSet<(ushort X, ushort Y, ushort W, ushort H)>? Frames;
+		public List<GameMakerTexturePageItem>? FontTextures;
+	}
+
+	// Hashes the pixels of every sprite frame and font texture, decoding each texture page once.
+	private static PixelHashes HashTexturePixels(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap)
+	{
+		var frameHashes = new ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string>();
+		var fontHashes = new ConcurrentDictionary<GameMakerTexturePageItem, string>(ReferenceEqualityComparer.Instance);
+		var work = new Dictionary<GameMakerEmbeddedTexture, PageWork>(ReferenceEqualityComparer.Instance);
+		if (data.Sprites != null)
+		{
+			foreach (var (index, regions) in CollectRegionsPerPage(data, pageIndexMap))
+			{
+				var page = data.EmbeddedTextures[index];
+				if (page is null)
+				{
+					foreach (var (x, y, w, h) in regions)
+					{
+						frameHashes[(index, x, y, w, h)] = "";
+					}
+					continue;
+				}
+				if (!work.TryGetValue(page, out var entry))
+				{
+					work[page] = entry = new PageWork();
+				}
+				entry.Index = index;
+				entry.Frames = regions;
+			}
+		}
+		foreach (var font in data.Fonts ?? [])
+		{
+			if (font?.Name?.Content != null && font.Texture?.TexturePage is { } page)
+			{
+				if (!work.TryGetValue(page, out var entry))
+				{
+					work[page] = entry = new PageWork();
+				}
+				(entry.FontTextures ??= []).Add(font.Texture);
+			}
+		}
+		CancellableParallel.ForEach(work, new ParallelOptions
+		{
+			MaxDegreeOfParallelism = Math.Min(16, Environment.ProcessorCount)
+		}, delegate (KeyValuePair<GameMakerEmbeddedTexture, PageWork> item)
+		{
+			var (page, entry) = item;
+			var image = page.TextureData?.Image;
+			var (width, height, bgra) = image is null ? (0, 0, null) : GetBgraPixels(image);
+			foreach (var (x, y, w, h) in entry.Frames ?? [])
+			{
+				var hash = "";
+				if (bgra is not null)
+				{
+					TryHashTextureRegionPixels(bgra, new TextureRegion(entry.Index, width, height, x, y, w, h), out hash);
+				}
+				frameHashes[(entry.Index, x, y, w, h)] = hash;
+			}
+			foreach (var tpi in entry.FontTextures ?? [])
+			{
+				fontHashes[tpi] = bgra is null ? "" : HashTextureRegion(tpi, width, height, bgra);
+			}
+		});
+		return new PixelHashes(frameHashes, fontHashes);
+	}
+
+	private static Dictionary<string, string> HashSprites(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes)
 	{
 		if (data.Sprites == null)
 		{
 			return [];
 		}
-		var pageIndexMap = BuildPageIndexMap(data);
-		var regionsPerPage = CollectRegionsPerPage(data, pageIndexMap);
-		var frameHashes = new ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string>();
-		CancellableParallel.ForEach(regionsPerPage, new ParallelOptions
-		{
-			MaxDegreeOfParallelism = Math.Min(16, Environment.ProcessorCount)
-		}, delegate (KeyValuePair<int, HashSet<(ushort srcX, ushort srcY, ushort srcW, ushort srcH)>> kvp)
-		{
-			KeyValuePair<int, HashSet<(ushort, ushort, ushort, ushort)>> keyValuePair = kvp;
-			keyValuePair.Deconstruct(out var key, out var value);
-			var num = key;
-			var hashSet2 = value;
-			var gameMakerEmbeddedTexture = data.EmbeddedTextures[num];
-			if (gameMakerEmbeddedTexture?.TextureData?.Image == null)
-			{
-				foreach (var (item, listItem2, listItem3, listItem4) in hashSet2)
-				{
-					frameHashes[(num, item, listItem2, listItem3, listItem4)] = "";
-				}
-				return;
-			}
-			var (width, height, array) = GetRgbaPixels(gameMakerEmbeddedTexture.TextureData.Image);
-			foreach (var (num2, num3, num4, num5) in hashSet2)
-			{
-				TryHashTextureRegionPixels(array, new TextureRegion(num, width, height, num2, num3, num4, num5), out var hash);
-				frameHashes[(num, num2, num3, num4, num5)] = hash;
-			}
-		});
 		var result = new ConcurrentDictionary<string, string>();
 		CancellableParallel.ForEach(data.Sprites, delegate (GameMakerSprite gameMakerSprite)
 		{
@@ -727,63 +773,44 @@ public static class ResourceHashService
 		}
 	}
 
-	private static (int Width, int Height, byte[] Pixels) GetRgbaPixels(GMImage image)
+	// The pixels are only read, so a page that is already raw is used without a copy.
+	private static (int Width, int Height, byte[] Pixels) GetBgraPixels(GMImage image)
 	{
 		var rawImage = image.ConvertToRawBgra();
-		// Decoded images belong to this call; raw input pixels still belong to the caller.
-		var rgba = ReferenceEquals(rawImage, image) ? [.. rawImage.GetData()] : rawImage.GetData();
-		ReadOnlySpan<byte> bgra = rgba;
+		return (rawImage.Width, rawImage.Height, rawImage.GetData());
+	}
+
+	// Frame hashes are defined over RGBA bytes, so red and blue are swapped while a row is copied.
+	private static void CopyAsRgba(ReadOnlySpan<byte> bgra, Span<byte> rgba)
+	{
+		var source = MemoryMarshal.Cast<byte, uint>(bgra);
+		var target = MemoryMarshal.Cast<byte, uint>(rgba);
 		var offset = 0;
 		if (Vector.IsHardwareAccelerated)
 		{
-			var bgraPixels = MemoryMarshal.Cast<byte, uint>(bgra);
-			var rgbaPixels = MemoryMarshal.Cast<byte, uint>(rgba.AsSpan());
 			var vectorLength = Vector<uint>.Count;
-			var vectorEnd = bgraPixels.Length - bgraPixels.Length % vectorLength;
+			var vectorEnd = source.Length - source.Length % vectorLength;
 			var preserve = new Vector<uint>(0xFF00FF00);
 			var blue = new Vector<uint>(0x000000FF);
 			var red = new Vector<uint>(0x00FF0000);
-			for (var index = 0; index < vectorEnd; index += vectorLength)
+			for (; offset < vectorEnd; offset += vectorLength)
 			{
-				var pixels = new Vector<uint>(bgraPixels.Slice(index, vectorLength));
-				((pixels & preserve) | ((pixels & blue) << 16) | ((pixels & red) >> 16)).CopyTo(rgbaPixels.Slice(index, vectorLength));
+				var pixels = new Vector<uint>(source.Slice(offset, vectorLength));
+				((pixels & preserve) | ((pixels & blue) << 16) | ((pixels & red) >> 16)).CopyTo(target.Slice(offset, vectorLength));
 			}
-			offset = vectorEnd * 4;
 		}
-		for (; offset < bgra.Length; offset += 4)
+		for (; offset < source.Length; offset++)
 		{
-			(rgba[offset], rgba[offset + 2]) = (rgba[offset + 2], rgba[offset]);
+			var pixel = source[offset];
+			target[offset] = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) | ((pixel >> 16) & 0xFF);
 		}
-		return (rawImage.Width, rawImage.Height, rgba);
 	}
 
-	private static string HashTextureRegion(GameMakerTexturePageItem? tpi, ConcurrentDictionary<GameMakerEmbeddedTexture, Lazy<(int Width, int Height, byte[]? Pixels)>> pixelsByPage)
+	private static string HashTextureRegion(GameMakerTexturePageItem tpi, int pageW, int pageH, byte[] allPixels)
 	{
-		if (tpi?.TexturePage == null)
-		{
-			return "";
-		}
-		var pagePixels = pixelsByPage.GetOrAdd(tpi.TexturePage, texturePage => new Lazy<(int Width, int Height, byte[]? Pixels)>(delegate
-		{
-			if (texturePage.TextureData?.Image == null)
-			{
-				return default((int, int, byte[]));
-			}
-			return GetRgbaPixels(texturePage.TextureData.Image);
-		})).Value;
-		if (pagePixels.Pixels == null)
-		{
-			return "";
-		}
-		var (pageW, pageH, _) = pagePixels;
 		if (tpi.SourceWidth == 0 || tpi.SourceHeight == 0 || tpi.SourceX >= pageW || tpi.SourceY >= pageH || tpi.SourceX + tpi.SourceWidth > pageW || tpi.SourceY + tpi.SourceHeight > pageH)
 		{
 			return $"invalid:{tpi.SourceX}:{tpi.SourceY}:{tpi.SourceWidth}:{tpi.SourceHeight}:{pageW}:{pageH}";
-		}
-		var allPixels = pagePixels.Pixels;
-		if (allPixels == null)
-		{
-			return "";
 		}
 		TryHashTextureRegionPixels(allPixels, new TextureRegion(-1, pageW, pageH, tpi.SourceX, tpi.SourceY, tpi.SourceWidth, tpi.SourceHeight), out var regionHash);
 		return regionHash;
@@ -832,7 +859,7 @@ public static class ResourceHashService
 					hash = $"{invalidPrefix}:{srcX}:{srcY}:{srcW}:{srcH}:{pageW}:{pageH}:offset:{sourceOffsetLong}:{allPixels.LongLength}:{rowBytes}";
 					return;
 				}
-				Buffer.BlockCopy(allPixels, (int)sourceOffsetLong, buffer, dst, rowBytes);
+				CopyAsRgba(allPixels.AsSpan((int)sourceOffsetLong, rowBytes), buffer.AsSpan(dst, rowBytes));
 				dst += rowBytes;
 			}
 			hash = HexHash(buffer.AsSpan(0, regionSize));
@@ -893,13 +920,12 @@ public static class ResourceHashService
 		return new Dictionary<string, string>(result);
 	}
 
-	private static Dictionary<string, string> HashFonts(GameMakerData data)
+	private static Dictionary<string, string> HashFonts(GameMakerData data, ConcurrentDictionary<GameMakerTexturePageItem, string> textureHashes)
 	{
 		if (data.Fonts == null)
 		{
 			return [];
 		}
-		ConcurrentDictionary<GameMakerEmbeddedTexture, Lazy<(int Width, int Height, byte[]? Pixels)>> pixelsByPage = new ConcurrentDictionary<GameMakerEmbeddedTexture, Lazy<(int, int, byte[])>>(ReferenceEqualityComparer.Instance);
 		var result = new ConcurrentDictionary<string, string>();
 		CancellableParallel.ForEach(data.Fonts, delegate (GameMakerFont font)
 		{
@@ -932,7 +958,7 @@ public static class ResourceHashService
 						w.WriteNumber("texSrcY", texture.SourceY);
 						w.WriteNumber("texSrcW", texture.SourceWidth);
 						w.WriteNumber("texSrcH", texture.SourceHeight);
-						w.WriteString("textureHash", HashTextureRegion(texture, pixelsByPage));
+						w.WriteString("textureHash", textureHashes.GetValueOrDefault(texture, ""));
 					}
 					w.WriteStartArray("glyphs");
 					if (font.Glyphs != null)
