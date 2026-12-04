@@ -14,14 +14,21 @@ internal sealed class AudioSpill : IDisposable
     // Smaller entries cost less in memory than a file read each
     internal const int MinLength = 64 * 1024;
 
+    // The spill never takes the temp drive below this much free space; the entries that do not fit are read into memory
+    internal const long Reserve = 1L << 30;
+
+    // Free space of the temp drive as a test wants it seen; null asks the drive
+    internal static readonly AsyncLocal<long?> FreeSpaceForTests = new();
+
     private readonly SafeFileHandle _handle;
+    private readonly long _room;
     private readonly Lock _gate = new();
     private readonly List<GameMakerEmbeddedAudio> _entries = [];
     private long _length;
     private bool _failed;
     private bool _disposed;
 
-    private AudioSpill(SafeFileHandle handle) => _handle = handle;
+    private AudioSpill(SafeFileHandle handle, long room) => (_handle, _room) = (handle, room);
 
     /// <summary>Moves the next <paramref name="length"/> bytes of the reader into the spill file of the data being read. False when the entry has to be read into memory.</summary>
     internal static bool TrySpill(GameMakerReader reader, GameMakerEmbeddedAudio entry, int length)
@@ -37,7 +44,12 @@ internal sealed class AudioSpill : IDisposable
 
     private static AudioSpill? Create()
     {
-        var path = Path.Combine(Path.GetTempPath(), "g3mlib-audio-" + Guid.NewGuid().ToString("N") + ".tmp");
+        var folder = Path.GetTempPath();
+        // Asked once per read: entries that would pass the reserve stay in memory, and a drive another program fills meanwhile ends in the write failure below
+        var room = FreeSpace(folder) is { } free ? free - Reserve : long.MaxValue;
+        if (room < MinLength)
+            return null;
+        var path = Path.Combine(folder, "g3mlib-audio-" + Guid.NewGuid().ToString("N") + ".tmp");
         SafeFileHandle? handle = null;
         try
         {
@@ -45,7 +57,7 @@ internal sealed class AudioSpill : IDisposable
             // Windows deletes on close even after a crash; elsewhere the name goes now and the open handle keeps the bytes
             if (!OperatingSystem.IsWindows())
                 File.Delete(path);
-            return new AudioSpill(handle);
+            return new AudioSpill(handle, room);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -54,9 +66,25 @@ internal sealed class AudioSpill : IDisposable
         }
     }
 
+    // Null when the drive cannot tell (a network folder, for one): then only a failed write stops the spill
+    private static long? FreeSpace(string folder)
+    {
+        if (FreeSpaceForTests.Value is { } forTests)
+            return forTests;
+        try
+        {
+            return new DriveInfo(folder).AvailableFreeSpace;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private bool Append(GameMakerReader reader, GameMakerEmbeddedAudio entry, int length)
     {
-        if (_failed)
+        // A smaller entry later on may still fit, so a full room does not end the spill
+        if (_failed || _length + length > _room)
             return false;
         var start = reader.AbsPosition;
         var buffer = ArrayPool<byte>.Shared.Rent(Math.Min(length, 1 << 20));
@@ -72,9 +100,17 @@ internal sealed class AudioSpill : IDisposable
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // A full or failing temp drive: this entry and the rest are read into memory as before
+            // A full or failing temp drive: this entry and the rest are read into memory as before, and the part written of this one is given back
             _failed = true;
             reader.AbsPosition = start;
+            try
+            {
+                RandomAccess.SetLength(_handle, _length);
+            }
+            catch (IOException)
+            {
+                // the file goes when the data is disposed anyway
+            }
             return false;
         }
         finally

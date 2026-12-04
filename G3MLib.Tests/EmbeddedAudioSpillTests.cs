@@ -57,6 +57,26 @@ public sealed class EmbeddedAudioSpillTests : IDisposable
         Assert.Equal(Entries[1], data.EmbeddedAudio[1].Data);
     }
 
+    [Theory]
+    [InlineData(AudioSpill.Reserve + 10, false, false)] // below the reserve plus one entry: nothing goes to the temp drive
+    [InlineData(AudioSpill.Reserve + AudioSpill.MinLength + 100, true, false)] // room for the small large entry only
+    public void TheSpillLeavesTheReserveFreeOnTheTempDrive(long free, bool firstSpilled, bool lastSpilled)
+    {
+        var path = WriteFile();
+        AudioSpill.FreeSpaceForTests.Value = free;
+        try
+        {
+            using var data = Read(path);
+            Assert.Equal((firstSpilled, lastSpilled), (data.EmbeddedAudio[0].IsSpilled, data.EmbeddedAudio[2].IsSpilled));
+            Assert.Equal(Entries, data.EmbeddedAudio.Select(e => e.Data));
+            Assert.Equal(File.ReadAllBytes(path), Write(data));
+        }
+        finally
+        {
+            AudioSpill.FreeSpaceForTests.Value = null;
+        }
+    }
+
     [Fact]
     public void LengthAndAOnePassReadLeaveTheBytesInTheTemporaryFile()
     {
