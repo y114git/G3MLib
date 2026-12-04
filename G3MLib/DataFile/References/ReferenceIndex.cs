@@ -84,14 +84,16 @@ public sealed class ReferenceIndex
 
     /// <summary>
     /// Rescans the given owners after edits. An owner is a resource from a data file list (or a section such as
-    /// the general info). Owners that are no longer in the data file lose all their uses; new ones are added.
+    /// the general info). Owners added to or removed from a list since the last build or update are found here and need not be given:
+    /// removed ones lose all their uses and added ones are scanned. Owners changed in place must be given.
     /// </summary>
     public void Update(IEnumerable<object> changedOwners, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(changedOwners);
-        SyncRegistry();
+        List<object> moved = [];
+        SyncRegistry(moved);
         List<object> toScan = [];
-        foreach (var owner in changedOwners.Distinct(ReferenceEqualityComparer.Instance))
+        foreach (var owner in changedOwners.Concat(moved).Distinct(ReferenceEqualityComparer.Instance))
         {
             RemoveOwner(owner);
             if (_registry.Contains(owner))
@@ -508,9 +510,12 @@ public sealed class ReferenceIndex
     private static bool IsSection(PropertyInfo property, object? value) =>
         value is GameMakerObject section && section is not GameMakerResourceRef && property.PropertyType.Namespace == typeof(GameMakerString).Namespace;
 
-    // Brings the registry up to date after edits: only lists whose version changed are read again.
-    private void SyncRegistry()
+    // Brings the registry up to date after edits: only lists whose version changed are read again. Owners that joined or left a list go to moved.
+    private void SyncRegistry(List<object> moved)
     {
+        // Removals go first: an owner moved from one list to another stays registered whichever list is read first
+        List<object> removed = [];
+        List<object> added = [];
         foreach (var property in DataProperties.Value)
         {
             var value = ReadProperty(property);
@@ -535,21 +540,39 @@ public sealed class ReferenceIndex
                     {
                         if (!now.Contains(old))
                         {
-                            _registry.Remove(old);
+                            removed.Add(old);
                         }
                     }
                 }
                 List<object> owners = new(now.Count);
                 foreach (var item in now)
                 {
-                    _registry.Add(item);
+                    added.Add(item);
                     owners.Add(item);
                 }
                 _lists[list] = (version, owners);
             }
             else if (IsSection(property, value))
             {
-                _registry.Add(value);
+                added.Add(value);
+            }
+        }
+        foreach (var old in removed)
+        {
+            _registry.Remove(old);
+        }
+        foreach (var item in added)
+        {
+            if (_registry.Add(item))
+            {
+                moved.Add(item);
+            }
+        }
+        foreach (var old in removed)
+        {
+            if (!_registry.Contains(old))
+            {
+                moved.Add(old);
             }
         }
     }
