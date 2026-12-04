@@ -231,6 +231,28 @@ public partial class PatchService
 		}
 	}
 
+	// Importers catch item errors and record them in the batch run; without one they would pass unnoticed
+	private static bool ImportResourceType(string resourceType, GameMakerData data)
+	{
+		var supported = false;
+		var results = BatchRun.Collect(() => supported = ResourceImportService.Import(resourceType, data, resourceType));
+		if (!supported)
+		{
+			LogService.Warning("No native importer for " + resourceType + ", skipping");
+			return false;
+		}
+		var failed = false;
+		foreach (var result in results)
+		{
+			if (result.Kind == ResultKind.Failed)
+			{
+				LogService.Warning($"ERROR applying {resourceType}/{result.Name}: {result.Message}");
+				failed = true;
+			}
+		}
+		return !failed;
+	}
+
 	private static List<string> BuildResourceTypesToProcess(PatchFileSystem pfs, G3MPatchManifest? manifest)
 	{
 		var importOrder = ResourceTypeRegistry.ImportOrder;
@@ -258,14 +280,27 @@ public partial class PatchService
 		return resourceTypesToProcess;
 	}
 
-	private static bool HasScriptOrderOnlyAssetPayload(PatchFileSystem pfs)
+	// A patch that only reorders scripts or rooms carries their asset order sections and no resource files
+	private static List<string> GetOrderOnlyAssetTypes(PatchFileSystem pfs)
 	{
+		List<string> types = [];
 		var assetOrderPath = Path.Combine(pfs.HelpersPrefix, "asset_order.txt");
-		if (pfs.FileExists(assetOrderPath))
+		if (!pfs.FileExists(assetOrderPath))
 		{
-			return pfs.ReadAllLines(assetOrderPath).Any(line => string.Equals(line, "@@scripts@@", StringComparison.OrdinalIgnoreCase));
+			return types;
 		}
-		return false;
+		foreach (var line in pfs.ReadAllLines(assetOrderPath))
+		{
+			if (string.Equals(line, "@@scripts@@", StringComparison.OrdinalIgnoreCase))
+			{
+				types.Add("Scripts");
+			}
+			else if (string.Equals(line, "@@rooms@@", StringComparison.OrdinalIgnoreCase))
+			{
+				types.Add("Rooms");
+			}
+		}
+		return types;
 	}
 
 	private static (Dictionary<string, int> Weights, int TotalNonCodeWeight, bool HasCodeEntries, int NonCodeRangeStart, int NonCodeRange) CreateImportProgressState(IReadOnlyList<string> resourceTypes)
@@ -313,9 +348,11 @@ public partial class PatchService
 		var touchesTextureWorld = RequiresTextureMappingHelpers(resourceTypes) || resourceTypes.Contains("EmbeddedTextures", StringComparer.OrdinalIgnoreCase) || resourceTypes.Contains("TexturePageItems", StringComparer.OrdinalIgnoreCase);
 		var needsCodeRemapPreparation = hasCodeEntries && RequiresCodeRemapPreparation(resourceTypes);
 		var needsTexturePreservation = requiresFinalAssetReorder && touchesTextureWorld;
-		var helpers = CapturePatchHelpers(pfs, hasCodeEntries || requiresFinalAssetReorder, hasCodeEntries || requiresFinalAssetReorder, needsTexturePreservation);
+		var includeAssetOrder = hasCodeEntries || requiresFinalAssetReorder || resourceTypes.Contains("Sprites", StringComparer.OrdinalIgnoreCase);
+		var helpers = CapturePatchHelpers(pfs, includeAssetOrder, hasCodeEntries || requiresFinalAssetReorder, needsTexturePreservation);
 		var variablesFunctionsPath = Path.Combine(helpers.HelpersDir, "variables_functions.json");
 		var variablesFunctionsContent = (hasCodeEntries && pfs.FileExists(variablesFunctionsPath)) ? pfs.ReadAllText(variablesFunctionsPath) : null;
+		var codeMetadataContent = variablesFunctionsContent ?? (hasCodeEntries ? ReadCodeMetadataContent(pfs, helpers.HelpersDir) : null);
 		return new PatchApplyPreparation
 		{
 			NeedsFinalAssetReorder = requiresFinalAssetReorder,
@@ -327,7 +364,7 @@ public partial class PatchService
 			PatchCodeEntryNames = needsCodeRemapPreparation ? CapturePatchCodeEntryNames(pfs) : [],
 			UntouchedEmbeddedTextureSnapshot = needsTexturePreservation ? CaptureUntouchedEmbeddedTextures(data, pfs) : [],
 			StagedEmbeddedTexturesDir = needsTexturePreservation ? StageEmbeddedTexturesForAssetOrder(data, pfs) : null,
-			CodeMetadataForFinalCleanup = variablesFunctionsContent
+			CodeMetadataForFinalCleanup = codeMetadataContent
 		};
 	}
 
@@ -348,7 +385,7 @@ public partial class PatchService
 			try
 			{
 				ResourceImportService.SetDataPaths(dataPath, outputPath);
-				if (!ResourceImportService.Import(resourceType, data, resourceType))
+				if (!ImportResourceType(resourceType, data))
 				{
 					failedCount++;
 				}
@@ -387,16 +424,20 @@ public partial class PatchService
 		nonCodeImportSw.Start();
 		foreach (var resourceType in resourceTypes)
 		{
-			if (ApplyDeletedResources(data, manifest, resourceType) > 0)
+			if (!IsDeferredDeletionResourceType(resourceType) && ApplyDeletedResources(data, manifest, resourceType) > 0)
 			{
 				appliedCount++;
 			}
 			bool shouldAppend;
 			if (resourceType == "CodeEntries")
 			{
-				if (PrepareCodeAssetOrder(data, pfs, resourceTypes, preparation.Helpers, preCodeReorderSw))
+				if (PrepareCodeAssetOrder(data, pfs, resourceTypes, preparation.Helpers, preCodeReorderSw, out var preCodeReorderFailed))
 				{
 					appliedCount++;
+				}
+				if (preCodeReorderFailed)
+				{
+					failedCount++;
 				}
 				if (preparation.NeedsCodeRemapPreparation)
 				{
@@ -410,7 +451,7 @@ public partial class PatchService
 				LogService.Log("[PatchService] Applying CodeEntries via hybrid import (in-memory)...");
 				phaseSw.Restart();
 				codeImportSw.Start();
-				(bool, bool, string) codeImportResult = ImportCodeEntries(data, pfs, preparation.Helpers.HelpersDir, preparation.VariablesFunctionsContent);
+				(bool, bool, string) codeImportResult = ImportCodeEntries(data, pfs, preparation.Helpers, preparation.VariablesFunctionsContent ?? preparation.CodeMetadataForFinalCleanup);
 				if (preparation.CodeMetadataForFinalCleanup == null)
 				{
 					var text = preparation.CodeMetadataForFinalCleanup = codeImportResult.Item3;
@@ -492,9 +533,8 @@ public partial class PatchService
 				{
 					ResourceImportService.SetProgressRange(6, 24);
 				}
-				if (!ResourceImportService.Import(resourceType, data, resourceType))
+				if (!ImportResourceType(resourceType, data))
 				{
-					LogService.Warning("No native importer for " + resourceType + ", skipping");
 					failedCount++;
 				}
 				else
@@ -529,32 +569,36 @@ public partial class PatchService
 			}
 			if (resourceType == "Sprites")
 			{
-				ReorderAfterSpriteImport(data, pfs, resourceTypes, preparation.Helpers.HelpersDir, postSpriteReorderSw);
+				if (!ReorderAfterSpriteImport(data, pfs, resourceTypes, preparation.Helpers, postSpriteReorderSw))
+				{
+					failedCount++;
+				}
 			}
 			nonCodeProgress += resourceWeights.GetValueOrDefault(resourceType, 1);
 			LogService.Progress(nonCodeRangeStart + nonCodeRange * nonCodeProgress / Math.Max(totalNonCodeWeight, 1), 100);
 			progressIndex++;
 			progress?.Report(new BatchProgress(progressIndex, progressTotal, resourceType));
 		}
+		appliedCount += ApplyDeferredDeletedResources(data, manifest);
 		nonCodeImportSw.Stop();
 		return (AppliedCount: appliedCount, FailedCount: failedCount);
 	}
 
-	private static bool ApplyFinalAssetOrder(PatchApplyPreparation preparation, GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, bool scriptOrderOnly, Stopwatch reorderStopwatch)
+	private static (bool Applied, bool Failed) ApplyFinalAssetOrder(PatchApplyPreparation preparation, GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, bool scriptOrderOnly, Stopwatch reorderStopwatch)
 	{
 		var required = preparation.NeedsFinalAssetReorder;
 		var helpers = preparation.Helpers;
 		var stagedEmbeddedTexturesDir = preparation.StagedEmbeddedTexturesDir;
 		if (!required)
 		{
-			return false;
+			return (false, false);
 		}
 		string? reorderDir = null;
 		try
 		{
 			if (helpers.AssetOrderLines == null)
 			{
-				return false;
+				return (false, false);
 			}
 			reorderDir = Path.Combine(TempRoot.Path, $"g3mlib_final_reorder_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(reorderDir);
@@ -564,7 +608,7 @@ public partial class PatchService
 			if (helpers.TexturePageItemsBytes == null && helpers.SpriteFrameMapBytes == null && stagedEmbeddedTexturesDir == null && AssetOrderAlreadyMatches(data, filteredLines))
 			{
 				LogService.Log("[PatchService] Final asset order already matches target; skipping final reorder.");
-				return false;
+				return (false, false);
 			}
 			File.WriteAllLines(Path.Combine(reorderDir, "asset_order.txt"), filteredLines);
 			if (helpers.ObjectEventsBytes != null)
@@ -588,22 +632,16 @@ public partial class PatchService
 			reorderStopwatch.Start();
 			ResourceImportService.ImportAssetOrder(data, reorderDir);
 			reorderStopwatch.Stop();
-			return scriptOrderOnly;
+			return (scriptOrderOnly, false);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 		{
 			if (reorderStopwatch.IsRunning)
 			{
 				reorderStopwatch.Stop();
 			}
-			var handler = new LogInterpolatedStringHandler(44, 1, out var shouldAppend);
-			if (shouldAppend)
-			{
-				handler.AppendLiteral("[PatchService] Final asset reorder warning: ");
-				handler.AppendFormatted(ex.Message);
-			}
-			LogService.Log(ref handler);
-			return false;
+			LogService.Warning("[PatchService] Final asset reorder failed: " + ex.Message);
+			return (false, true);
 		}
 		finally
 		{
@@ -621,71 +659,60 @@ public partial class PatchService
 		}
 	}
 
-	private static void ReorderAfterSpriteImport(GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, string helpersDir, Stopwatch reorderStopwatch)
+	private static bool ReorderAfterSpriteImport(GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, PatchHelperSnapshot helpers, Stopwatch reorderStopwatch)
 	{
-		var assetOrderPath = Path.Combine(helpersDir, "asset_order.txt");
-		if (!pfs.FileExists(assetOrderPath))
+		var assetOrderPath = Path.Combine(helpers.HelpersDir, "asset_order.txt");
+		var orderLines = helpers.AssetOrderLines ?? (pfs.FileExists(assetOrderPath) ? pfs.ReadAllLines(assetOrderPath) : null);
+		if (orderLines == null)
 		{
-			return;
+			return true;
 		}
 		var reorderDir = Path.Combine(TempRoot.Path, $"g3mlib_reorder_{Guid.NewGuid():N}");
-		Directory.CreateDirectory(reorderDir);
-		var filteredLines = SelectAssetOrderSections(pfs.ReadAllLines(assetOrderPath), BuildRelevantAssetOrderSections(resourceTypes, includeScriptsForCodeEntries: false), "TexturePageItems", "EmbeddedTextures");
-		File.WriteAllLines(Path.Combine(reorderDir, "asset_order.txt"), filteredLines);
-		LogService.Log("[PatchService] Re-ordering assets after sprite import...");
-		ResourceImportService.SetPatchFileSystem(null);
 		try
 		{
+			Directory.CreateDirectory(reorderDir);
+			var filteredLines = SelectAssetOrderSections(orderLines, BuildRelevantAssetOrderSections(resourceTypes, includeScriptsForCodeEntries: false), "TexturePageItems", "EmbeddedTextures");
+			File.WriteAllLines(Path.Combine(reorderDir, "asset_order.txt"), filteredLines);
+			LogService.Log("[PatchService] Re-ordering assets after sprite import...");
+			ResourceImportService.SetPatchFileSystem(null);
 			reorderStopwatch.Start();
 			ResourceImportService.ImportAssetOrder(data, reorderDir);
 			reorderStopwatch.Stop();
+			return true;
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 		{
 			if (reorderStopwatch.IsRunning)
 			{
 				reorderStopwatch.Stop();
 			}
-			var handler = new LogInterpolatedStringHandler(44, 1, out var shouldAppend);
-			if (shouldAppend)
-			{
-				handler.AppendLiteral("[PatchService] Post-sprite reorder warning: ");
-				handler.AppendFormatted(ex.Message);
-			}
-			LogService.Log(ref handler);
+			LogService.Warning("[PatchService] Post-sprite reorder failed: " + ex.Message);
+			return false;
 		}
 		finally
 		{
 			ResourceImportService.SetPatchFileSystem(pfs);
-			try
+			if (Directory.Exists(reorderDir))
 			{
-				Directory.Delete(reorderDir, recursive: true);
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				LogService.Warning(ex.Message);
+				try
+				{
+					Directory.Delete(reorderDir, recursive: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					LogService.Warning(ex.Message);
+				}
 			}
 		}
 	}
 
-	private static bool PrepareCodeAssetOrder(GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, PatchHelperSnapshot helpers, Stopwatch reorderStopwatch)
+	// Code import needs every GameObject the target order names, so missing ones are added as empty objects first
+	private static void CreateMissingTargetObjects(GameMakerData data, string[] orderLines)
 	{
-		var helpersDir = helpers.HelpersDir;
-		var capturedAssetOrderLines = helpers.AssetOrderLines;
-		var objectEvents = helpers.ObjectEventsBytes;
-		var assetOrderPath = Path.Combine(helpersDir, "asset_order.txt");
-		if (!pfs.FileExists(assetOrderPath))
-		{
-			return false;
-		}
-		var orderLines = capturedAssetOrderLines ?? pfs.ReadAllLines(assetOrderPath);
 		Dictionary<string, int> targetObjectCounts = [];
 		var inObjects = false;
-		var array = orderLines;
-		int i;
-		for (i = 0; i < array.Length; i++)
+		foreach (var line in orderLines)
 		{
-			var line = array[i];
 			if (line.StartsWith("@@", StringComparison.Ordinal))
 			{
 				inObjects = line == "@@objects@@";
@@ -709,11 +736,8 @@ public partial class PatchService
 			}
 		}
 		var createdObjects = 0;
-		foreach (var item in targetObjectCounts)
+		foreach (var (name3, targetCount) in targetObjectCounts)
 		{
-			item.Deconstruct(out var key, out i);
-			var name3 = key;
-			var targetCount = i;
 			for (var count = existingObjectCounts.GetValueOrDefault(name3); count < targetCount; count++)
 			{
 				data.GameObjects.Add(new GameMakerGameObject
@@ -735,9 +759,25 @@ public partial class PatchService
 			}
 			LogService.Log(ref handler);
 		}
-		var reorderDir = Path.Combine(TempRoot.Path, $"g3mlib_aoreorder_{Guid.NewGuid():N}");
+	}
+
+	private static bool PrepareCodeAssetOrder(GameMakerData data, PatchFileSystem pfs, IReadOnlyList<string> resourceTypes, PatchHelperSnapshot helpers, Stopwatch reorderStopwatch, out bool failed)
+	{
+		failed = false;
+		var helpersDir = helpers.HelpersDir;
+		var capturedAssetOrderLines = helpers.AssetOrderLines;
+		var objectEvents = helpers.ObjectEventsBytes;
+		var assetOrderPath = Path.Combine(helpersDir, "asset_order.txt");
+		if (capturedAssetOrderLines == null && !pfs.FileExists(assetOrderPath))
+		{
+			return false;
+		}
+		string? reorderDir = null;
 		try
 		{
+			var orderLines = capturedAssetOrderLines ?? pfs.ReadAllLines(assetOrderPath);
+			CreateMissingTargetObjects(data, orderLines);
+			reorderDir = Path.Combine(TempRoot.Path, $"g3mlib_aoreorder_{Guid.NewGuid():N}");
 			LogService.Log("[PatchService] Reordering assets to match TARGET order...");
 			reorderStopwatch.Start();
 			Directory.CreateDirectory(reorderDir);
@@ -751,51 +791,51 @@ public partial class PatchService
 			ResourceImportService.SetPatchFileSystem(null);
 			ResourceImportService.ImportAssetOrder(data, reorderDir);
 			reorderStopwatch.Stop();
-			shouldAppend = true;
-			return shouldAppend;
+			return true;
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 		{
 			if (reorderStopwatch.IsRunning)
 			{
 				reorderStopwatch.Stop();
 			}
-			var logMessage2 = new LogInterpolatedStringHandler(38, 1, out var shouldAppend2);
-			if (shouldAppend2)
-			{
-				logMessage2.AppendLiteral("[PatchService] Asset reorder warning: ");
-				logMessage2.AppendFormatted(ex.Message);
-			}
-			LogService.Log(ref logMessage2);
-			shouldAppend = false;
-			return shouldAppend;
+			LogService.Warning("[PatchService] Asset reorder failed: " + ex.Message);
+			failed = true;
+			return false;
 		}
 		finally
 		{
 			ResourceImportService.SetPatchFileSystem(pfs);
-			try
+			if (reorderDir != null && Directory.Exists(reorderDir))
 			{
-				Directory.Delete(reorderDir, recursive: true);
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				LogService.Warning(ex.Message);
+				try
+				{
+					Directory.Delete(reorderDir, recursive: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					LogService.Warning(ex.Message);
+				}
 			}
 		}
 	}
 
-	private static (bool Success, bool GmlCompilationRan, string? CodeMetadata) ImportCodeEntries(GameMakerData data, PatchFileSystem pfs, string helpersDir, string? capturedVariablesFunctionsContent)
+	private static (bool Success, bool GmlCompilationRan, string? CodeMetadata) ImportCodeEntries(GameMakerData data, PatchFileSystem pfs, PatchHelperSnapshot helpers, string? capturedCodeMetadataContent)
 	{
-		var codeMetadata = ReadCodeMetadataContent(pfs, helpersDir);
-		if (codeMetadata != null && pfs.FileExists(Path.Combine(helpersDir, "variables_functions.json")))
-		{
-			codeMetadata = capturedVariablesFunctionsContent ?? codeMetadata;
-		}
+		var helpersDir = helpers.HelpersDir;
+		var codeMetadata = capturedCodeMetadataContent ?? ReadCodeMetadataContent(pfs, helpersDir);
 		string? objectEvents = null;
-		var objectEventsPath = Path.Combine(helpersDir, "object_events.json");
-		if (pfs.FileExists(objectEventsPath))
+		if (helpers.ObjectEventsBytes != null)
 		{
-			objectEvents = pfs.ReadAllText(objectEventsPath);
+			objectEvents = Encoding.UTF8.GetString(helpers.ObjectEventsBytes);
+		}
+		else
+		{
+			var objectEventsPath = Path.Combine(helpersDir, "object_events.json");
+			if (pfs.FileExists(objectEventsPath))
+			{
+				objectEvents = pfs.ReadAllText(objectEventsPath);
+			}
 		}
 		string? globalScripts = null;
 		if (pfs.FileExists("GlobalScripts/global_scripts.json"))
@@ -815,10 +855,13 @@ public partial class PatchService
 				handler.AppendLiteral(" ASM entries from PFS");
 			}
 			LogService.Log(ref handler);
-			ImportCodeEntriesDirect(data, pfs.GmlEntries, pfs.AsmEntries, pfs.AsmEntryPaths, pfs.CodeEntryLogicalNames, helpersDir, out var gmlCompilationRan, codeMetadata, objectEvents);
+			ImportCodeEntriesDirect(data, new CodeImportSources(pfs.GmlEntries, pfs.AsmEntries, pfs.AsmEntryPaths, pfs.CodeEntryLogicalNames, codeMetadata, objectEvents), out var gmlCompilationRan);
 			if (hasScripts)
 			{
-				ResourceImportService.Import("Scripts", data, "Scripts");
+				if (!ImportResourceType("Scripts", data))
+				{
+					throw new InvalidOperationException("Scripts failed to import after CodeEntries");
+				}
 				LogService.Log("[PatchService] Re-applied Scripts after CodeEntries");
 			}
 			if (globalScripts != null)
@@ -828,7 +871,7 @@ public partial class PatchService
 			}
 			return (Success: true, GmlCompilationRan: gmlCompilationRan, CodeMetadata: codeMetadata);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 		{
 			LogService.Warning("ERROR applying CodeEntries: " + ex.Message);
 			return (Success: false, GmlCompilationRan: false, CodeMetadata: codeMetadata);
@@ -1799,12 +1842,14 @@ public partial class PatchService
 		{
 			return [];
 		}
+		var safeBaseName = ResourceExportService.SafeName(baseName);
 		List<string> result = [];
 		var directories = Directory.GetDirectories(directory);
 		foreach (var subdirectory in directories)
 		{
 			var folderName = Path.GetFileName(subdirectory);
-			if (string.Equals(StripIdxSuffix(folderName), baseName, StringComparison.Ordinal))
+			var stripped = StripIdxSuffix(folderName);
+			if (string.Equals(stripped, baseName, StringComparison.Ordinal) || string.Equals(stripped, safeBaseName, StringComparison.Ordinal))
 			{
 				result.Add(folderName);
 			}
@@ -1825,32 +1870,46 @@ public partial class PatchService
 	{
 		foreach (var change in (changes.Changed ?? []).Concat(changes.New ?? []))
 		{
-			if (string.IsNullOrWhiteSpace(change.Name) || !codeEntriesInMemory.TryGetValue(change.Name, out (string, string, string, Dictionary<string, (string, string)>) entry))
+			if (string.IsNullOrWhiteSpace(change.Name))
 			{
-				var resourceChange = change;
-				if (resourceChange.Files == null)
-				{
-					_ = resourceChange.Files = [];
-				}
+				change.Files ??= [];
 				continue;
 			}
 			var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-			if (entry.Item2 != null)
+			if (codeEntriesInMemory.TryGetValue(change.Name, out var directEntry))
 			{
-				files[change.Name + ".gml"] = $"CodeEntries/{change.Name}/{change.Name}.gml";
+				AddCodeEntryArchiveFiles(files, change.Name, directEntry);
 			}
-			if (entry.Item3 != null)
+			else
 			{
-				files[change.Name + ".asm"] = $"CodeEntries/{change.Name}/{change.Name}.asm";
-			}
-			if (entry.Item4 != null)
-			{
-				foreach (var (childLeafKey, _) in entry.Item4)
+				foreach (var (archiveKey, candidate) in codeEntriesInMemory)
 				{
-					files[childLeafKey + ".asm"] = $"CodeEntries/{change.Name}/{childLeafKey}.asm";
+					if (string.Equals(candidate.LogicalName, change.Name, StringComparison.Ordinal))
+					{
+						AddCodeEntryArchiveFiles(files, archiveKey, candidate);
+					}
 				}
 			}
 			change.Files = files;
+		}
+	}
+
+	private static void AddCodeEntryArchiveFiles(Dictionary<string, string> files, string archiveKey, (string LogicalName, string? gml, string? asm, Dictionary<string, (string LogicalName, string Asm)>? childAsms) entry)
+	{
+		if (entry.gml != null)
+		{
+			files[archiveKey + ".gml"] = $"CodeEntries/{archiveKey}/{archiveKey}.gml";
+		}
+		if (entry.asm != null)
+		{
+			files[archiveKey + ".asm"] = $"CodeEntries/{archiveKey}/{archiveKey}.asm";
+		}
+		if (entry.childAsms != null)
+		{
+			foreach (var (childLeafKey, _) in entry.childAsms)
+			{
+				files[childLeafKey + ".asm"] = $"CodeEntries/{archiveKey}/{childLeafKey}.asm";
+			}
 		}
 	}
 
@@ -2249,11 +2308,9 @@ public partial class PatchService
 		try
 		{
 			var resourceTypesToProcess = BuildResourceTypesToProcess(pfs, manifest);
-			var scriptOrderOnly = resourceTypesToProcess.Count == 0 && HasScriptOrderOnlyAssetPayload(pfs);
-			if (scriptOrderOnly)
-			{
-				resourceTypesToProcess.Add("Scripts");
-			}
+			var orderOnlyTypes = resourceTypesToProcess.Count == 0 ? GetOrderOnlyAssetTypes(pfs) : [];
+			var scriptOrderOnly = orderOnlyTypes.Count > 0;
+			resourceTypesToProcess.AddRange(orderOnlyTypes);
 			var hasCodeEntries = CreateImportProgressState(resourceTypesToProcess).HasCodeEntries;
 			if (validateBeforeApply)
 			{
@@ -2336,10 +2393,13 @@ public partial class PatchService
 			preparation = PreparePatchApply(data, pfs, resourceTypesToProcess, applyPlan, hasCodeEntries, scriptOrderOnly);
 			(var appliedCount, var failedCount) = ImportPatchResources(data, pfs, manifest, resourceTypesToProcess, preparation, hasCodeEntries, dataPath, outputPath, nonCodeImportSw, codeImportSw, phaseSw, preCodeReorderSw, postSpriteReorderSw, logDetailedCodeImport, progress);
 			finalizeSw.Start();
-			appliedCount += ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw) ? 1 : 0;
+			var finalReorder = ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw);
+			appliedCount += finalReorder.Applied ? 1 : 0;
+			failedCount += finalReorder.Failed ? 1 : 0;
 			if (preparation.VariablesFunctionsContent != null && preparation.OriginalGmlForCodeRemap.Count > 0)
 			{
-				preparation.GmlCompilationRan |= RecompileUntouchedCodeForAssetOrderShifts(data, preparation.AssetNamesAtCodeImportStart, preparation.OriginalGmlForCodeRemap, preparation.PatchCodeEntryNames, preparation.Helpers.HelpersDir, preparation.VariablesFunctionsContent);
+				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
+				preparation.GmlCompilationRan |= RecompileUntouchedCodeForAssetOrderShifts(data, preparation.AssetNamesAtCodeImportStart, preparation.OriginalGmlForCodeRemap, preparation.PatchCodeEntryNames, preparation.VariablesFunctionsContent, capturedObjectEvents);
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
@@ -2551,7 +2611,7 @@ public partial class PatchService
 				}
 				if (!inMemoryResult.Success)
 				{
-					if (!usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
+					if (allowXdeltaFallback && !usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 					{
 						// The xdelta output still needs the audio groups the patch's sounds were written to
 						audioStaging.Commit();
@@ -2576,7 +2636,7 @@ public partial class PatchService
 				if (savedValidationError != null)
 				{
 					DeleteInvalidOutput(outputPath);
-					if (!usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
+					if (allowXdeltaFallback && !usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 					{
 						// The xdelta output still needs the audio groups the patch's sounds were written to
 						audioStaging.Commit();
@@ -2639,6 +2699,7 @@ public partial class PatchService
 					verifyHashSw.Stop();
 					if (!obj.Equals(expectedModifiedHash, StringComparison.OrdinalIgnoreCase))
 					{
+						using var postVerifyWarningScope = LogService.CollectWarnings(out var postVerifyWarnings);
 						LogService.Warning("[PatchService] Output hash differs from the patch's modified file hash");
 						if (await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 						{
@@ -2646,9 +2707,17 @@ public partial class PatchService
 							audioStaging.Commit();
 							return new PatchApplyResult
 							{
-								Success = true
+								Success = true,
+								AppliedCount = inMemoryResult.AppliedCount,
+								FailedCount = inMemoryResult.FailedCount,
+								Warnings = inMemoryResult.Warnings
 							};
 						}
+						if (postVerifyWarnings.Count <= 1)
+						{
+							LogService.Warning("[PatchService] Xdelta fallback is not available for this patch; keeping structural output");
+						}
+						inMemoryResult.Warnings = [.. inMemoryResult.Warnings, .. postVerifyWarnings];
 					}
 				}
 				LogService.Log("[PatchService] Patch applied successfully");
@@ -2669,7 +2738,7 @@ public partial class PatchService
 		}
 		catch (Exception ex2)
 		{
-			shouldAppend = pfsForFallback != null;
+			shouldAppend = allowXdeltaFallback && pfsForFallback != null;
 			if (shouldAppend)
 			{
 				shouldAppend = await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfsForFallback, manifestForFallback).ConfigureAwait(false);
@@ -3172,6 +3241,140 @@ public partial class PatchService
 		return handled;
 	}
 
+	private static readonly string[] s_deferredDeletionOrder =
+	[
+		"GameObjects",
+		"Backgrounds",
+		"Fonts",
+		"Sounds",
+		"Sprites",
+		"CodeEntries",
+		"Scripts"
+	];
+
+	private static bool IsDeferredDeletionResourceType(string resourceType)
+	{
+		return resourceType.Equals("Sprites", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("Backgrounds", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("Fonts", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("Sounds", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("GameObjects", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("Scripts", StringComparison.OrdinalIgnoreCase)
+			|| resourceType.Equals("CodeEntries", StringComparison.OrdinalIgnoreCase);
+	}
+
+	private static int ApplyDeferredDeletedResources(GameMakerData data, G3MPatchManifest? manifest)
+	{
+		if (manifest?.Resources == null || manifest.Resources.Count == 0)
+		{
+			return 0;
+		}
+		var pending = CollectDeferredDeletions(manifest.Resources);
+		var deletedScriptNames = pending.Where(p => p.ResourceType == "Scripts").Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+		if (pending.Count == 0)
+		{
+			return 0;
+		}
+		var handledByType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		bool progressed;
+		do
+		{
+			progressed = false;
+			for (var i = 0; i < pending.Count;)
+			{
+				var (resourceType, name) = pending[i];
+				if (!TryRemoveDeferredResource(data, resourceType, name, deletedScriptNames, logPreserved: false, out var removed))
+				{
+					pending.RemoveAt(i);
+					continue;
+				}
+				if (removed)
+				{
+					handledByType[resourceType] = handledByType.GetValueOrDefault(resourceType) + 1;
+					pending.RemoveAt(i);
+					progressed = true;
+					continue;
+				}
+				i++;
+			}
+		}
+		while (progressed && pending.Count > 0);
+
+		foreach (var (resourceType, name) in pending)
+		{
+			if (TryRemoveDeferredResource(data, resourceType, name, deletedScriptNames, logPreserved: true, out _))
+			{
+				handledByType[resourceType] = handledByType.GetValueOrDefault(resourceType) + 1;
+			}
+		}
+
+		return LogDeferredDeletions(handledByType);
+	}
+
+	// Deleted names of the deferred types, in the order they are removed
+	private static List<(string ResourceType, string Name)> CollectDeferredDeletions(Dictionary<string, ResourceTypeChanges> resources)
+	{
+		var pending = new List<(string ResourceType, string Name)>();
+		foreach (var deferredType in s_deferredDeletionOrder)
+		{
+			foreach (var (manifestType, changes) in resources)
+			{
+				if (!manifestType.Equals(deferredType, StringComparison.OrdinalIgnoreCase) || changes?.Deleted == null)
+				{
+					continue;
+				}
+				foreach (var name in changes.Deleted)
+				{
+					if (!string.IsNullOrWhiteSpace(name))
+					{
+						pending.Add((deferredType, name));
+					}
+				}
+			}
+		}
+		return pending;
+	}
+
+	private static int LogDeferredDeletions(Dictionary<string, int> handledByType)
+	{
+		var appliedTypes = 0;
+		foreach (var deferredType in s_deferredDeletionOrder)
+		{
+			var handled = handledByType.GetValueOrDefault(deferredType);
+			if (handled > 0)
+			{
+				var handler = new LogInterpolatedStringHandler(48, 2, out var shouldAppend);
+				if (shouldAppend)
+				{
+					handler.AppendLiteral("[PatchService] Handled ");
+					handler.AppendFormatted(handled);
+					handler.AppendLiteral(" ");
+					handler.AppendFormatted(deferredType);
+					handler.AppendLiteral(" deletions from manifest");
+				}
+				LogService.Log(ref handler);
+				appliedTypes++;
+			}
+		}
+		return appliedTypes;
+	}
+
+	private static bool TryRemoveDeferredResource(GameMakerData data, string resourceType, string name, HashSet<string> deletedScriptNames, bool logPreserved, out bool removed)
+	{
+		removed = false;
+		return resourceType switch
+		{
+			"Sprites" => TryRemoveReferencedOrNamed(data, data.Sprites, "Sprites", name, IsSpriteReferenced, null, logPreserved, out removed),
+			"Backgrounds" => TryRemoveReferencedOrNamed(data, data.Backgrounds, "Backgrounds", name, IsBackgroundReferenced, null, logPreserved, out removed),
+			"Fonts" => TryRemoveReferencedOrNamed(data, data.Fonts, "Fonts", name, IsFontReferenced, null, logPreserved, out removed),
+			"Sounds" => TryRemoveReferencedOrNamed(data, data.Sounds, "Sounds", name, IsSoundReferenced, null, logPreserved, out removed),
+			"GameObjects" => TryRemoveReferencedOrNamed(data, data.GameObjects, "GameObjects", name, IsGameObjectReferenced, (_, idx) => AdjustCollisionEventSubtypesAfterObjectRemoval(data, idx), logPreserved, out removed),
+			"CodeEntries" => TryRemoveReferencedOrNamed(data, data.Code, "CodeEntries", name, (d, code) => IsCodeReferenced(d, code, deletedScriptNames), (code, _) => RemoveCodeChildrenAndLocals(data, code), logPreserved, out removed),
+			"Scripts" => TryRemoveScriptOnlyWhenCodeIsGone(data, name, logPreserved, out removed),
+			_ => false,
+		};
+	}
+
 	internal static bool DeleteResource(GameMakerData data, string resourceType, string? name) => RemoveResourceByName(data, resourceType, name);
 
 	private static bool RemoveResourceByName(GameMakerData data, string resourceType, string? name)
@@ -3190,8 +3393,8 @@ public partial class PatchService
 			"Tilesets" => RemoveNamed(data.Backgrounds, name),
 			"Shaders" => RemoveNamed(data.Shaders, name),
 			"Timelines" => RemoveNamed(data.Timelines, name),
-			"GameObjects" => RemoveReferencedOrNamed(data, data.GameObjects, "GameObjects", name, IsGameObjectReferenced),
-			"Rooms" => RemoveNamed(data.Rooms, name),
+			"GameObjects" => TryRemoveReferencedOrNamed(data, data.GameObjects, "GameObjects", name, IsGameObjectReferenced, (_, idx) => AdjustCollisionEventSubtypesAfterObjectRemoval(data, idx), logPreserved: true, out _),
+			"Rooms" => RemoveRoom(data, name),
 			"TextureGroupInfo" => RemoveNamed(data.TextureGroupInfo, name),
 			"Extensions" => RemoveExtension(data, name),
 			"AudioGroups" => RemoveNamed(data.AudioGroups, name),
@@ -3202,13 +3405,20 @@ public partial class PatchService
 			"ParticleSystemEmitters" => data.ParticleSystemEmitters != null && RemoveNamed(data.ParticleSystemEmitters, name),
 			"ParticleSystems" => data.ParticleSystems != null && RemoveNamed(data.ParticleSystems, name),
 			"Sequences" => data.Sequences != null && RemoveNamed(data.Sequences, name),
-			"CodeEntries" => RemoveReferencedOrNamed(data, data.Code, "CodeEntries", name, IsCodeReferenced),
+			"CodeEntries" => TryRemoveReferencedOrNamed(data, data.Code, "CodeEntries", name, (d, code) => IsCodeReferenced(d, code), (code, _) => RemoveCodeChildrenAndLocals(data, code), logPreserved: true, out _),
 			_ => false,
 		};
 	}
 
 	private static bool RemoveReferencedOrNamed<T>(GameMakerData data, IList<T> list, string resourceType, string name, Func<GameMakerData, T, bool> isReferenced)
 	{
+		return TryRemoveReferencedOrNamed(data, list, resourceType, name, isReferenced, null, logPreserved: true, out _);
+	}
+
+	private static bool TryRemoveReferencedOrNamed<T>(GameMakerData data, IList<T> list, string resourceType, string name, Func<GameMakerData, T, bool> isReferenced, Action<T, int>? onRemovedAt, bool logPreserved, out bool removed)
+	{
+		removed = false;
+		var sawPreserved = false;
 		for (var i = list.Count - 1; i >= 0; i--)
 		{
 			var item = list[i];
@@ -3217,19 +3427,104 @@ public partial class PatchService
 			{
 				if (item != null && isReferenced(data, item))
 				{
-					var handler = new LogInterpolatedStringHandler(69, 2, out var shouldAppend);
-					if (shouldAppend)
+					if (logPreserved)
 					{
-						handler.AppendLiteral("[PatchService] Preserved ");
-						handler.AppendFormatted(resourceType);
-						handler.AppendLiteral(" deletion for ");
-						handler.AppendFormatted(name);
-						handler.AppendLiteral(": resource is still referenced");
+						var handler = new LogInterpolatedStringHandler(69, 2, out var shouldAppend);
+						if (shouldAppend)
+						{
+							handler.AppendLiteral("[PatchService] Preserved ");
+							handler.AppendFormatted(resourceType);
+							handler.AppendLiteral(" deletion for ");
+							handler.AppendFormatted(name);
+							handler.AppendLiteral(": resource is still referenced");
+						}
+						LogService.Log(ref handler);
 					}
-					LogService.Log(ref handler);
-					return true;
+					sawPreserved = true;
+					continue;
 				}
 				list.RemoveAt(i);
+				onRemovedAt?.Invoke(item, i);
+				removed = true;
+				return true;
+			}
+		}
+		return sawPreserved;
+	}
+
+	private static void AdjustCollisionEventSubtypesAfterObjectRemoval(GameMakerData data, int removedIndex)
+	{
+		foreach (var other in data.GameObjects)
+		{
+			if (other == null || other.Events.Count <= 4)
+			{
+				continue;
+			}
+			foreach (var evt in other.Events[4])
+			{
+				if (evt.EventSubtype > (uint)removedIndex)
+				{
+					evt.EventSubtype--;
+				}
+			}
+		}
+	}
+
+	private static void RemoveCodeChildrenAndLocals(GameMakerData data, GameMakerCode code)
+	{
+		if (code.ChildEntries != null && code.ChildEntries.Count > 0)
+		{
+			foreach (var child in code.ChildEntries.ToList())
+			{
+				if (child == null)
+				{
+					continue;
+				}
+				child.ParentEntry = null;
+				data.Code.Remove(child);
+				RemoveCodeLocalsByName(data, child.Name);
+			}
+			code.ChildEntries.Clear();
+		}
+		code.ParentEntry?.ChildEntries.Remove(code);
+		code.ParentEntry = null;
+		RemoveCodeLocalsByName(data, code.Name);
+	}
+
+	private static void RemoveCodeLocalsByName(GameMakerData data, GameMakerString? codeName)
+	{
+		if (codeName == null || data.CodeLocals == null)
+		{
+			return;
+		}
+		for (var i = data.CodeLocals.Count - 1; i >= 0; i--)
+		{
+			if (data.CodeLocals[i]?.Name == codeName)
+			{
+				data.CodeLocals.RemoveAt(i);
+				break;
+			}
+		}
+	}
+
+	private static bool RemoveRoom(GameMakerData data, string name)
+	{
+		for (var i = data.Rooms.Count - 1; i >= 0; i--)
+		{
+			var room = data.Rooms[i];
+			if (string.Equals(room?.Name?.Content, name, StringComparison.Ordinal))
+			{
+				data.Rooms.RemoveAt(i);
+				if (data.GeneralInfo?.RoomOrder is { } roomOrder)
+				{
+					for (var j = roomOrder.Count - 1; j >= 0; j--)
+					{
+						if (roomOrder[j]?.Resource == room)
+						{
+							roomOrder.RemoveAt(j);
+						}
+					}
+				}
 				return true;
 			}
 		}
@@ -3271,6 +3566,13 @@ public partial class PatchService
 
 	private static bool RemoveScriptOnlyWhenCodeIsGone(GameMakerData data, string name)
 	{
+		return TryRemoveScriptOnlyWhenCodeIsGone(data, name, logPreserved: true, out _);
+	}
+
+	private static bool TryRemoveScriptOnlyWhenCodeIsGone(GameMakerData data, string name, bool logPreserved, out bool removed)
+	{
+		removed = false;
+		var sawPreserved = false;
 		for (var i = data.Scripts.Count - 1; i >= 0; i--)
 		{
 			var script = data.Scripts[i];
@@ -3279,23 +3581,31 @@ public partial class PatchService
 				var codeName = script.Code?.Name?.Content;
 				if (!string.IsNullOrEmpty(codeName) && ScriptCodeResolver.Resolve(data, name, codeName) != null)
 				{
-					var handler = new LogInterpolatedStringHandler(77, 1, out var shouldAppend);
-					if (shouldAppend)
+					if (logPreserved)
 					{
-						handler.AppendLiteral("[PatchService] Preserved Script deletion for ");
-						handler.AppendFormatted(name);
-						handler.AppendLiteral(": linked CodeEntry is still live");
+						var handler = new LogInterpolatedStringHandler(77, 1, out var shouldAppend);
+						if (shouldAppend)
+						{
+							handler.AppendLiteral("[PatchService] Preserved Script deletion for ");
+							handler.AppendFormatted(name);
+							handler.AppendLiteral(": linked CodeEntry is still live");
+						}
+						LogService.Log(ref handler);
 					}
-					LogService.Log(ref handler);
-					return true;
+					sawPreserved = true;
+					continue;
 				}
 				data.Scripts.RemoveAt(i);
 				RemoveOrphanScriptFunction(data, codeName ?? name);
+				removed = true;
 				return true;
 			}
 		}
-		RemoveOrphanScriptFunction(data, name);
-		return false;
+		if (!sawPreserved)
+		{
+			RemoveOrphanScriptFunction(data, name);
+		}
+		return sawPreserved;
 	}
 
 	private static bool RemoveOrphanScriptFunction(GameMakerData data, string? codeName)
@@ -3435,12 +3745,29 @@ public partial class PatchService
 		}
 	}
 
-	private static bool IsCodeReferenced(GameMakerData data, GameMakerCode code)
+	private static bool IsCodeReferenced(GameMakerData data, GameMakerCode code, HashSet<string>? ignoredScriptNames = null)
+	{
+		foreach (var target in EnumerateCodeTreeRecursive(code))
+		{
+			if (IsSingleCodeEntryReferenced(data, target, ignoredScriptNames))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool IsSingleCodeEntryReferenced(GameMakerData data, GameMakerCode code, HashSet<string>? ignoredScriptNames)
 	{
 		foreach (var script in data.Scripts)
 		{
 			if (script?.Code == code)
 			{
+				var scriptName = script.Name?.Content;
+				if (ignoredScriptNames != null && !string.IsNullOrEmpty(scriptName) && ignoredScriptNames.Contains(scriptName))
+				{
+					continue;
+				}
 				return true;
 			}
 		}
@@ -3505,12 +3832,16 @@ public partial class PatchService
 	{
 		foreach (var obj in data.GameObjects)
 		{
-			if (obj?.ParentId == gameObject)
+			if (obj == null || obj == gameObject)
+			{
+				continue;
+			}
+			if (obj.ParentId == gameObject)
 			{
 				return true;
 			}
 			var eventType = 0;
-			while (obj != null && eventType < obj.Events.Count)
+			while (eventType < obj.Events.Count)
 			{
 				if (eventType == 4)
 				{
@@ -3751,41 +4082,30 @@ public partial class PatchService
 		{
 			extension = ".xdelta";
 		}
+		var outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+		if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(outDir))
+		{
+			Directory.CreateDirectory(outDir);
+		}
 		var tempExactPatch = Path.Combine(TempRoot.Path, $"g3mlib_exact_apply_{Guid.NewGuid():N}{extension}");
+		var tempExactOutput = Path.Combine(!string.IsNullOrEmpty(outDir) ? outDir : TempRoot.Path, $".g3mlib_exact_out_{Guid.NewGuid():N}{Path.GetExtension(outputPath)}");
 		try
 		{
 			await File.WriteAllBytesAsync(tempExactPatch, pfs.ExactPatchBytes).ConfigureAwait(false);
-			try
-			{
-				if (File.Exists(outputPath))
-				{
-					File.Delete(outputPath);
-				}
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				LogService.Warning(ex.Message);
-			}
-			var exactResult = await new XDeltaService().ApplyPatchAsync(dataPath, tempExactPatch, outputPath).ConfigureAwait(false);
-			if (!exactResult.Success)
+			var exactResult = await new XDeltaService().ApplyPatchAsync(dataPath, tempExactPatch, tempExactOutput).ConfigureAwait(false);
+			if (!exactResult.Success || !File.Exists(tempExactOutput))
 			{
 				LogService.Warning("[PatchService] Xdelta fallback failed: " + exactResult.Error);
 				return false;
 			}
 			var expectedModifiedHash = manifest?.Modified?.Md5;
-			if (!string.IsNullOrEmpty(expectedModifiedHash) && !(await HashService.ComputeFileHashAsync(outputPath).ConfigureAwait(false)).Equals(expectedModifiedHash, StringComparison.OrdinalIgnoreCase))
+			if (!string.IsNullOrEmpty(expectedModifiedHash) && !(await HashService.ComputeFileHashAsync(tempExactOutput).ConfigureAwait(false)).Equals(expectedModifiedHash, StringComparison.OrdinalIgnoreCase))
 			{
 				LogService.Warning("[PatchService] Xdelta fallback output hash mismatch");
-				try
-				{
-					File.Delete(outputPath);
-				}
-				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-				{
-					LogService.Warning(ex.Message);
-				}
 				return false;
 			}
+			ValidatedDataFiles.Forget(outputPath);
+			File.Move(tempExactOutput, outputPath, overwrite: true);
 			LogService.Log("[PatchService] Patch applied via xdelta fallback");
 			return true;
 		}
@@ -3793,7 +4113,21 @@ public partial class PatchService
 		{
 			try
 			{
-				File.Delete(tempExactPatch);
+				if (File.Exists(tempExactPatch))
+				{
+					File.Delete(tempExactPatch);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				LogService.Warning(ex.Message);
+			}
+			try
+			{
+				if (File.Exists(tempExactOutput))
+				{
+					File.Delete(tempExactOutput);
+				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
@@ -4649,7 +4983,7 @@ public partial class PatchService
 		return names;
 	}
 
-	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string helpersDir, string variablesFunctionsContent)
+	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null)
 	{
 		var shiftedNames = GetShiftedAssetNames(originalAssetNames, CaptureAssetNamesForCodeRemap(data));
 		if (shiftedNames.Count == 0)
@@ -4678,7 +5012,7 @@ public partial class PatchService
 			handler.AppendLiteral(" shifted asset name(s))");
 		}
 		LogService.Log(ref handler);
-		ImportCodeEntriesDirect(data, gmlToRecompile, [], null, null, helpersDir, out var gmlCompilationRan, variablesFunctionsContent);
+		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, null, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true), out var gmlCompilationRan);
 		return gmlCompilationRan;
 	}
 
@@ -4773,16 +5107,27 @@ public partial class PatchService
 		return false;
 	}
 
-	private static void ImportCodeEntriesDirect(GameMakerData data, Dictionary<string, string> gmlEntries, Dictionary<string, string> asmEntries, Dictionary<string, string>? asmEntryPaths, Dictionary<string, string>? codeEntryLogicalNames, string helpersDir, out bool gmlCompilationRan, string? vfContentOverride = null, string? objectEventsContentOverride = null)
+	/// <summary>Code to import with the helper contents captured from the patch.</summary>
+	private readonly record struct CodeImportSources(
+		Dictionary<string, string> GmlEntries,
+		Dictionary<string, string> AsmEntries,
+		Dictionary<string, string>? AsmEntryPaths,
+		Dictionary<string, string>? CodeEntryLogicalNames,
+		string? VariablesFunctions,
+		string? ObjectEvents,
+		bool AssetShiftRecompileOnly = false);
+
+	private static void ImportCodeEntriesDirect(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
 		using (s_codeImportLock.EnterScope())
 		{
-			ImportCodeEntriesDirectCore(data, gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, helpersDir, out gmlCompilationRan, vfContentOverride, objectEventsContentOverride);
+			ImportCodeEntriesDirectCore(data, sources, out gmlCompilationRan);
 		}
 	}
 
-	private static void ImportCodeEntriesDirectCore(GameMakerData data, Dictionary<string, string> gmlEntries, Dictionary<string, string> asmEntries, Dictionary<string, string>? asmEntryPaths, Dictionary<string, string>? codeEntryLogicalNames, string helpersDir, out bool gmlCompilationRan, string? vfContentOverride = null, string? objectEventsContentOverride = null)
+	private static void ImportCodeEntriesDirectCore(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
+		var (gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, vfContentOverride, objectEventsContentOverride, isAssetShiftRecompileOnly) = sources;
 		gmlCompilationRan = false;
 		var sw = Stopwatch.StartNew();
 		var phaseSw = new Stopwatch();
@@ -4808,20 +5153,11 @@ public partial class PatchService
 			logMessage2.AppendLiteral(" funcs");
 		}
 		LogService.Log(ref logMessage2);
-		string vfContent;
-		if (vfContentOverride != null)
+		if (vfContentOverride == null)
 		{
-			vfContent = vfContentOverride;
+			throw new FileNotFoundException("variables_functions.json was not found in patch helpers");
 		}
-		else
-		{
-			var varFuncPath = Path.Combine(helpersDir, "variables_functions.json");
-			if (!File.Exists(varFuncPath))
-			{
-				throw new FileNotFoundException("variables_functions.json was not found", varFuncPath);
-			}
-			vfContent = File.ReadAllText(varFuncPath, Encoding.UTF8);
-		}
+		var vfContent = vfContentOverride;
 		using var vfDoc = JsonDocument.Parse(vfContent);
 		var root = vfDoc.RootElement;
 		Dictionary<string, (string, int, string)> targetCodeEntriesByKey = ParseTargetCodeEntryMetadata(root, codeEntryLogicalNames);
@@ -4831,7 +5167,6 @@ public partial class PatchService
 		var targetEntryNames = new HashSet<string>(StringComparer.Ordinal);
 		var targetEntryCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 		var targetChildEntriesByParent = new Dictionary<string, List<(string, string)>>(StringComparer.Ordinal);
-		var isAssetShiftRecompileOnly = asmEntries.Count == 0 && asmEntryPaths == null && codeEntryLogicalNames == null && objectEventsContentOverride == null;
 		string key;
 		(string, int, string) value;
 		foreach (var item in targetCodeEntriesByKey)
@@ -4908,10 +5243,16 @@ public partial class PatchService
 					goLookup.TryAdd(go.Name.Content, (go, i));
 				}
 			}
-			collisionTargetsByCode = LoadCollisionTargetsByCode(helpersDir, objectEventsContentOverride);
+			collisionTargetsByCode = LoadCollisionTargetsByCode(objectEventsContentOverride);
+		}
+		var expectedGmlCodeNames = new HashSet<string>(gmlEntries.Count, StringComparer.Ordinal);
+		foreach (var gmlKey in gmlEntries.Keys)
+		{
+			expectedGmlCodeNames.Add(targetTopLevelNamesByKey.GetValueOrDefault(gmlKey, codeEntryLogicalNames?.GetValueOrDefault(gmlKey) ?? gmlKey));
 		}
 		var regularCount = 0;
 		var collisionCount = 0;
+		var queueFailures = 0;
 		var asmBackedCompileSkippedCount = allGmlCoveredByAsm ? gmlEntries.Count : 0;
 		List<(string, string, bool)> gmlOnlyEntries = [];
 		string itemValue2;
@@ -4932,24 +5273,22 @@ public partial class PatchService
 				{
 					try
 					{
-						ImportCollisionEvent(data, codeName, gmlCode, importGroup, codeLookup, goLookup, collisionTargetsByCode);
+						if (!ImportCollisionEvent(data, codeName, gmlCode, importGroup, codeLookup, goLookup, collisionTargetsByCode))
+						{
+							LogService.Warning("[ImportCodeEntries] Unresolved collision entry " + codeName);
+							queueFailures++;
+							continue;
+						}
 						if (!asmEntries.ContainsKey(entryKey2))
 						{
 							gmlOnlyEntries.Add((codeName, gmlCode, true));
 						}
 						collisionCount++;
 					}
-					catch (Exception ex)
+					catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 					{
-						var logMessage3 = new LogInterpolatedStringHandler(38, 2, out shouldAppend);
-						if (shouldAppend)
-						{
-							logMessage3.AppendLiteral("[ImportCodeEntries] Collision error ");
-							logMessage3.AppendFormatted(codeName);
-							logMessage3.AppendLiteral(": ");
-							logMessage3.AppendFormatted(ex.Message);
-						}
-						LogService.Log(ref logMessage3);
+						LogService.Warning("[ImportCodeEntries] Collision error " + codeName + ": " + ex.Message);
+						queueFailures++;
 					}
 					continue;
 				}
@@ -4974,19 +5313,16 @@ public partial class PatchService
 					}
 					regularCount++;
 				}
-				catch (Exception ex2)
+				catch (Exception ex2) when (!ModdingCancellation.IsCancellation(ex2))
 				{
-					var logMessage4 = new LogInterpolatedStringHandler(31, 2, out shouldAppend);
-					if (shouldAppend)
-					{
-						logMessage4.AppendLiteral("[ImportCodeEntries] Skipping ");
-						logMessage4.AppendFormatted(codeName);
-						logMessage4.AppendLiteral(": ");
-						logMessage4.AppendFormatted(ex2.Message);
-					}
-					LogService.Log(ref logMessage4);
+					LogService.Warning("[ImportCodeEntries] Skipping " + codeName + ": " + ex2.Message);
+					queueFailures++;
 				}
 			}
+		}
+		if (queueFailures > 0)
+		{
+			throw new InvalidDataException($"{queueFailures} GML code entr{((queueFailures == 1) ? "y" : "ies")} could not be queued for compilation");
 		}
 		if (asmBackedCompileSkippedCount > 0)
 		{
@@ -5436,7 +5772,7 @@ public partial class PatchService
 			List<GameMakerCode> spurious = [];
 			foreach (var c4 in data.Code)
 			{
-				if (c4 != null && c4.Name?.Content != null && c4.ParentEntry == null && !preCompileEntries.Contains(c4.Name.Content) && !gmlEntries.ContainsKey(c4.Name.Content))
+				if (c4 != null && c4.Name?.Content != null && c4.ParentEntry == null && !preCompileEntries.Contains(c4.Name.Content) && !expectedGmlCodeNames.Contains(c4.Name.Content))
 				{
 					spurious.Add(c4);
 				}
@@ -5586,11 +5922,6 @@ public partial class PatchService
 		LogService.Log(ref logMessage22);
 		var eventCleanupSw = Stopwatch.StartNew();
 		var objEventsContent = objectEventsContentOverride;
-		var objEventsPath = Path.Combine(helpersDir, "object_events.json");
-		if (objEventsContent == null && File.Exists(objEventsPath))
-		{
-			objEventsContent = File.ReadAllText(objEventsPath, Encoding.UTF8);
-		}
 		if (touchesObjectEventCode && hasQueuedGmlCompilation && objEventsContent != null)
 		{
 			var targetEventsRoot = JsonSerializer.Deserialize<JsonElement>(objEventsContent);
@@ -6399,7 +6730,12 @@ public partial class PatchService
 				};
 				if (IsCollision)
 				{
-					ImportCollisionEvent(data, CodeName, GmlCode, singleGroup, codeLookup, goLookup, collisionTargetsByCode);
+					if (!ImportCollisionEvent(data, CodeName, GmlCode, singleGroup, codeLookup, goLookup, collisionTargetsByCode))
+					{
+						failed++;
+						LogService.Warning("[ImportCodeEntries] GML-only retry could not resolve collision entry " + CodeName);
+						continue;
+					}
 				}
 				else
 				{
@@ -6931,23 +7267,23 @@ public partial class PatchService
 	[GeneratedRegex("\"@\\d+")]
 	private static partial Regex StripStringIdxRegex();
 
-	private static void ImportCollisionEvent(GameMakerData data, string codeName, string gmlCode, CodeImportGroup importGroup, Dictionary<string, GameMakerCode> codeLookup, Dictionary<string, (GameMakerGameObject obj, int idx)> goLookup, Dictionary<string, string> collisionTargetsByCode)
+	private static bool ImportCollisionEvent(GameMakerData data, string codeName, string gmlCode, CodeImportGroup importGroup, Dictionary<string, GameMakerCode> codeLookup, Dictionary<string, (GameMakerGameObject obj, int idx)> goLookup, Dictionary<string, string> collisionTargetsByCode)
 	{
 		if (!codeName.StartsWith("gml_Object_", StringComparison.Ordinal))
 		{
-			return;
+			return false;
 		}
 		var collisionIdx = codeName.LastIndexOf("_Collision_", StringComparison.Ordinal);
 		if (collisionIdx < 0)
 		{
-			return;
+			return false;
 		}
 		var length = "gml_Object_".Length;
 		var objectName = codeName[length..collisionIdx];
 		var identifier = codeName[(collisionIdx + "_Collision_".Length)..];
 		if (!goLookup.TryGetValue(objectName, out (GameMakerGameObject, int) objEntry))
 		{
-			return;
+			return false;
 		}
 		var (obj, _) = objEntry;
 		uint collisionIndex;
@@ -6955,7 +7291,7 @@ public partial class PatchService
 		{
 			if (!goLookup.TryGetValue(collisionObjectName, out (GameMakerGameObject, int) collisionEntry))
 			{
-				return;
+				return false;
 			}
 			collisionIndex = (uint)collisionEntry.Item2;
 		}
@@ -6963,9 +7299,13 @@ public partial class PatchService
 		{
 			if (!goLookup.TryGetValue(identifier, out (GameMakerGameObject, int) collisionEntry2))
 			{
-				return;
+				return false;
 			}
 			collisionIndex = (uint)collisionEntry2.Item2;
+		}
+		else if (collisionIndex >= (uint)data.GameObjects.Count || data.GameObjects[(int)collisionIndex] == null)
+		{
+			return false;
 		}
 		var collisionEvents = obj.Events[4];
 		GameMakerCode? codeEntry = null;
@@ -7010,17 +7350,12 @@ public partial class PatchService
 			collisionEvents.Add(newEvent);
 		}
 		importGroup.QueueReplace(codeEntry, gmlCode);
+		return true;
 	}
 
-	private static Dictionary<string, string> LoadCollisionTargetsByCode(string helpersDir, string? objectEventsContentOverride)
+	private static Dictionary<string, string> LoadCollisionTargetsByCode(string? objectEventsContent)
 	{
 		var result = new Dictionary<string, string>(StringComparer.Ordinal);
-		var objectEventsContent = objectEventsContentOverride;
-		var objEventsPath = Path.Combine(helpersDir, "object_events.json");
-		if (objectEventsContent == null && File.Exists(objEventsPath))
-		{
-			objectEventsContent = File.ReadAllText(objEventsPath, Encoding.UTF8);
-		}
 		if (objectEventsContent == null)
 		{
 			return result;

@@ -59,6 +59,9 @@ internal sealed class BatchRun
 			}
 		});
 
+	/// <summary>Collects the item results of <paramref name="body"/> without changing cancellation, for callers that run inside their own scope.</summary>
+	internal static IReadOnlyList<ItemResult> Collect(Action body) => Execute(null, body);
+
 	private static IReadOnlyList<ItemResult> Execute(IProgress<BatchProgress>? progress, Action scoped)
 	{
 		var run = new BatchRun(progress);

@@ -40,6 +40,22 @@ internal sealed class ValidatedDataFiles : IDisposable
 			scope._files[stamp] = groups;
 	}
 
+	public static void Forget(string path)
+	{
+		if (s_current.Value is not { } scope)
+			return;
+
+		string fullPath;
+		try { fullPath = Path.GetFullPath(path); }
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { return; }
+
+		lock (scope._gate)
+		{
+			foreach (var stamp in scope._files.Keys.Where(s => string.Equals(s.Path, fullPath, StringComparison.OrdinalIgnoreCase)).ToList())
+				scope._files.Remove(stamp);
+		}
+	}
+
 	/// <summary>True when this exact file (same path, size and write time) was validated earlier in the current operation.</summary>
 	public static bool TryGet(string path, out string[] audioGroups)
 	{

@@ -5,10 +5,13 @@ using System.Text.Json;
 using G3MLib.Modding.Hashing;
 using G3MLib.Modding.Resources;
 using G3MLib.DataFile;
+using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.Modding.Diffing;
+using G3MLib.Modding.Logging;
 using G3MLib.Modding.Merging;
 using G3MLib.Modding.Patching;
+using G3MLib.Modding.XDelta;
 
 namespace G3MLib.Tests;
 
@@ -974,7 +977,7 @@ public class PatchServiceTests
         using (var missingManifestStream = new MemoryStream())
         {
             using (var archive = new ZipArchive(missingManifestStream, ZipArchiveMode.Create, leaveOpen: true))
-            using (var writer = new StreamWriter(archive.CreateEntry("Rooms/room0/room0.json").Open(), Encoding.UTF8))
+            using (var writer = new StreamWriter(archive.CreateEntry("Rooms/room0/room.json").Open(), Encoding.UTF8))
             {
                 writer.Write("{}");
             }
@@ -993,7 +996,7 @@ public class PatchServiceTests
                 {
                     manifestWriter.Write("""{"patchVersion":1}""");
                 }
-                using (var roomWriter = new StreamWriter(archive.CreateEntry("Rooms/room0/room0.json").Open(), Encoding.UTF8))
+                using (var roomWriter = new StreamWriter(archive.CreateEntry("Rooms/room0/room.json").Open(), Encoding.UTF8))
                 {
                     roomWriter.Write("{not-valid-json");
                 }
@@ -1192,9 +1195,497 @@ public class PatchServiceTests
         Assert.NotNull(pfs);
     }
 
+    [Fact]
+    public async Task ReorderAndVersionOnlyPatchesReproduceTheModifiedFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var reorderedPath = Path.Combine(directory, "reordered.win");
+            var versionedPath = Path.Combine(directory, "versioned.win");
+            var reorderPatchPath = Path.Combine(directory, "reorder.g3mpatch");
+            var versionPatchPath = Path.Combine(directory, "version.g3mpatch");
+            var reorderedOutPath = Path.Combine(directory, "reordered-out.win");
+            var versionedOutPath = Path.Combine(directory, "versioned-out.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                original.Rooms.Add(new GameMakerRoom { Name = original.Strings.MakeString("room_alpha"), Width = 400, Height = 300 });
+                original.Rooms.Add(new GameMakerRoom { Name = original.Strings.MakeString("room_beta"), Width = 500, Height = 300 });
+                original.TextureGroupInfo.Add(new GameMakerTextureGroupInfo { Name = original.Strings.MakeString("tg_main") });
+                original.GeneralInfo.RoomOrder.Clear();
+                Write(originalPath, original);
+            }
+
+            using (var reordered = Read(originalPath))
+            {
+                var beta = reordered.Rooms.ByName("room_beta");
+                reordered.Rooms.Remove(beta);
+                reordered.Rooms.Insert(0, beta);
+                Write(reorderedPath, reordered);
+            }
+            using (var versioned = Read(originalPath))
+            {
+                versioned.GeneralInfo.Build++;
+                Write(versionedPath, versioned);
+            }
+
+            foreach (var (modifiedPath, patchPath, outPath) in new[] { (reorderedPath, reorderPatchPath, reorderedOutPath), (versionedPath, versionPatchPath, versionedOutPath) })
+            {
+                var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(created.Success, created.Error);
+                var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outPath, allowXdeltaFallback: false, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(applied.Success, applied.Error);
+                using var expected = Read(modifiedPath);
+                using var output = Read(outPath);
+                Assert.Equal(expected.Rooms.Select(r => r.Name.Content), output.Rooms.Select(r => r.Name.Content));
+                Assert.Equal(expected.GeneralInfo.Build, output.GeneralInfo.Build);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchDeletesSpriteReferencedOnlyByObjectDeletedInSamePatch()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "delete.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                var sprite = new GameMakerSprite { Name = original.Strings.MakeString("spr_ephemeral"), Width = 8, Height = 8 };
+                original.Sprites.Add(sprite);
+                original.GameObjects.Add(new GameMakerGameObject
+                {
+                    Name = original.Strings.MakeString("obj_ephemeral"),
+                    Sprite = sprite
+                });
+                Write(originalPath, original);
+            }
+
+            using (var modified = Read(originalPath))
+            {
+                modified.GameObjects.Remove(modified.GameObjects.ByName("obj_ephemeral"));
+                modified.Sprites.Remove(modified.Sprites.ByName("spr_ephemeral"));
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var output = Read(outputPath);
+            Assert.Null(output.GameObjects.ByName("obj_ephemeral"));
+            Assert.Null(output.Sprites.ByName("spr_ephemeral"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchDeletesSelfReferencingGameObject()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "selfref.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                var selfIndex = (uint)original.GameObjects.Count;
+                var selfObj = new GameMakerGameObject { Name = original.Strings.MakeString("obj_self") };
+                selfObj.Events[4].Add(new GameMakerGameObject.Event { EventSubtype = selfIndex });
+                original.GameObjects.Add(selfObj);
+                Write(originalPath, original);
+
+                var cycleObj = new GameMakerGameObject { Name = original.Strings.MakeString("obj_self_parent") };
+                cycleObj.ParentId = cycleObj;
+                original.GameObjects.Add(cycleObj);
+                Assert.True(PatchService.DeleteResource(original, "GameObjects", "obj_self_parent"));
+                Assert.Null(original.GameObjects.ByName("obj_self_parent"));
+            }
+
+            using (var modified = Read(originalPath))
+            {
+                modified.GameObjects.Remove(modified.GameObjects.ByName("obj_self"));
+                Write(modifiedPath, modified);
+            }
+
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var output = Read(outputPath);
+            Assert.Null(output.GameObjects.ByName("obj_self"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchKeepsStructuralOutputAndWarnsWhenHashMismatchXdeltaRetryFails()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "mismatch.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                Write(originalPath, data);
+                data.Rooms[0].Width = 1440;
+                Write(modifiedPath, data);
+            }
+
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            using (var archive = ZipFile.Open(patchPath, ZipArchiveMode.Update))
+            {
+                var manifestEntry = archive.GetEntry("g3mpatch.json")!;
+                G3MPatchManifest manifest;
+                using (var stream = manifestEntry.Open())
+                    manifest = JsonSerializer.Deserialize<G3MPatchManifest>(stream)!;
+                manifest.Modified!.Md5 = "00000000000000000000000000000000";
+                manifestEntry.Delete();
+                using (var writer = new StreamWriter(archive.CreateEntry("g3mpatch.json").Open(), Encoding.UTF8))
+                    writer.Write(JsonSerializer.Serialize(manifest));
+                using (var xdeltaWriter = new StreamWriter(archive.CreateEntry("Xdelta/fallback.xdelta").Open(), Encoding.UTF8))
+                    xdeltaWriter.Write("invalid-xdelta");
+            }
+
+            var missingXdelta = Path.Combine(directory, "missing-xdelta");
+            using (XDeltaService.UseExecutable(missingXdelta))
+            {
+                var result = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, allowXdeltaFallback: true, verifyModifiedHash: true, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(result.Success, result.Error);
+                Assert.True(File.Exists(outputPath));
+                Assert.Contains(result.Warnings, w => w.Contains("Output hash differs", StringComparison.Ordinal));
+                Assert.Contains(result.Warnings, w => w.Contains("Xdelta fallback failed", StringComparison.Ordinal));
+            }
+
+            using var output = Read(outputPath);
+            Assert.Equal(1440u, output.Rooms[0].Width);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchPreservesNewCodeEntryWithHashedArchiveKey()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "longcode.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            var longName = "gml_Script_" + new string('a', 95);
+            Assert.NotEqual(longName, ResourceExportService.SafeName(longName));
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+                Write(originalPath, original);
+            using (var modified = Read(originalPath))
+            {
+                CodeImportGroup group = new(modified);
+                group.QueueReplace(longName, "return 42;");
+                group.Import();
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var output = Read(outputPath);
+            Assert.NotNull(output.Code.ByName(longName));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchCountsAssetReorderExceptionsAsFailures()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "badreorder.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                original.GameObjects.Add(new GameMakerGameObject { Name = original.Strings.MakeString("obj_a") });
+                original.Rooms.Add(new GameMakerRoom { Name = original.Strings.MakeString("room_extra") });
+                Write(originalPath, original);
+            }
+
+            using (var modified = Read(originalPath))
+            {
+                modified.Rooms.ByName("room_extra").Width = 900;
+                Write(modifiedPath, modified);
+            }
+
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            using (var archive = ZipFile.Open(patchPath, ZipArchiveMode.Update))
+            {
+                archive.GetEntry("Helpers/asset_order.txt")?.Delete();
+                using (var aoWriter = new StreamWriter(archive.CreateEntry("Helpers/asset_order.txt").Open(), Encoding.UTF8))
+                    aoWriter.Write("@@rooms@@\nroom_extra\nroom0\n@@counts@@\nrooms=2\n");
+                archive.GetEntry("Helpers/object_events.json")?.Delete();
+                using (var oeWriter = new StreamWriter(archive.CreateEntry("Helpers/object_events.json").Open(), Encoding.UTF8))
+                    oeWriter.Write("""{"obj_a":[{"t":"invalid-int","s":0}]}""");
+            }
+
+            var result = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(result.Success);
+            Assert.True(result.FailedCount > 0);
+            Assert.False(File.Exists(outputPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchFailsWhenCollisionOrObjectCodeEntryCannotBeQueued()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var patchPath = Path.Combine(directory, "unresolved_collision.g3mpatch");
+            const string unresolvedName = "gml_Object_obj_missing_Collision_obj_ghost";
+            const string validName = "gml_Script_scr_ok";
+
+            using (var archive = ZipFile.Open(patchPath, ZipArchiveMode.Create))
+            {
+                var manifest = new G3MPatchManifest
+                {
+                    Resources = new Dictionary<string, ResourceTypeChanges>
+                    {
+                        ["CodeEntries"] = new ResourceTypeChanges
+                        {
+                            New =
+                            [
+                                new ResourceChange { Name = validName },
+                                new ResourceChange { Name = unresolvedName }
+                            ]
+                        }
+                    }
+                };
+                using (var writer = new StreamWriter(archive.CreateEntry("g3mpatch.json").Open(), Encoding.UTF8))
+                    writer.Write(JsonSerializer.Serialize(manifest));
+                using (var validWriter = new StreamWriter(archive.CreateEntry($"CodeEntries/{validName}/{validName}.gml").Open(), Encoding.UTF8))
+                    validWriter.Write("var ok = 1;");
+                using (var badWriter = new StreamWriter(archive.CreateEntry($"CodeEntries/{unresolvedName}/{unresolvedName}.gml").Open(), Encoding.UTF8))
+                    badWriter.Write("var bad = 1;");
+                using (var vfWriter = new StreamWriter(archive.CreateEntry("Helpers/variables_functions.json").Open(), Encoding.UTF8))
+                {
+                    vfWriter.Write(JsonSerializer.Serialize(new
+                    {
+                        completeCodeEntries = false,
+                        codeEntries = new[]
+                        {
+                            new { key = validName, name = validName, occurrence = 1 },
+                            new { key = unresolvedName, name = unresolvedName, occurrence = 1 }
+                        }
+                    }));
+                }
+            }
+
+            using var data = GameMakerData.CreateNew2026LTS();
+            var result = await PatchService.ApplyPatchAsync(data, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(result.Success);
+            Assert.True(result.FailedCount > 0);
+            Assert.Contains(result.Warnings, w => w.Contains(unresolvedName, StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchDoesNotRunXdeltaFallbackWhenDisabled()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var patchPath = Path.Combine(directory, "failing.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var data = GameMakerData.CreateNew2026LTS())
+                Write(originalPath, data);
+
+            using (var archive = ZipFile.Open(patchPath, ZipArchiveMode.Create))
+            {
+                var manifest = new G3MPatchManifest
+                {
+                    Resources = new Dictionary<string, ResourceTypeChanges>
+                    {
+                        ["Rooms"] = new ResourceTypeChanges { Changed = [new ResourceChange { Name = "room0" }] },
+                        ["UnsupportedType"] = new ResourceTypeChanges { Deleted = ["missing"] }
+                    }
+                };
+                using (var writer = new StreamWriter(archive.CreateEntry("g3mpatch.json").Open(), Encoding.UTF8))
+                    writer.Write(JsonSerializer.Serialize(manifest));
+                using (var roomWriter = new StreamWriter(archive.CreateEntry("Rooms/room0/room.json").Open(), Encoding.UTF8))
+                    roomWriter.Write("{invalid-room-json");
+                using (var xdeltaWriter = new StreamWriter(archive.CreateEntry("Xdelta/fallback.xdelta").Open(), Encoding.UTF8))
+                    xdeltaWriter.Write("fallback");
+            }
+
+            var sentinelExe = Path.Combine(directory, "sentinel-xdelta-exe");
+            using (XDeltaService.UseExecutable(sentinelExe))
+            {
+                using (LogService.CollectWarnings(out var disabledWarnings))
+                {
+                    var disabledResult = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, allowXdeltaFallback: false, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+                    Assert.False(disabledResult.Success);
+                    Assert.DoesNotContain(disabledWarnings, w => w.Contains(sentinelExe, StringComparison.Ordinal));
+                }
+
+                using (LogService.CollectWarnings(out var enabledWarnings))
+                {
+                    var enabledResult = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, allowXdeltaFallback: true, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+                    Assert.False(enabledResult.Success);
+                    Assert.Contains(enabledWarnings, w => w.Contains(sentinelExe, StringComparison.Ordinal));
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void Write(string path, GameMakerData data)
     {
         using var stream = File.Create(path);
         GameMakerIO.Write(stream, data);
+    }
+}
+
+[CollectionDefinition("WorkingDirectoryHelpersIsolation", DisableParallelization = true)]
+public sealed class WorkingDirectoryHelpersIsolationCollection;
+
+[Collection("WorkingDirectoryHelpersIsolation")]
+public sealed class PatchHelperIsolationTests
+{
+    [Fact]
+    public async Task ApplyPatchUsesCapturedHelpersInsteadOfWorkingDirectoryFiles()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var cwdHelpersDir = Path.Combine(Environment.CurrentDirectory, "Helpers");
+        var createdHelpersDir = !Directory.Exists(cwdHelpersDir);
+        var poisonEventsPath = Path.Combine(cwdHelpersDir, "object_events.json");
+        var poisonVfPath = Path.Combine(cwdHelpersDir, "variables_functions.json");
+        var hadEvents = File.Exists(poisonEventsPath);
+        var hadVf = File.Exists(poisonVfPath);
+        try
+        {
+            Directory.CreateDirectory(cwdHelpersDir);
+            if (!hadEvents)
+                await File.WriteAllTextAsync(poisonEventsPath, "{invalid-disk-object-events", TestContext.Current.CancellationToken);
+            if (!hadVf)
+                await File.WriteAllTextAsync(poisonVfPath, "{invalid-disk-variables-functions", TestContext.Current.CancellationToken);
+
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "helpers.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_tracked"), Width = 4, Height = 4 });
+                var actor = new GameMakerGameObject { Name = original.Strings.MakeString("obj_actor") };
+                var target = new GameMakerGameObject { Name = original.Strings.MakeString("obj_target") };
+                original.GameObjects.Add(actor);
+                original.GameObjects.Add(target);
+                var targetIdx = (uint)original.GameObjects.IndexOf(target);
+                var collCode = GameMakerCode.CreateEmptyEntry(original, "gml_Object_obj_actor_Collision_0");
+                var collEvt = new GameMakerGameObject.Event { EventSubtype = targetIdx };
+                collEvt.Actions.Add(new GameMakerGameObject.EventAction { CodeId = collCode });
+                actor.Events[4].Add(collEvt);
+                var group = new CodeImportGroup(original);
+                group.QueueReplace(collCode, "sprite_index = spr_tracked;");
+                Assert.True(group.Import().Successful);
+                using var s1 = File.Create(originalPath);
+                GameMakerIO.Write(s1, original);
+            }
+
+            using (var sRead = File.OpenRead(originalPath))
+            using (var modified = GameMakerIO.Read(sRead))
+            {
+                modified.Sprites.Insert(0, new GameMakerSprite { Name = modified.Strings.MakeString("spr_first"), Width = 4, Height = 4 });
+                modified.GameObjects.Insert(0, new GameMakerGameObject { Name = modified.Strings.MakeString("obj_inserted") });
+                var newTargetIdx = (uint)modified.GameObjects.IndexOf(modified.GameObjects.ByName("obj_target"));
+                modified.GameObjects.ByName("obj_actor").Events[4][0].EventSubtype = newTargetIdx;
+                var recompileGroup = new CodeImportGroup(modified);
+                recompileGroup.QueueReplace("gml_Object_obj_target_Create_0", "var v = 1;");
+                Assert.True(recompileGroup.Import().Successful);
+                using var s2 = File.Create(modifiedPath);
+                GameMakerIO.Write(s2, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var outStream = File.OpenRead(outputPath);
+            using var output = GameMakerIO.Read(outStream);
+            var expectedTargetIndex = (uint)output.GameObjects.IndexOf(output.GameObjects.ByName("obj_target"));
+            Assert.Equal(expectedTargetIndex, output.GameObjects.ByName("obj_actor").Events[4][0].EventSubtype);
+        }
+        finally
+        {
+            if (!hadEvents && File.Exists(poisonEventsPath))
+                File.Delete(poisonEventsPath);
+            if (!hadVf && File.Exists(poisonVfPath))
+                File.Delete(poisonVfPath);
+            if (createdHelpersDir && Directory.Exists(cwdHelpersDir) && Directory.GetFileSystemEntries(cwdHelpersDir).Length == 0)
+                Directory.Delete(cwdHelpersDir);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }
