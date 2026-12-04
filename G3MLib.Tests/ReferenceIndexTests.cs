@@ -105,6 +105,20 @@ public class ReferenceIndexTests
     }
 
     [Fact]
+    public void AnOwnerAddedBeforeACancelledUpdateIsScannedByTheNextOne()
+    {
+        using var data = Load("data-2026.win");
+        var sprite = data.Sprites[0];
+        var index = ReferenceIndex.Build(data, TestContext.Current.CancellationToken);
+        var added = new GameMakerGameObject { Name = data.Strings.MakeString("obj_index_added"), Sprite = sprite };
+        data.GameObjects.Add(added);
+        Assert.ThrowsAny<OperationCanceledException>(() => index.Update([], new CancellationToken(true)));
+        index.Update([], TestContext.Current.CancellationToken);
+        Assert.Contains(index.FindUsages(sprite), r => ReferenceEquals(r.Owner, added));
+        Assert.Equal(ReferenceIndex.Build(data, TestContext.Current.CancellationToken).ReferenceCount, index.ReferenceCount);
+    }
+
+    [Fact]
     public void TryUpdateRefusesAnObjectThatIsNotAnOwner()
     {
         using var data = Load("data-2026.win");

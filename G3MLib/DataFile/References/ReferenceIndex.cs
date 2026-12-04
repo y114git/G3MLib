@@ -47,6 +47,7 @@ public sealed class ReferenceIndex
     private readonly Dictionary<object, EdgeList> _usages = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, object[]> _ownerTargets = new(ReferenceEqualityComparer.Instance);
     private HashSet<object> _registry = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<object> _pending = new(ReferenceEqualityComparer.Instance);
 
     // Per data file list: the list version and the owners seen at that version, so Update only looks at lists that changed.
     private readonly Dictionary<IList, (int Version, IReadOnlyList<object> Owners)> _lists = new(ReferenceEqualityComparer.Instance);
@@ -97,16 +98,12 @@ public sealed class ReferenceIndex
     {
         ArgumentNullException.ThrowIfNull(changedOwners);
         var given = changedOwners.Distinct(ReferenceEqualityComparer.Instance).ToList();
-        var known = given.ConvertAll(_registry.Contains);
-        List<object> moved = [];
-        SyncRegistry(moved);
-        var allKnown = true;
-        for (var i = 0; i < given.Count; i++)
-        {
-            allKnown &= known[i] || _registry.Contains(given[i]);
-        }
+        var unknownBefore = given.FindAll(owner => !_registry.Contains(owner));
+        // Owners wait in _pending until their scan is committed, so a cancelled update leaves them for the next one
+        _pending.UnionWith(given);
+        SyncRegistry(_pending);
         List<object> toScan = [];
-        foreach (var owner in given.Concat(moved).Distinct(ReferenceEqualityComparer.Instance))
+        foreach (var owner in _pending)
         {
             RemoveOwner(owner);
             if (_registry.Contains(owner))
@@ -115,7 +112,8 @@ public sealed class ReferenceIndex
             }
         }
         ScanAndCommit(toScan, null, cancellationToken);
-        return allKnown;
+        _pending.Clear();
+        return unknownBefore.TrueForAll(_registry.Contains);
     }
 
     /// <summary>
@@ -525,7 +523,7 @@ public sealed class ReferenceIndex
         value is GameMakerObject section && section is not GameMakerResourceRef && property.PropertyType.Namespace == typeof(GameMakerString).Namespace;
 
     // Brings the registry up to date after edits: only lists whose version changed are read again. Owners that joined or left a list go to moved.
-    private void SyncRegistry(List<object> moved)
+    private void SyncRegistry(HashSet<object> moved)
     {
         // Removals go first: an owner moved from one list to another stays registered whichever list is read first
         List<object> removed = [];
