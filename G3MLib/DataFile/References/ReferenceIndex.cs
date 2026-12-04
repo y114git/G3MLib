@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using G3MLib.Analyzer;
 using G3MLib.DataFile.Models;
 using G3MLib.Modding.Logging;
@@ -41,7 +43,8 @@ public sealed class ReferenceIndex
 {
     private static readonly IReadOnlyList<Reference> NoReferences = [];
 
-    private readonly Dictionary<object, List<Reference>> _usages = new(ReferenceEqualityComparer.Instance);
+    // Uses per target. The target is the key, so the stored edges leave it out; Reference values are made on read.
+    private readonly Dictionary<object, EdgeList> _usages = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, object[]> _ownerTargets = new(ReferenceEqualityComparer.Instance);
     private HashSet<object> _registry = new(ReferenceEqualityComparer.Instance);
 
@@ -122,10 +125,9 @@ public sealed class ReferenceIndex
     public IReadOnlyList<Reference> FindUsages(object target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var direct = _usages.GetValueOrDefault(target);
         if (target is not GameMakerScript)
         {
-            return direct is null ? NoReferences : direct;
+            return _usages.TryGetValue(target, out var direct) && direct.Count > 0 ? new UsageView(target, direct.Items, direct.Count) : NoReferences;
         }
         return [.. EnumerateUsages(target)];
     }
@@ -146,9 +148,9 @@ public sealed class ReferenceIndex
     {
         if (_usages.TryGetValue(target, out var direct))
         {
-            foreach (var use in direct)
+            foreach (var edge in direct.Used)
             {
-                yield return use;
+                yield return edge.ToReference(target);
             }
         }
         if (target is not GameMakerScript script || script.Name?.Content is not string name)
@@ -170,11 +172,11 @@ public sealed class ReferenceIndex
         {
             if ((function?.Name?.Content == name || function?.Name?.Content == prefixedName) && _usages.TryGetValue(function, out var calls))
             {
-                foreach (var call in calls)
+                foreach (var call in calls.Used)
                 {
                     if (!own.Contains(call.Owner))
                     {
-                        yield return call;
+                        yield return call.ToReference(function);
                     }
                 }
             }
@@ -370,8 +372,9 @@ public sealed class ReferenceIndex
         var hasCodeLiteral = false;
         var hasVariableName = false;
         var hasFunctionName = false;
-        foreach (var use in uses)
+        foreach (var edge in uses.Used)
         {
+            var use = edge.ToReference(s);
             if (use.Holder is GameMakerNamedResource and not (GameMakerVariable or GameMakerFunction) &&
                 use.Member == nameof(GameMakerNamedResource.Name))
             {
@@ -565,14 +568,14 @@ public sealed class ReferenceIndex
         }
         var scanned = 0;
         // Workers scan into private buffers; the buffers are merged afterwards on this thread
-        ConcurrentBag<(List<(object Target, Reference Reference)> Edges, List<(object Owner, object[] Targets)> Targets)> buffers = [];
+        ConcurrentBag<(List<(object Target, Edge Edge)> Edges, List<(object Owner, object[] Targets)> Targets)> buffers = [];
         Parallel.ForEach(
             Partitioner.Create(0, owners.Count, Math.Max(256, owners.Count / (Environment.ProcessorCount * 8) + 1)),
             new ParallelOptions { CancellationToken = cancellationToken },
             () => new ModelWalker(Data, _registry),
             (range, _, walker) =>
             {
-                List<(object, Reference)> edges = new(1024);
+                List<(object, Edge)> edges = new(1024);
                 List<(object, object[])> targets = new(256);
                 for (var i = range.Item1; i < range.Item2; i++)
                 {
@@ -589,15 +592,30 @@ public sealed class ReferenceIndex
             },
             _ => { });
 
+        // Count first so every target's array is grown once to its exact size
+        foreach ((var edges, _) in buffers)
+        {
+            foreach ((var target, _) in edges)
+            {
+                CollectionsMarshal.GetValueRefOrAddDefault(_usages, target, out _).Pending++;
+            }
+        }
         foreach ((var edges, var targets) in buffers)
         {
-            foreach ((var target, var reference) in edges)
+            foreach ((var target, var edge) in edges)
             {
-                if (!_usages.TryGetValue(target, out var list))
+                ref var list = ref CollectionsMarshal.GetValueRefOrNullRef(_usages, target);
+                if (list.Pending > 0)
                 {
-                    _usages[target] = list = new List<Reference>(2);
+                    var grown = new Edge[list.Count + list.Pending];
+                    if (list.Count > 0)
+                    {
+                        Array.Copy(list.Items, grown, list.Count);
+                    }
+                    list.Items = grown;
+                    list.Pending = 0;
                 }
-                list.Add(reference);
+                list.Items[list.Count++] = edge;
             }
             ReferenceCount += edges.Count;
 
@@ -617,16 +635,128 @@ public sealed class ReferenceIndex
         }
         foreach (var target in targets)
         {
-            if (_usages.TryGetValue(target, out var list))
+            ref var list = ref CollectionsMarshal.GetValueRefOrNullRef(_usages, target);
+            if (Unsafe.IsNullRef(ref list))
             {
-                ReferenceCount -= list.RemoveAll(r => ReferenceEquals(r.Owner, owner));
-                if (list.Count == 0)
+                continue;
+            }
+            var kept = 0;
+            foreach (var edge in list.Used)
+            {
+                if (!ReferenceEquals(edge.Owner, owner))
                 {
-                    _usages.Remove(target);
+                    kept++;
                 }
             }
+            ReferenceCount -= list.Count - kept;
+            if (kept == 0)
+            {
+                _usages.Remove(target);
+                continue;
+            }
+            // A new array, so lists returned by FindUsages earlier keep what they showed
+            var remaining = new Edge[kept];
+            var next = 0;
+            foreach (var edge in list.Used)
+            {
+                if (!ReferenceEquals(edge.Owner, owner))
+                {
+                    remaining[next++] = edge;
+                }
+            }
+            list.Items = remaining;
+            list.Count = kept;
         }
     }
+}
+
+// The uses of one target. Pending counts edges about to be added, so the array grows once per commit.
+internal struct EdgeList
+{
+    public Edge[] Items;
+    public int Count;
+    public int Pending;
+
+    public readonly ArraySegment<Edge> Used => new(Items, 0, Count);
+}
+
+// One use without its target; the member name is kept as an index into a shared table to keep the edge at 24 bytes.
+internal readonly struct Edge
+{
+    // Declared before the ids below: static fields are set in order.
+    private static readonly ConcurrentDictionary<string, ushort> Ids = new(StringComparer.Ordinal);
+    private static readonly Lock NamesLock = new();
+    private static volatile string[] _names = [];
+
+    public static readonly ushort Variable = MemberId("Variable");
+    public static readonly ushort Function = MemberId("Function");
+    public static readonly ushort String = MemberId("String");
+    public static readonly ushort AssetReference = MemberId("AssetReference");
+
+    public readonly object Owner;
+    public readonly object Holder;
+    private readonly int _offset;
+    private readonly ushort _member;
+
+    public Edge(object owner, object holder, string member, int offset = -1) : this(owner, holder, MemberId(member), offset)
+    {
+    }
+
+    public Edge(object owner, object holder, ushort member, int offset = -1)
+    {
+        Owner = owner;
+        Holder = holder;
+        _member = member;
+        _offset = offset;
+    }
+
+    public string Member => _names[_member];
+
+    public Reference ToReference(object target) => new(target, Owner, Holder, Member, _offset);
+
+    private static ushort MemberId(string name)
+    {
+        if (Ids.TryGetValue(name, out var id))
+        {
+            return id;
+        }
+        lock (NamesLock)
+        {
+            if (Ids.TryGetValue(name, out id))
+            {
+                return id;
+            }
+            var names = _names;
+            if (names.Length > ushort.MaxValue)
+            {
+                throw new InvalidOperationException("Too many distinct member names.");
+            }
+            // Readers take the array without a lock, so it is replaced, never changed
+            _names = [.. names, name];
+            id = (ushort)names.Length;
+            Ids[name] = id;
+            return id;
+        }
+    }
+}
+
+// The uses of one target as Reference values, made on read. Edge arrays are never changed in place below the
+// count, so a list returned earlier keeps showing the uses it had.
+internal sealed class UsageView(object target, Edge[] items, int count) : IReadOnlyList<Reference>
+{
+    public int Count => count;
+
+    public Reference this[int index] => (uint)index < (uint)count ? items[index].ToReference(target) : throw new ArgumentOutOfRangeException(nameof(index));
+
+    public IEnumerator<Reference> GetEnumerator()
+    {
+        for (var i = 0; i < count; i++)
+        {
+            yield return items[i].ToReference(target);
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 // Walks the model graph of one owner at a time and reports every reference to another registered object.
@@ -656,7 +786,7 @@ internal sealed class ModelWalker(GameMakerData data, HashSet<object> registry)
         return null;
     }
 
-    public void Scan(object owner, List<(object Target, Reference Reference)> output)
+    public void Scan(object owner, List<(object Target, Edge Edge)> output)
     {
         if (owner is not GameMakerCode && MembersOf(owner.GetType()).Length == 0)
         {
@@ -703,13 +833,13 @@ internal sealed class ModelWalker(GameMakerData data, HashSet<object> registry)
         }
     }
 
-    private void Visit(object owner, object holder, string member, object? value, List<(object Target, Reference Reference)> output)
+    private void Visit(object owner, object holder, string member, object? value, List<(object Target, Edge Edge)> output)
     {
         if (value is GameMakerResourceRef reference)
         {
             if (reference.Resource is { } resolved && !ReferenceEquals(resolved, owner))
             {
-                output.Add((resolved, new Reference(resolved, owner, holder, member)));
+                output.Add((resolved, new Edge(owner, holder, member)));
             }
         }
         else if (value is GameMakerObject child and not GameMakerInstruction)
@@ -718,7 +848,7 @@ internal sealed class ModelWalker(GameMakerData data, HashSet<object> registry)
             {
                 if (!ReferenceEquals(child, owner))
                 {
-                    output.Add((child, new Reference(child, owner, holder, member)));
+                    output.Add((child, new Edge(owner, holder, member)));
                 }
             }
             else if (_visited.Add(child))
@@ -728,7 +858,7 @@ internal sealed class ModelWalker(GameMakerData data, HashSet<object> registry)
         }
     }
 
-    internal void ScanCode(object owner, GameMakerCode code, List<(object Target, Reference Reference)> output)
+    internal void ScanCode(object owner, GameMakerCode code, List<(object Target, Edge Edge)> output)
     {
         uint address = 0;
         foreach (var instr in code.Instructions)
@@ -737,22 +867,22 @@ internal sealed class ModelWalker(GameMakerData data, HashSet<object> registry)
             address += instr.CalculateInstructionSize();
             if (instr.ValueVariable is { } variable)
             {
-                output.Add((variable, new Reference(variable, owner, instr, "Variable", offset)));
+                output.Add((variable, new Edge(owner, instr, Edge.Variable, offset)));
             }
             else if (instr.ValueFunction is { } function)
             {
-                output.Add((function, new Reference(function, owner, instr, "Function", offset)));
+                output.Add((function, new Edge(owner, instr, Edge.Function, offset)));
             }
             else if (instr.ValueString?.Resource is { } text)
             {
-                output.Add((text, new Reference(text, owner, instr, "String", offset)));
+                output.Add((text, new Edge(owner, instr, Edge.String, offset)));
             }
             if (instr.Kind == GameMakerInstruction.Opcode.Break && instr.ExtendedKind == (short)IGMInstruction.ExtendedOpcode.PushReference)
             {
                 var asset = ResolveAsset(instr.IntArgument);
                 if (asset is not null)
                 {
-                    output.Add((asset, new Reference(asset, owner, instr, "AssetReference", offset)));
+                    output.Add((asset, new Edge(owner, instr, Edge.AssetReference, offset)));
                 }
             }
         }
@@ -890,9 +1020,9 @@ public static class CodeScan
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(code);
-        List<(object Target, Reference Reference)> edges = [];
+        List<(object Target, Edge Edge)> edges = [];
         new ModelWalker(data, new HashSet<object>(ReferenceEqualityComparer.Instance)).ScanCode(code, code, edges);
-        IEnumerable<T> Of<T>(string member) => edges.Where(e => e.Reference.Member == member).Select(e => e.Target).OfType<T>().Distinct(ReferenceEqualityComparer.Instance as IEqualityComparer<T>);
+        IEnumerable<T> Of<T>(string member) => edges.Where(e => e.Edge.Member == member).Select(e => e.Target).OfType<T>().Distinct(ReferenceEqualityComparer.Instance as IEqualityComparer<T>);
         return new CodeScanResult(
             [.. Of<GameMakerVariable>("Variable")],
             [.. Of<GameMakerFunction>("Function")],
