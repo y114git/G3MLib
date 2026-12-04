@@ -669,10 +669,7 @@ public class GMImage
                     using (MemoryStream uncompressedData = new(GetInitialUncompressedBufferCapacity()))
                     {
                         // Decompress BZ2 data
-                        using (MemoryStream compressedData = new(_data))
-                        {
-                            BZip2.Decompress(compressedData, uncompressedData, false);
-                        }
+                        Bz2Decoder.Decompress(_data, uncompressedData);
 
                         // Convert to raw image data
                         rawImage = QoiConverter.GetImageFromSpan(uncompressedData.GetBuffer().AsSpan(0, (int)uncompressedData.Length));
@@ -749,10 +746,7 @@ public class GMImage
                 {
                     using MemoryStream uncompressedData = new(GetInitialUncompressedBufferCapacity());
                     // Decompress BZ2 data
-                    using (MemoryStream compressedData = new(_data))
-                    {
-                        BZip2.Decompress(compressedData, uncompressedData, false);
-                    }
+                    Bz2Decoder.Decompress(_data, uncompressedData);
 
                     // Convert to raw image data
                     return QoiConverter.GetImageFromSpan(uncompressedData.GetBuffer().AsSpan(0, (int)uncompressedData.Length));
@@ -797,10 +791,7 @@ public class GMImage
                     using (MemoryStream uncompressedData = new(GetInitialUncompressedBufferCapacity()))
                     {
                         // Decompress BZ2 data
-                        using (MemoryStream compressedData = new(_data))
-                        {
-                            BZip2.Decompress(compressedData, uncompressedData, false);
-                        }
+                        Bz2Decoder.Decompress(_data, uncompressedData);
 
                         // Convert to raw image data
                         rawImage = QoiConverter.GetImageFromSpan(uncompressedData.GetBuffer().AsSpan(0, (int)uncompressedData.Length));
