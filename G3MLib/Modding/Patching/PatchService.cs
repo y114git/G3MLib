@@ -3048,9 +3048,9 @@ public partial class PatchService
 	}
 
 	// An action recorded without code is an empty event, which GameMaker still runs (an empty collision event stops built-in motion at a solid);
-	// an action naming code that no longer exists is dropped with its event
-	private static bool IsLiveAction(GameMakerGameObject.EventAction action, JsonElement actionElm) =>
-		action.CodeId != null || !actionElm.TryGetProperty("codeId", out var codeId) || codeId.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(codeId.GetString());
+	// an action naming code that no longer exists is dropped, and its event with it when no other action is left
+	private static bool NamesMissingCode(GameMakerGameObject.EventAction action, JsonElement actionElm) =>
+		action.CodeId == null && actionElm.TryGetProperty("codeId", out var codeId) && codeId.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(codeId.GetString());
 
 	private static GameMakerGameObject.EventAction CreateEventActionFromJson(GameMakerData data, JsonElement actionElm)
 	{
@@ -6061,8 +6061,11 @@ public partial class PatchService
 						foreach (var actionElm in actionsElem.EnumerateArray())
 						{
 							var action = CreateEventActionFromJson(data, actionElm);
-							targetEvent.Actions.Add(action);
-							hasLiveAction |= IsLiveAction(action, actionElm);
+							if (!NamesMissingCode(action, actionElm))
+							{
+								targetEvent.Actions.Add(action);
+								hasLiveAction = true;
+							}
 						}
 					}
 					else if (evt2.TryGetProperty("c", out var codeNameElem))
@@ -7248,8 +7251,11 @@ public partial class PatchService
 					foreach (var actionElm in evt2.Item3.Value.EnumerateArray())
 					{
 						var action = CreateEventActionFromJson(data, actionElm);
-						targetEvent.Actions.Add(action);
-						live |= IsLiveAction(action, actionElm);
+						if (!NamesMissingCode(action, actionElm))
+						{
+							targetEvent.Actions.Add(action);
+							live = true;
+						}
 					}
 					if (live)
 					{
@@ -7343,7 +7349,12 @@ public partial class PatchService
 	// A collision event entry is gml_Object_<object>_Collision_<target> with an existing object; a script or
 	// object whose own name contains "_Collision_" is ordinary code
 	private static bool IsCollisionEventEntry(GameMakerData data, string codeName) =>
-		TrySplitCollisionName(codeName, name => data.GameObjects.ByName(name) != null, _ => false, out _, out _);
+		IsCollisionEventName(codeName, name => data.GameObjects.ByName(name) != null);
+
+	// An ordinary event of an existing object wins: obj_g3m_Collision_probe_Create_0 is not a collision of obj_g3m when obj_g3m_Collision_probe exists
+	internal static bool IsCollisionEventName(string codeName, Func<string, bool> isObject) =>
+		!(TryParseObjectEventCodeName(codeName, out var objectName, out _, out _) && isObject(objectName))
+		&& TrySplitCollisionName(codeName, isObject, _ => false, out _, out _);
 
 	// Object and target names may contain "_Collision_" themselves, so every split is tried: the one whose owner exists and whose
 	// target resolves wins; when no target resolves, the last split whose owner exists (its target may come from the manifest)

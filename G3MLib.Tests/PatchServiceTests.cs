@@ -1122,6 +1122,16 @@ public class PatchServiceTests
         Assert.Equal(target, other);
     }
 
+    [Theory]
+    [InlineData("gml_Object_obj_g3m_Collision_probe_Create_0", false)]
+    [InlineData("gml_Object_obj_g3m_Collision_obj_wall", true)]
+    [InlineData("gml_Object_obj_g3m_Collision_probe_Collision_obj_wall", true)]
+    public void AnOrdinaryEventOfAnExistingObjectIsNotACollision(string codeName, bool collision)
+    {
+        string[] objects = ["obj_g3m_Collision_probe", "obj_g3m", "obj_wall"];
+        Assert.Equal(collision, PatchService.IsCollisionEventName(codeName, objects.Contains));
+    }
+
     [Fact]
     public void ACollisionNameWithoutAnExistingOwnerIsNotACollisionEvent() =>
         Assert.False(PatchService.TrySplitCollisionName("gml_Object_obj_none_Collision_obj_wall", _ => false, _ => true, out _, out _));
