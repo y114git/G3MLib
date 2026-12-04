@@ -26,4 +26,27 @@ public sealed class FileHashTests
             File.Delete(secondPath);
         }
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1024 * 1024)]
+    [InlineData(3 * 1024 * 1024 + 7)]
+    public async Task Md5OfFilesAcrossBufferBoundariesMatchesOneShotHash(int length)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var bytes = new byte[length];
+            new Random(length).NextBytes(bytes);
+            await File.WriteAllBytesAsync(path, bytes, TestContext.Current.CancellationToken);
+            var expected = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
+
+            Assert.Equal(expected, FileHash.ComputeMd5(path));
+            Assert.Equal(expected, await FileHash.ComputeMd5Async(path, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

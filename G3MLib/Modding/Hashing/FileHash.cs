@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 
 namespace G3MLib.Modding.Hashing;
 
@@ -9,17 +10,49 @@ public static class FileHash
 
 	public static async Task<string> ComputeMd5Async(string filePath, CancellationToken cancellationToken = default)
 	{
-		using FileStream stream = new(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
-			FileOptions.Asynchronous | FileOptions.SequentialScan);
-		return Convert.ToHexStringLower(await MD5.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
+		using var handle = File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan);
+		using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+		// Not pooled: a read still running after an exception may write into its buffer
+		var current = new byte[BufferSize];
+		var next = new byte[BufferSize];
+		long offset = 0;
+		var read = RandomAccess.Read(handle, current, offset);
+		while (read > 0)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			offset += read;
+			var pending = ReadAhead(handle, next, offset);
+			md5.AppendData(current, 0, read);
+			read = await pending.ConfigureAwait(false);
+			(current, next) = (next, current);
+		}
+		return Convert.ToHexStringLower(md5.GetHashAndReset());
 	}
 
 	public static string ComputeMd5(string filePath)
 	{
-		using FileStream stream = new(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
-			FileOptions.SequentialScan);
-		return Convert.ToHexStringLower(MD5.HashData(stream));
+		using var handle = File.OpenHandle(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan);
+		using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+		// Not pooled: a read still running after an exception may write into its buffer
+		var current = new byte[BufferSize];
+		var next = new byte[BufferSize];
+		long offset = 0;
+		var read = RandomAccess.Read(handle, current, offset);
+		while (read > 0)
+		{
+			offset += read;
+			var hashed = read;
+			Parallel.Invoke(
+				() => read = RandomAccess.Read(handle, next, offset),
+				() => md5.AppendData(current, 0, hashed));
+			(current, next) = (next, current);
+		}
+		return Convert.ToHexStringLower(md5.GetHashAndReset());
 	}
+
+	// Reads the next block on another thread while the current one is hashed, so disk and hash time overlap.
+	private static Task<int> ReadAhead(SafeFileHandle handle, byte[] buffer, long offset) =>
+		Task.Run(() => RandomAccess.Read(handle, buffer, offset));
 
 	public static bool HaveSameSize(string firstPath, string secondPath)
 	{
