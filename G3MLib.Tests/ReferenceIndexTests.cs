@@ -105,6 +105,15 @@ public class ReferenceIndexTests
     }
 
     [Fact]
+    public void TryUpdateRefusesAnObjectThatIsNotAnOwner()
+    {
+        using var data = Load("data-2026.win");
+        var index = ReferenceIndex.Build(data, TestContext.Current.CancellationToken);
+        Assert.True(index.TryUpdate([data.GameObjects[0]], TestContext.Current.CancellationToken));
+        Assert.False(index.TryUpdate([new GameMakerGameObject.Event()], TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public void UpdateMatchesAFullRebuild()
     {
         using var data = Load("data-2026.win");

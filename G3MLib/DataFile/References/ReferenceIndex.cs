@@ -87,13 +87,26 @@ public sealed class ReferenceIndex
     /// the general info). Owners added to or removed from a list since the last build or update are found here and need not be given:
     /// removed ones lose all their uses and added ones are scanned. Owners changed in place must be given.
     /// </summary>
-    public void Update(IEnumerable<object> changedOwners, CancellationToken cancellationToken = default)
+    public void Update(IEnumerable<object> changedOwners, CancellationToken cancellationToken = default) => TryUpdate(changedOwners, cancellationToken);
+
+    /// <summary>
+    /// Same as <see cref="Update"/>, and false when one of <paramref name="changedOwners"/> is not an owner, before or after the edits
+    /// (a nested object such as a room instance). Its changes are then not seen: build the index again.
+    /// </summary>
+    public bool TryUpdate(IEnumerable<object> changedOwners, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(changedOwners);
+        var given = changedOwners.Distinct(ReferenceEqualityComparer.Instance).ToList();
+        var known = given.ConvertAll(_registry.Contains);
         List<object> moved = [];
         SyncRegistry(moved);
+        var allKnown = true;
+        for (var i = 0; i < given.Count; i++)
+        {
+            allKnown &= known[i] || _registry.Contains(given[i]);
+        }
         List<object> toScan = [];
-        foreach (var owner in changedOwners.Concat(moved).Distinct(ReferenceEqualityComparer.Instance))
+        foreach (var owner in given.Concat(moved).Distinct(ReferenceEqualityComparer.Instance))
         {
             RemoveOwner(owner);
             if (_registry.Contains(owner))
@@ -102,6 +115,7 @@ public sealed class ReferenceIndex
             }
         }
         ScanAndCommit(toScan, null, cancellationToken);
+        return allKnown;
     }
 
     /// <summary>
