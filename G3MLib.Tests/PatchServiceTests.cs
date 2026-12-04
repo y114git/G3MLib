@@ -1758,6 +1758,58 @@ public class PatchServiceTests
         }
     }
 
+    [Fact]
+    public async Task EmptyEventsOfAnObjectWhoseCodeChangesSurviveAPatch()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "change.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                var actor = new GameMakerGameObject { Name = original.Strings.MakeString("obj_actor") };
+                var wall = new GameMakerGameObject { Name = original.Strings.MakeString("obj_wall") };
+                original.GameObjects.Add(actor);
+                original.GameObjects.Add(wall);
+                var emptyDraw = new GameMakerGameObject.Event { EventSubtype = 0 };
+                emptyDraw.Actions.Add(new GameMakerGameObject.EventAction());
+                actor.Events[8].Add(emptyDraw);
+                var emptyCollision = new GameMakerGameObject.Event { EventSubtype = (uint)original.GameObjects.IndexOf(wall) };
+                emptyCollision.Actions.Add(new GameMakerGameObject.EventAction());
+                actor.Events[4].Add(emptyCollision);
+                var group = new CodeImportGroup(original);
+                group.QueueReplace("gml_Object_obj_actor_Step_0", "x += 1;");
+                Assert.True(group.Import().Successful);
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                var group = new CodeImportGroup(modified);
+                group.QueueReplace("gml_Object_obj_actor_Step_0", "x += 2;");
+                Assert.True(group.Import().Successful);
+                Write(modifiedPath, modified);
+            }
+
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var output = Read(outputPath);
+            var outActor = output.GameObjects.ByName("obj_actor");
+            Assert.Single(outActor.Events[8]);
+            var collision = Assert.Single(outActor.Events[4]);
+            Assert.Equal((uint)output.GameObjects.IndexOf(output.GameObjects.ByName("obj_wall")), collision.EventSubtype);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void Write(string path, GameMakerData data)
     {
         using var stream = File.Create(path);

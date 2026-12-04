@@ -3047,6 +3047,11 @@ public partial class PatchService
 		};
 	}
 
+	// An action recorded without code is an empty event, which GameMaker still runs (an empty collision event stops built-in motion at a solid);
+	// an action naming code that no longer exists is dropped with its event
+	private static bool IsLiveAction(GameMakerGameObject.EventAction action, JsonElement actionElm) =>
+		action.CodeId != null || !actionElm.TryGetProperty("codeId", out var codeId) || codeId.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(codeId.GetString());
+
 	private static GameMakerGameObject.EventAction CreateEventActionFromJson(GameMakerData data, JsonElement actionElm)
 	{
 		var action = new GameMakerGameObject.EventAction();
@@ -6055,9 +6060,10 @@ public partial class PatchService
 						targetEvent.Actions.Clear();
 						foreach (var actionElm in actionsElem.EnumerateArray())
 						{
-							targetEvent.Actions.Add(CreateEventActionFromJson(data, actionElm));
+							var action = CreateEventActionFromJson(data, actionElm);
+							targetEvent.Actions.Add(action);
+							hasLiveAction |= IsLiveAction(action, actionElm);
 						}
-						hasLiveAction = targetEvent.Actions.Any(action => action?.CodeId != null);
 					}
 					else if (evt2.TryGetProperty("c", out var codeNameElem))
 					{
@@ -7238,10 +7244,18 @@ public partial class PatchService
 				};
 				if (evt2.Item3.HasValue)
 				{
+					var live = false;
 					foreach (var actionElm in evt2.Item3.Value.EnumerateArray())
 					{
-						targetEvent.Actions.Add(CreateEventActionFromJson(data, actionElm));
+						var action = CreateEventActionFromJson(data, actionElm);
+						targetEvent.Actions.Add(action);
+						live |= IsLiveAction(action, actionElm);
 					}
+					if (live)
+					{
+						obj.Events[evt2.Item1].Add(targetEvent);
+					}
+					continue;
 				}
 				else if (!string.IsNullOrEmpty(evt2.Item4))
 				{
