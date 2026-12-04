@@ -237,6 +237,8 @@ public static class G3MProjectService
             warnings.AddRange(items.Where(r => r.Kind == ResultKind.Failed).Select(r => $"{r.Name} was not exported: {r.Message}"));
 
             List<(string Target, string? Aside)> replaced = [];
+            List<string> createdTargets = [];
+            List<string> mergedTargets = [];
             try
             {
                 foreach (var i in Enumerable.Range(0, ResourceFolders.Length))
@@ -248,7 +250,12 @@ public static class G3MProjectService
                     {
                         if (typeWarnings[i] is null && options.Only.TryGetValue(type, out var names))
                         {
-                            written += MergeUnits(exported, target, folder, names, touched);
+                            if (!Directory.Exists(target) && Directory.Exists(exported))
+                            {
+                                createdTargets.Add(target);
+                            }
+                            written += MergeUnits(exported, target, folder, names, touched, replaced);
+                            mergedTargets.Add(target);
                         }
                         continue;
                     }
@@ -281,6 +288,13 @@ public static class G3MProjectService
             catch
             {
                 RestoreReplaced(replaced);
+                for (var i = createdTargets.Count - 1; i >= 0; i--)
+                {
+                    if (Directory.Exists(createdTargets[i]) && !Directory.EnumerateFileSystemEntries(createdTargets[i]).Any())
+                    {
+                        RemoveQuietly(createdTargets[i]);
+                    }
+                }
                 throw;
             }
             committed = true;
@@ -289,6 +303,14 @@ public static class G3MProjectService
                 if (aside is not null)
                 {
                     RemoveQuietly(aside);
+                }
+            }
+            // A full export has no folder for a type without resources; remove emptied folders only after asides are gone.
+            foreach (var target in mergedTargets)
+            {
+                if (Directory.Exists(target) && !Directory.EnumerateFileSystemEntries(target).Any())
+                {
+                    RemoveQuietly(target);
                 }
             }
         }
@@ -319,7 +341,7 @@ public static class G3MProjectService
         }
 
         var known = update
-            ? existing.Resources.Where(r => !touched.Contains(r.Id.Path)).ToDictionary(r => r.Id.Path, r => r.Hash, StringComparer.Ordinal)
+            ? existing.Resources.Where(r => !touched.Contains(r.Id.Path)).ToDictionary(r => r.Id.Path, r => (r.Id.Name, r.Hash), StringComparer.Ordinal)
             : null;
         ProjectFile project = new()
         {
@@ -327,7 +349,7 @@ public static class G3MProjectService
             FormatVersion = FormatVersion,
             Mode = update ? existing.Mode : options.Mode == ProjectExportMode.Full ? "full" : "delta",
             BaseFile = update && baseDataFilePath is null ? existing.BaseFile : DescribeBaseFile(baseDataFilePath),
-            Resources = ListResources(projectDirectory, known),
+            Resources = ListResources(projectDirectory, data, known),
             Folders = existing?.Folders ?? [],
             Deleted = options.Deleted is null
                 ? existing?.Deleted ?? []
@@ -341,8 +363,8 @@ public static class G3MProjectService
         return new() { Path = projectPath, Resources = update ? written : project.Resources.Count, Warnings = warnings };
     }
 
-    // Puts the folders that a failed export replaced back, newest first. Best effort: the error that caused the rollback is the one reported.
-    // An aside folder is never deleted here, so one that could not be put back stays on disk as the only copy.
+    // Puts the folders or files that a failed export or update replaced back, newest first. Best effort: the error that caused the rollback is the one reported.
+    // An aside entry is never deleted here, so one that could not be put back stays on disk as the only copy.
     internal static void RestoreReplaced(IReadOnlyList<(string Target, string? Aside)> replaced)
     {
         for (var i = replaced.Count - 1; i >= 0; i--)
@@ -350,17 +372,32 @@ public static class G3MProjectService
             var (target, aside) = replaced[i];
             try
             {
-                if (aside is not null && !Directory.Exists(aside))
+                if (aside is not null && !Path.Exists(aside))
                 {
-                    continue; // the old folder never left its place, so what is at the target is the old folder
+                    continue; // the old entry never left its place, so what is at the target is the old entry
                 }
                 if (Directory.Exists(target))
                 {
                     DirectoryMover.Delete(target);
                 }
+                else if (File.Exists(target))
+                {
+                    File.Delete(target);
+                }
                 if (aside is not null)
                 {
-                    DirectoryMover.Move(aside, target);
+                    if (Path.GetDirectoryName(target) is { Length: > 0 } parent)
+                    {
+                        Directory.CreateDirectory(parent);
+                    }
+                    if (Directory.Exists(aside))
+                    {
+                        DirectoryMover.Move(aside, target);
+                    }
+                    else if (File.Exists(aside))
+                    {
+                        File.Move(aside, target);
+                    }
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -370,11 +407,18 @@ public static class G3MProjectService
         }
     }
 
-    private static void RemoveQuietly(string folder)
+    private static void RemoveQuietly(string path)
     {
         try
         {
-            DirectoryMover.Delete(folder);
+            if (Directory.Exists(path))
+            {
+                DirectoryMover.Delete(path);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -382,23 +426,39 @@ public static class G3MProjectService
         }
     }
 
-    private static int MergeUnits(string exported, string target, string folder, IReadOnlySet<string> names, HashSet<string> touched)
+    private static int MergeUnits(string exported, string target, string folder, IReadOnlySet<string> names, HashSet<string> touched,
+        List<(string Target, string? Aside)> replaced)
     {
+        HashSet<string> safeNames = new(names.Select(ResourceExportService.SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)), StringComparer.Ordinal);
+        bool Matches(string candidate) => names.Contains(candidate) || safeNames.Contains(candidate);
+        HashSet<string> movedAside = new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
         foreach (var unit in ListUnits(target))
         {
             var name = Path.GetFileName(unit);
             var index = name.LastIndexOf("__idx", StringComparison.Ordinal);
-            if (!names.Contains(name) && !(index > 0 && names.Contains(name[..index])) && !Path.Exists(Path.Join(exported, name)))
+            var stem = File.Exists(unit) ? Path.GetFileNameWithoutExtension(name) : null;
+            if (!Matches(name)
+                && !(index > 0 && Matches(name[..index]))
+                && !(stem is not null && Matches(stem))
+                && !Path.Exists(Path.Join(exported, name)))
             {
                 continue;
             }
+            // Move replaced units aside so a failure later in the update can restore them.
+            var aside = unit + ".old-" + Guid.NewGuid().ToString("N");
+            replaced.Add((unit, aside));
+            movedAside.Add(unit);
             if (Directory.Exists(unit))
             {
-                Directory.Delete(unit, true);
+                if (!DirectoryMover.Move(unit, aside))
+                {
+                    DirectoryMover.Delete(unit);
+                }
             }
             else
             {
-                File.Delete(unit);
+                File.Move(unit, aside);
             }
             touched.Add($"{folder}/{name}");
         }
@@ -406,22 +466,22 @@ public static class G3MProjectService
         foreach (var unit in ListUnits(exported))
         {
             var name = Path.GetFileName(unit);
+            var destination = Path.Join(target, name);
+            if (!movedAside.Contains(destination))
+            {
+                replaced.Add((destination, null));
+            }
             Directory.CreateDirectory(target);
             if (Directory.Exists(unit))
             {
-                DirectoryMover.Move(unit, Path.Join(target, name));
+                DirectoryMover.Move(unit, destination);
             }
             else
             {
-                File.Move(unit, Path.Join(target, name));
+                File.Move(unit, destination);
             }
             touched.Add($"{folder}/{name}");
             moved++;
-        }
-        // A full export has no folder for a type without resources.
-        if (Directory.Exists(target) && !Directory.EnumerateFileSystemEntries(target).Any())
-        {
-            Directory.Delete(target);
         }
         return moved;
     }
@@ -514,6 +574,7 @@ public static class G3MProjectService
                     }
                 }
             }
+            using var audioStaging = ResourceImportService.BeginAudioGroupStaging();
             ResourceImportService.SetPatchFileSystem(null);
             ResourceImportService.SetDataPaths(baseDataFilePath, outputDataFilePath);
             // Strings first so strings added by other imports land after the project's own.
@@ -540,12 +601,53 @@ public static class G3MProjectService
                     imported += ImportCode(data, typeDirectory, warnings);
                     continue;
                 }
-                if (!ResourceImportService.Import(type, data, typeDirectory))
+                var supported = false;
+                IReadOnlyList<ItemResult> results;
+                try
+                {
+                    results = BatchRun.RunImport(null, CancellationToken.None, () => supported = ResourceImportService.Import(type, data, typeDirectory));
+                }
+                catch (Exception e) when (e is not ProjectException && !ModdingCancellation.IsCancellation(e))
+                {
+                    throw new ProjectException($"{type} failed to import: {e.Message}", e);
+                }
+                if (!supported)
                 {
                     warnings.Add($"No importer for {type}.");
                     continue;
                 }
-                imported += units.Count;
+                var failed = results.Where(r => r.Kind == ResultKind.Failed).ToList();
+                if (failed.Count > 0)
+                {
+                    throw new ProjectException($"{type} failed to import:\n" + string.Join('\n', failed.Select(r => $"{r.Name}: {r.Message}")));
+                }
+                var writtenCount = 0;
+                var skippedCount = 0;
+                foreach (var item in results)
+                {
+                    switch (item.Kind)
+                    {
+                        case ResultKind.Written:
+                            writtenCount++;
+                            break;
+                        case ResultKind.Warning:
+                            writtenCount++;
+                            warnings.Add($"{type} \"{item.Name}\": {item.Message}");
+                            break;
+                        case ResultKind.Skipped:
+                            skippedCount++;
+                            warnings.Add($"{type} \"{item.Name}\" was skipped: {item.Message}");
+                            break;
+                    }
+                }
+                if (writtenCount > 0)
+                {
+                    imported += Math.Max(0, units.Count - skippedCount);
+                }
+                else if (skippedCount == 0)
+                {
+                    imported += units.Count;
+                }
             }
 
             // Code order is left to the integrity repair, which keeps child entries valid.
@@ -557,10 +659,12 @@ public static class G3MProjectService
             }
 
             AtomicFile.Write(outputDataFilePath, output => GameMakerIO.Write(output, data), createDirectory: true);
+            audioStaging.Commit();
             return new() { Path = outputDataFilePath, Resources = imported, Unchanged = unchanged, Warnings = warnings };
         }
         finally
         {
+            ResourceImportService.SetDataPaths(null, null);
             CultureInfo.CurrentCulture = previousCulture;
             if (Directory.Exists(staging))
             {
@@ -679,41 +783,128 @@ public static class G3MProjectService
     }
 
     // Normalizes the text files of every unit and hashes the result; units are processed in parallel, the list keeps its order.
-    // A unit that has a hash in known keeps it.
-    private static List<ResourceEntry> ListResources(string projectDirectory, Dictionary<string, string>? known = null)
+    // A unit that has an entry in known keeps its name and hash.
+    private static List<ResourceEntry> ListResources(string projectDirectory, GameMakerData data, Dictionary<string, (string Name, string Hash)>? known = null)
     {
         List<(string Type, string Folder, string Unit)> units = [];
         foreach ((var type, var folder) in ResourceFolders)
         {
             units.AddRange(ListUnits(Path.Join(projectDirectory, folder)).Select(unit => (type, folder, unit)));
         }
-        var hashes = new string[units.Count];
+        var codeNames = CodeEntryArchiveIdentity.DescribeEntriesByKey(data);
+        Dictionary<string, string> uiLayerNames = new(StringComparer.Ordinal);
+        if (data.FORM.UILR?.List is { } uiLayers)
+        {
+            foreach (var layer in uiLayers)
+            {
+                if (layer?.Name?.Content is { Length: > 0 } layerName)
+                {
+                    uiLayerNames.TryAdd(ResourceExportService.SafeName(layerName), layerName);
+                }
+            }
+        }
+        var entries = new (string Name, string Hash)[units.Count];
         Parallel.For(0, units.Count, i =>
-            hashes[i] = known is not null && known.TryGetValue($"{units[i].Folder}/{Path.GetFileName(units[i].Unit)}", out var hash) ? hash : HashUnit(units[i].Unit, true));
+        {
+            var (type, folder, unit) = units[i];
+            var unitName = Path.GetFileName(unit);
+            var relative = $"{folder}/{unitName}";
+            if (known is not null && known.TryGetValue(relative, out var existingEntry))
+            {
+                entries[i] = existingEntry;
+                return;
+            }
+            var hash = HashUnit(unit, writeNormalized: true, out var recoveredName);
+            var displayName = type switch
+            {
+                "CodeEntries" when codeNames.TryGetValue(unitName, out var descriptor) => descriptor.LogicalName,
+                "UILayers" when uiLayerNames.TryGetValue(unitName, out var layerName) => layerName,
+                _ => recoveredName ?? unitName
+            };
+            entries[i] = (displayName, hash);
+        });
         return [.. units.Select((u, i) =>
         {
-            var name = Path.GetFileName(u.Unit);
-            return new ResourceEntry { Id = new(name, $"{u.Folder}/{name}"), Type = u.Type, Hash = hashes[i] };
+            var unitName = Path.GetFileName(u.Unit);
+            return new ResourceEntry { Id = new(entries[i].Name, $"{u.Folder}/{unitName}"), Type = u.Type, Hash = entries[i].Hash };
         })];
     }
 
-    private static string HashUnit(string unit, bool normalize = false)
+    private static string HashUnit(string unit) => HashUnit(unit, writeNormalized: false, out _);
+
+    private static string HashUnit(string unit, bool writeNormalized, out string? recoveredName)
     {
-        var root = Directory.Exists(unit) ? unit : Path.GetDirectoryName(unit);
-        var files = Directory.Exists(unit) ? Directory.EnumerateFiles(unit, "*", SearchOption.AllDirectories) : [unit];
+        recoveredName = null;
+        var isDirectory = Directory.Exists(unit);
+        var unitName = Path.GetFileName(unit);
+        var root = isDirectory ? unit : Path.GetDirectoryName(unit);
+        var files = isDirectory ? Directory.EnumerateFiles(unit, "*", SearchOption.AllDirectories) : [unit];
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var file in files.OrderBy(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'), StringComparer.Ordinal))
         {
-            var name = Encoding.UTF8.GetBytes(Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/'));
-            var content = normalize && TextExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)
-                ? ProjectContext.NormalizeTextFile(file)
+            var relativePath = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+            var name = Encoding.UTF8.GetBytes(relativePath);
+            var isText = TextExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase);
+            // Hash normalized text without rewriting files during Build; Export/Update normalizes in place.
+            var content = isText
+                ? (writeNormalized ? ProjectContext.NormalizeTextFile(file) : ProjectContext.NormalizeTextBytes(File.ReadAllBytes(file)))
                 : File.ReadAllBytes(file);
+            if (isDirectory && recoveredName is null && IsMetadataJson(unitName, relativePath))
+            {
+                recoveredName = TryReadJsonName(content);
+            }
             hash.AppendData(BitConverter.GetBytes(name.Length));
             hash.AppendData(name);
             hash.AppendData(BitConverter.GetBytes(content.LongLength));
             hash.AppendData(content);
         }
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static bool IsMetadataJson(string unitName, string relativePath) =>
+        relativePath.Equals(unitName + ".json", StringComparison.OrdinalIgnoreCase)
+        || relativePath.Equals("object.json", StringComparison.OrdinalIgnoreCase)
+        || relativePath.Equals("room.json", StringComparison.OrdinalIgnoreCase)
+        || relativePath.Equals("font.json", StringComparison.OrdinalIgnoreCase)
+        || relativePath.Equals("sprite_meta.json", StringComparison.OrdinalIgnoreCase);
+
+    private static string? TryReadJsonName(ReadOnlySpan<byte> utf8Json)
+    {
+        try
+        {
+            Utf8JsonReader reader = new(utf8Json, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return null;
+            }
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    continue;
+                }
+                var isName = reader.ValueTextEquals("name"u8);
+                if (!reader.Read())
+                {
+                    break;
+                }
+                if (isName && reader.TokenType == JsonTokenType.String)
+                {
+                    var value = reader.GetString();
+                    return string.IsNullOrEmpty(value) ? null : value;
+                }
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                {
+                    reader.Skip();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Not valid JSON: no stored name, so the folder name is used
+            return null;
+        }
+        return null;
     }
 
     private static void CopyUnit(string unit, string destination)
