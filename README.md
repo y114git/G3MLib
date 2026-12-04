@@ -32,7 +32,7 @@ dotnet add package G3MLib
 
 ## Benchmarks
 
-Measured on 2026-11-19 (G3MLib 1.1.4) using the `data.win` of Pizza Tower (92,440,092 bytes), Windows x64, .NET 10 Release, Intel Core Ultra 7 155H, and 31 GiB RAM. Tiered compilation was disabled for both libraries with `DOTNET_TieredCompilation=0`. Times are medians, with minimum–maximum in parentheses. MiB columns measure total managed allocations across all threads, not peak memory or native ImageMagick allocations.
+Measured on 2026-12-04 (G3MLib 1.1.9) using the `data.win` of DELTARUNE Chapter 5 (165,423,612 bytes), Windows x64, .NET 10 Release, Intel Core Ultra 7 155H, and 31 GiB RAM. Tiered compilation was disabled for both libraries with `DOTNET_TieredCompilation=0`. Times are medians, with minimum–maximum in parentheses. MiB columns measure total managed allocations across all threads, not peak memory or native ImageMagick allocations.
 
 The machine was idle during both runs (no other builds or programs were started), and the tables come from one `--compare` run and one `--full` run. Run-to-run variation on this laptop is still visible in the ranges: judge a row by its minimum–maximum range, not its median alone, and rerun on your own hardware.
 
@@ -40,38 +40,38 @@ The six directly compared operations (complete read, general-information read, w
 
 Comparison sources: [UndertaleModLib f43e12c](https://github.com/UnderminersTeam/UndertaleModTool/tree/f43e12c445c37d50dc6244caa12ccab232983f3f) and [Underanalyzer 4ff50a8](https://github.com/UnderminersTeam/Underanalyzer/tree/4ff50a866b4c1a7acee8cebe6a56d6a48709b453). Every ratio uses one rule: the compared library's median divided by G3MLib's median, printed with two decimals. A ratio above 1 means G3MLib's median was lower. The verdict is computed from the ranges: when the minimum–maximum ranges of the two libraries overlap it reads "no clear difference", otherwise it names the library whose whole range is lower. `--compare --markdown` prints these rows. A dash means no equivalent operation was measured, not that the other library cannot perform it.
 
-G3MLib is not faster in every row. Writing a complete data file had a ratio of 0.96 and compiling GML source 0.91, so UndertaleModLib's and Underanalyzer's medians were lower there; parsing (1.08) had a lower G3MLib median. The ranges overlap in all three, so there is no clear difference. G3MLib allocated slightly more than Underanalyzer while decompiling (23.882 MiB against 22.402 MiB). The ranges favor G3MLib for the complete read, the general-information read and decompilation. This is one run on one machine, so treat the size of those gaps as approximate.
+G3MLib is not faster in every row. Writing a complete data file had a ratio of 0.87 and compiling GML source 0.88, so UndertaleModLib's and Underanalyzer's medians were lower there; parsing (1.00) had equal medians. The ranges overlap in all three, so there is no clear difference. G3MLib allocated slightly more than Underanalyzer while decompiling (26.497 MiB against 24.913 MiB). The ranges favor G3MLib for the complete read, the general-information read and decompilation. This is one run on one machine, so treat the size of those gaps as approximate.
 
 | Operation | G3MLib, ms | UndertaleModLib, ms | Underanalyzer, ms | Time ratio | Verdict | G3MLib, MiB | UndertaleModLib, MiB | Underanalyzer, MiB |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
-| Read complete data file | 551.812 (538.867–586.260) | 879.562 (862.402–926.302) | — | 1.59× | G3MLib faster | 236.615 | 250.662 | — |
-| Read general information only | 0.281 (0.265–0.506) | 1.953 (1.895–2.121) | — | 6.94× | G3MLib faster | 0.368 | 12.949 | — |
-| Write complete data file to memory | 385.754 (368.631–430.344) | 368.828 (358.207–417.404) | — | 0.96× | no clear difference | 352.153 | 352.232 | — |
-| Hash all resources | 1,598.969 (1,524.000–1,610.881) | — | — | — | — | 6,166.202 | — | — |
-| Compute MD5 synchronously | 158.603 (155.525–160.464) | — | — | — | — | 1.003 | — | — |
-| Compute MD5 asynchronously | 161.784 (161.113–162.585) | — | — | — | — | 1.004 | — | — |
-| Build data-info snapshot | 1.265 (1.264–1.400) | — | — | — | — | 0.849 | — | — |
-| Write analysis cache | 22.718 (20.059–27.691) | — | — | — | — | 0.081 | — | — |
-| Read analysis cache | 174.494 (170.508–178.544) | — | — | — | — | 9.221 | — | — |
-| Export all sprite metadata and PNG frames | 25,946.195 (25,246.718–26,906.387) | — | — | — | — | 13,776.253 | — | — |
-| Parse 200-line GML source | 0.149 (0.138–0.176) | — | 0.160 (0.134–0.212) | 1.08× | no clear difference | 0.269 | — | 0.268 |
-| Compile 200-line GML source | 0.179 (0.153–0.197) | — | 0.163 (0.147–0.194) | 0.91× | no clear difference | 0.323 | — | 0.322 |
-| Decompile largest code entry (9,283 instructions) | 11.191 (10.125–12.225) | — | 20.040 (19.072–25.081) | 1.79× | G3MLib faster | 23.882 | — | 22.402 |
-| Validate patch | 166.622 (165.027–168.449) | — | — | — | — | 1.051 | — | — |
-| Create patch | 4,915.177 (4,750.574–4,979.578) | — | — | — | — | 12,783.300 | — | — |
-| Apply patch | 3,117.020 (3,035.676–3,132.424) | — | — | — | — | 857.133 | — | — |
-| Create standard diff report | 9,381.283 (9,202.032–9,523.448) | — | — | — | — | 15,019.274 | — | — |
-| Create full diff report | 9,643.650 (9,608.761–9,681.787) | — | — | — | — | 15,012.463 | — | — |
-| Merge 2 independent patches | 920.908 (918.576–971.917) | — | — | — | — | 303.197 | — | — |
-| Merge 4 independent patches | 877.089 (867.404–962.915) | — | — | — | — | 305.274 | — | — |
-| Merge 8 independent patches | 855.731 (848.742–887.508) | — | — | — | — | 309.415 | — | — |
-| Merge and apply 8 independent patches | 4,040.773 (4,036.043–4,116.770) | — | — | — | — | 1,193.599 | — | — |
-| Build reference index | 148.947 (145.170–152.389) | — | — | — | — | 187.618 | — | — |
-| Rename 100 sprites (plan, apply, undo) | 58.163 (54.664–58.749) | — | — | — | — | 1.890 | — | — |
-| Plan texture page repack | 17,269.700 (16,546.395–18,461.428) | — | — | — | — | 34,291.289 | — | — |
-| Import all sprites into a new data file | 100,831.245 (100,091.722–102,810.411) | — | — | — | — | 11,001.759 | — | — |
+| Read complete data file | 782.091 (749.444–806.822) | 1,235.966 (1,207.532–1,420.373) | — | 1.58× | G3MLib faster | 293.034 | 432.511 | — |
+| Read general information only | 0.332 (0.297–0.360) | 2.683 (2.420–3.451) | — | 8.08× | G3MLib faster | 0.366 | 13.370 | — |
+| Write complete data file to memory | 829.650 (710.312–869.316) | 721.105 (685.008–925.425) | — | 0.87× | no clear difference | 689.264 | 689.557 | — |
+| Hash all resources | 756.165 (734.510–815.717) | — | — | — | — | 1,386.114 | — | — |
+| Compute MD5 synchronously | 303.134 (278.820–310.676) | — | — | — | — | 2.108 | — | — |
+| Compute MD5 asynchronously | 261.053 (257.049–288.154) | — | — | — | — | 2.043 | — | — |
+| Build data-info snapshot | 2.685 (2.637–2.786) | — | — | — | — | 1.761 | — | — |
+| Write analysis cache | 36.602 (36.191–37.082) | — | — | — | — | 0.142 | — | — |
+| Read analysis cache | 316.083 (301.237–321.112) | — | — | — | — | 17.626 | — | — |
+| Export all sprite metadata and PNG frames | 34,428.589 (34,191.791–34,486.231) | — | — | — | — | 2,323.468 | — | — |
+| Parse 200-line GML source | 0.170 (0.145–0.358) | — | 0.169 (0.146–0.267) | 1.00× | no clear difference | 0.269 | — | 0.268 |
+| Compile 200-line GML source | 0.189 (0.160–0.202) | — | 0.167 (0.150–0.201) | 0.88× | no clear difference | 0.331 | — | 0.322 |
+| Decompile largest code entry (47,679 instructions) | 17.183 (16.407–19.982) | — | 24.218 (20.837–27.540) | 1.41× | G3MLib faster | 26.497 | — | 24.913 |
+| Validate patch | 252.209 (252.190–271.352) | — | — | — | — | 2.090 | — | — |
+| Create patch | 4,786.633 (4,634.711–5,048.851) | — | — | — | — | 3,795.111 | — | — |
+| Apply patch | 3,815.877 (3,680.094–4,131.922) | — | — | — | — | 1,334.620 | — | — |
+| Create standard diff report | 9,542.831 (9,387.265–9,830.741) | — | — | — | — | 5,259.618 | — | — |
+| Create full diff report | 9,620.503 (9,326.523–9,640.964) | — | — | — | — | 5,280.357 | — | — |
+| Merge 2 independent patches | 1,283.204 (1,217.041–1,344.422) | — | — | — | — | 410.407 | — | — |
+| Merge 4 independent patches | 1,273.395 (1,245.255–1,356.223) | — | — | — | — | 412.640 | — | — |
+| Merge 8 independent patches | 1,419.083 (1,291.291–1,670.632) | — | — | — | — | 416.776 | — | — |
+| Merge and apply 8 independent patches | 5,351.982 (5,286.304–5,436.554) | — | — | — | — | 1,836.991 | — | — |
+| Build reference index | 261.676 (259.643–301.043) | — | — | — | — | 223.666 | — | — |
+| Rename 100 sprites (plan, apply, undo) | 114.039 (109.786–114.423) | — | — | — | — | 2.840 | — | — |
+| Plan texture page repack | 87,355.080 (85,669.364–87,823.538) | — | — | — | — | 10,221.749 | — | — |
+| Import all sprites into a new data file | 86,948.399 (74,757.910–91,806.992) | — | — | — | — | 2,053.430 | — | — |
 
-The repack row only computes a plan and decodes every texture page of the game; the sprite import row imports the 31,388 exported PNG frames of the sprite export row into an empty data file, including packing and mask generation.
+The repack row only computes a plan and decodes every texture page of the game; the sprite import row imports the 23,726 exported PNG frames of the sprite export row into an empty data file, including packing and mask generation.
 
 Reads reopen the file with a warm filesystem cache. Writes serialize an already loaded model to memory. The comparison checks room, code, and string counts, plus the selected code entry's instruction count. The upstream partial reader accepts its expected unread-tail warning; other warnings fail the run.
 
