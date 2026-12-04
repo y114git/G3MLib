@@ -224,6 +224,7 @@ public sealed class ProjectAndImportFixTests : IDisposable
     [Fact]
     public void UpdateRestoresReplacedUnitsWhenLaterMoveFails()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "An exclusive lock blocks moving a folder only on Windows.");
         var baseFile = FixtureCopy("data-2026.win");
         var projectDir = Path.Combine(_root, "project");
         using (var input = File.OpenRead(baseFile))
