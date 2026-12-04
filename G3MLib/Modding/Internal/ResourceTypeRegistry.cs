@@ -11,8 +11,8 @@ public static class ResourceTypeRegistry
 
 	public static readonly string[] ImportOrder =
 	[
-		"Options", "GlobalScripts", "Scripts", "Language", "FeatureFlags", "Tags", "FilterEffects", "AudioGroups", "EmbeddedAudio", "TextureGroupInfo",
-		"EmbeddedTextures", "TexturePageItems", "EmbeddedImages", "Sprites", "Backgrounds", "Fonts", "Sounds", "Paths", "Tilesets", "Shaders",
-		"Timelines", "GameObjects", "AnimationCurves", "ParticleSystemEmitters", "ParticleSystems", "Sequences", "Rooms", "Extensions", "GeneralInfo", "CodeEntries"
+		"Options", "Scripts", "Language", "FeatureFlags", "Tags", "FilterEffects", "AudioGroups", "EmbeddedAudio",
+		"EmbeddedTextures", "TexturePageItems", "EmbeddedImages", "Sprites", "Backgrounds", "Fonts", "Sounds", "Paths", "Tilesets", "TextureGroupInfo", "Shaders",
+		"Timelines", "GameObjects", "AnimationCurves", "ParticleSystemEmitters", "ParticleSystems", "Sequences", "Rooms", "Extensions", "GeneralInfo", "CodeEntries", "GlobalScripts"
 	];
 }

@@ -113,11 +113,97 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<(int Start, int End)?> ProgressRangeContext = new();
 	private static readonly AsyncLocal<string?> LoadedDataPathContext = new();
 	private static readonly AsyncLocal<string?> SavingDataPathContext = new();
+	private static readonly AsyncLocal<AudioGroupStagingScope?> AudioGroupStagingContext = new();
 
 	private static PatchFileSystem? _pfs { get => PatchFileSystemContext.Value; set => PatchFileSystemContext.Value = value; }
 	private static (int Start, int End)? _progressRange { get => ProgressRangeContext.Value; set => ProgressRangeContext.Value = value; }
 	private static string? _loadedDataPath { get => LoadedDataPathContext.Value; set => LoadedDataPathContext.Value = value; }
 	private static string? _savingDataPath { get => SavingDataPathContext.Value; set => SavingDataPathContext.Value = value; }
+	private static AudioGroupStagingScope? _audioGroupStaging { get => AudioGroupStagingContext.Value; set => AudioGroupStagingContext.Value = value; }
+
+	internal static AudioGroupStagingScope BeginAudioGroupStaging() => new();
+
+	internal sealed class AudioGroupStagingScope : IDisposable
+	{
+		private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+			? StringComparer.OrdinalIgnoreCase
+			: StringComparer.Ordinal;
+
+		private readonly AudioGroupStagingScope? _previous;
+		private readonly string _stagingDir = Path.Join(TempRoot.Path, "g3m-audiogroups-" + Guid.NewGuid().ToString("N"));
+		private readonly Dictionary<string, string> _stagedFiles = new(PathComparer);
+		private bool _disposed;
+
+		internal AudioGroupStagingScope()
+		{
+			_previous = _audioGroupStaging;
+			_audioGroupStaging = this;
+		}
+
+		internal bool TryGetStagedPath(string finalSavePath, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string stagedPath) =>
+			_stagedFiles.TryGetValue(Path.GetFullPath(finalSavePath), out stagedPath);
+
+		internal void Stage(string finalSavePath, AudioGroupFile file)
+		{
+			Directory.CreateDirectory(_stagingDir);
+			var key = Path.GetFullPath(finalSavePath);
+			var stagedPath = Path.Join(_stagingDir, Guid.NewGuid().ToString("N") + ".dat");
+			file.Save(stagedPath, backup: false);
+			if (_stagedFiles.TryGetValue(key, out var previousStaged))
+			{
+				TryDeleteFile(previousStaged);
+			}
+			_stagedFiles[key] = stagedPath;
+		}
+
+		internal void Commit()
+		{
+			foreach (var (finalPath, stagedPath) in _stagedFiles)
+			{
+				G3MLib.Modding.Internal.AtomicFile.Write(finalPath, output =>
+				{
+					using var input = File.OpenRead(stagedPath);
+					input.CopyTo(output);
+				}, createDirectory: true);
+			}
+			_stagedFiles.Clear();
+		}
+
+		public void Dispose()
+		{
+			if (_disposed)
+			{
+				return;
+			}
+			_disposed = true;
+			_audioGroupStaging = _previous;
+			_stagedFiles.Clear();
+			if (Directory.Exists(_stagingDir))
+			{
+				try
+				{
+					Directory.Delete(_stagingDir, recursive: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+				}
+			}
+		}
+
+		private static void TryDeleteFile(string path)
+		{
+			try
+			{
+				if (File.Exists(path))
+				{
+					File.Delete(path);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+			}
+		}
+	}
 	private sealed record OnlyFilter(HashSet<string> Names, HashSet<string> SafeNames);
 	private static readonly AsyncLocal<OnlyFilter?> OnlyFilterContext = new();
 	private static OnlyFilter? _only { get => OnlyFilterContext.Value; set => OnlyFilterContext.Value = value; }
@@ -301,7 +387,7 @@ public static partial class ResourceImportService
 				}
 				if (root3.TryGetProperty("collisionShape", out var csElm))
 				{
-					go2.CollisionShape = (CollisionShapeFlags)csElm.GetInt32();
+					go2.CollisionShape = (CollisionShapeFlags)(uint)csElm.GetInt64();
 				}
 				if (root3.TryGetProperty("density", out var denElm))
 				{
@@ -2492,7 +2578,7 @@ public static partial class ResourceImportService
 				}
 				if (root.TryGetProperty("precision", out var precisionElm))
 				{
-					path.Precision = (uint)precisionElm.GetInt32();
+					path.Precision = (uint)precisionElm.GetInt64();
 				}
 				if (root.TryGetProperty("points", out var pointsElm) && pointsElm.ValueKind == JsonValueKind.Array)
 				{
@@ -3119,7 +3205,9 @@ public static partial class ResourceImportService
 				var type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
 				if (type.IsEnum)
 				{
-					prop.SetValue(emitter, Enum.ToObject(type, value.GetInt32()));
+					prop.SetValue(emitter, Enum.GetUnderlyingType(type) == typeof(uint)
+						? Enum.ToObject(type, (uint)value.GetInt64())
+						: Enum.ToObject(type, value.GetInt32()));
 				}
 				else if (type == typeof(bool))
 				{
@@ -4218,7 +4306,7 @@ public static partial class ResourceImportService
 		Log($"[ImportSounds] Done. {imported} imported ({created} new, {metadataApplied} with metadata), {skipped} skipped.");
 	}
 
-	// Re-adding an identical glyph texture would append a new page and change the file for nothing.
+	// Re-adding an identical texture would append a new page and change the file for nothing.
 	private static bool FontTextureUnchanged(GameMakerFont font, string pngPath)
 	{
 		if (font.Texture == null)
@@ -4228,8 +4316,24 @@ public static partial class ResourceImportService
 		try
 		{
 			using var worker = new TextureWorker();
-			using var current = worker.GetTextureFor(font.Texture, font.Name?.Content);
 			using var proposed = new MagickImage(FReadBytes(pngPath));
+			return TextureUnchanged(worker, font.Texture, font.Name?.Content, proposed);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static bool TextureUnchanged(TextureWorker worker, GameMakerTexturePageItem? texture, string? name, MagickImage proposed)
+	{
+		if (texture == null)
+		{
+			return false;
+		}
+		try
+		{
+			using var current = worker.GetTextureFor(texture, name);
 			return current.Width == proposed.Width && current.Height == proposed.Height
 				&& current.ToByteArray(MagickFormat.Rgba).AsSpan().SequenceEqual(proposed.ToByteArray(MagickFormat.Rgba));
 		}
@@ -4313,7 +4417,10 @@ public static partial class ResourceImportService
 			return false;
 		}
 		var owner = data.Sounds.FirstOrDefault(sound => sound?.Name?.Content != null && sound.GroupID <= 0 && sound.AudioID == index);
-		return owner != null && !DirExists(Path.Combine(soundsDir, owner.Name.Content));
+		return owner != null
+			&& !DirExists(Path.Combine(soundsDir, owner.Name.Content))
+			&& !DirExists(Path.Combine(soundsDir, SafeName(owner.Name.Content)))
+			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.LegacySafeName(owner.Name.Content)));
 	}
 
 	private static (int AudioId, int GroupId) ReadSoundAudioPlacement(string metaFile)
@@ -4369,11 +4476,11 @@ public static partial class ResourceImportService
 		}
 		if (root.TryGetProperty("effects", out var eElm))
 		{
-			sound.Effects = (uint)eElm.GetInt32();
+			sound.Effects = (uint)eElm.GetInt64();
 		}
 		if (root.TryGetProperty("flags", out var fElm))
 		{
-			sound.Flags = (GameMakerSound.AudioEntryFlags)fElm.GetInt32();
+			sound.Flags = (GameMakerSound.AudioEntryFlags)(uint)fElm.GetInt64();
 		}
 		// An id in an external group counts inside that group's file, so only an embedded sound can clash with an embedded slot.
 		var inExternalGroup = (root.TryGetProperty("groupID", out var metaGroupElm) ? metaGroupElm.GetInt32() : sound.GroupID) > 0;
@@ -4474,7 +4581,9 @@ public static partial class ResourceImportService
 			{
 				return null;
 			}
-			var sourcePath = File.Exists(savePath) ? savePath : loadPath;
+			var sourcePath = _audioGroupStaging is { } staging && staging.TryGetStagedPath(savePath, out var stagedPath)
+				? stagedPath
+				: File.Exists(savePath) ? savePath : loadPath;
 			if (!File.Exists(sourcePath))
 			{
 				return null;
@@ -4502,12 +4611,19 @@ public static partial class ResourceImportService
 				}
 				try
 				{
-					var outDir = Path.GetDirectoryName(group.SavePath);
-					if (!string.IsNullOrWhiteSpace(outDir))
+					if (_audioGroupStaging is { } staging)
 					{
-						Directory.CreateDirectory(outDir);
+						staging.Stage(group.SavePath, group.File);
 					}
-					group.File.Save(group.SavePath, backup: false);
+					else
+					{
+						var outDir = Path.GetDirectoryName(group.SavePath);
+						if (!string.IsNullOrWhiteSpace(outDir))
+						{
+							Directory.CreateDirectory(outDir);
+						}
+						group.File.Save(group.SavePath, backup: false);
+					}
 				}
 				catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 				{
@@ -4563,7 +4679,7 @@ public static partial class ResourceImportService
 		BatchRun.Expect(names.Count);
 		var imported = 0;
 		var created = 0;
-		using (new TextureWorker())
+		using (var worker = new TextureWorker())
 		{
 			foreach (var tsFile in names)
 			{
@@ -4593,16 +4709,7 @@ public static partial class ResourceImportService
 					if (FExists(pngPath))
 					{
 						using var img = new MagickImage(FReadBytes(pngPath));
-						if (!isNew && ts.Texture != null)
-						{
-							ts.Texture.SourceWidth = (ushort)img.Width;
-							ts.Texture.SourceHeight = (ushort)img.Height;
-							ts.Texture.TargetWidth = (ushort)img.Width;
-							ts.Texture.TargetHeight = (ushort)img.Height;
-							ts.Texture.BoundingWidth = (ushort)img.Width;
-							ts.Texture.BoundingHeight = (ushort)img.Height;
-						}
-						else
+						if (isNew || !TextureUnchanged(worker, ts.Texture, ts.Name?.Content, img))
 						{
 							ts.Texture = AddTexturePageItem(data, img);
 						}
@@ -5008,15 +5115,15 @@ public static partial class ResourceImportService
 		}
 		if (d.TryGetProperty("width", out var wElm) && wElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Width = (uint)Math.Max(0, wElm.GetInt32());
+			room.Width = wElm.TryGetUInt32(out var width) ? width : (uint)Math.Max(0L, wElm.GetInt64());
 		}
 		if (d.TryGetProperty("height", out var hElm) && hElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Height = (uint)Math.Max(0, hElm.GetInt32());
+			room.Height = hElm.TryGetUInt32(out var height) ? height : (uint)Math.Max(0L, hElm.GetInt64());
 		}
 		if (d.TryGetProperty("speed", out var spElm) && spElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Speed = (uint)Math.Max(0, spElm.GetInt32());
+			room.Speed = spElm.TryGetUInt32(out var speed) ? speed : (uint)Math.Max(0L, spElm.GetInt64());
 		}
 		if (d.TryGetProperty("persistent", out var perElm) && (perElm.ValueKind == JsonValueKind.True || perElm.ValueKind == JsonValueKind.False))
 		{
@@ -5073,7 +5180,7 @@ public static partial class ResourceImportService
 		{
 			if (idElm.ValueKind == JsonValueKind.Number)
 			{
-				room.InstanceCreationOrderIDs.InstanceIDs.Add((uint)Math.Max(0, idElm.GetInt32()));
+				room.InstanceCreationOrderIDs.InstanceIDs.Add(idElm.TryGetUInt32(out var creationOrderId) ? creationOrderId : (uint)Math.Max(0L, idElm.GetInt64()));
 			}
 		}
 	}
@@ -5109,7 +5216,7 @@ public static partial class ResourceImportService
 	{
 		if (d.TryGetProperty("flags", out var flElm) && flElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Flags = (GameMakerRoom.RoomEntryFlags)flElm.GetInt32();
+			room.Flags = (GameMakerRoom.RoomEntryFlags)(uint)flElm.GetInt64();
 		}
 		if (d.TryGetProperty("world", out var wrElm) && (wrElm.ValueKind == JsonValueKind.True || wrElm.ValueKind == JsonValueKind.False))
 		{
@@ -5117,19 +5224,19 @@ public static partial class ResourceImportService
 		}
 		if (d.TryGetProperty("top", out var topElm) && topElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Top = (uint)Math.Max(0, topElm.GetInt32());
+			room.Top = topElm.TryGetUInt32(out var top) ? top : (uint)Math.Max(0L, topElm.GetInt64());
 		}
 		if (d.TryGetProperty("left", out var leftElm) && leftElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Left = (uint)Math.Max(0, leftElm.GetInt32());
+			room.Left = leftElm.TryGetUInt32(out var left) ? left : (uint)Math.Max(0L, leftElm.GetInt64());
 		}
 		if (d.TryGetProperty("right", out var rightElm) && rightElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Right = (uint)Math.Max(0, rightElm.GetInt32());
+			room.Right = rightElm.TryGetUInt32(out var right) ? right : (uint)Math.Max(0L, rightElm.GetInt64());
 		}
 		if (d.TryGetProperty("bottom", out var bottomElm) && bottomElm.ValueKind == JsonValueKind.Number)
 		{
-			room.Bottom = (uint)Math.Max(0, bottomElm.GetInt32());
+			room.Bottom = bottomElm.TryGetUInt32(out var bottom) ? bottom : (uint)Math.Max(0L, bottomElm.GetInt64());
 		}
 		if (d.TryGetProperty("gravityX", out var gxElm) && gxElm.ValueKind == JsonValueKind.Number)
 		{
@@ -5595,7 +5702,7 @@ public static partial class ResourceImportService
 				{
 					rows.Add([.. from c in rowElm.EnumerateArray()
 							  where c.ValueKind == JsonValueKind.Number
-							  select (uint)c.GetInt32()]);
+							  select (uint)c.GetInt64()]);
 				}
 			}
 			tilesData.TileData = [.. rows];
@@ -5653,7 +5760,7 @@ public static partial class ResourceImportService
 			}
 			if (bdElm4.TryGetProperty("animationSpeedType", out var astElm2) && astElm2.ValueKind == JsonValueKind.Number)
 			{
-				bgData.AnimationSpeedType = (AnimationSpeedType)astElm2.GetInt32();
+				bgData.AnimationSpeedType = (AnimationSpeedType)(uint)astElm2.GetInt64();
 			}
 		}
 		layer.Data = bgData;
@@ -5810,7 +5917,7 @@ public static partial class ResourceImportService
 				}
 				if (sElm.TryGetProperty("animationSpeedType", out var astElm) && astElm.ValueKind == JsonValueKind.Number)
 				{
-					si.AnimationSpeedType = (AnimationSpeedType)astElm.GetInt32();
+					si.AnimationSpeedType = (AnimationSpeedType)(uint)astElm.GetInt64();
 				}
 				if (sElm.TryGetProperty("frameIndex", out var fiElm) && fiElm.ValueKind == JsonValueKind.Number)
 				{
@@ -6490,7 +6597,7 @@ public static partial class ResourceImportService
 		var hasCollisionMasks = root.TryGetProperty("collisionMasks", out var cmElm) && cmElm.ValueKind == JsonValueKind.Array;
 		if (root.TryGetProperty("sepMasks", out var smElm))
 		{
-			var sepMasks = (GameMakerSprite.SepMaskType)smElm.GetInt32();
+			var sepMasks = (GameMakerSprite.SepMaskType)(uint)smElm.GetInt64();
 			if (!hasCollisionMasks && sprite.SepMasks != sepMasks)
 			{
 				sprite.CollisionMasks.Clear();
@@ -6509,7 +6616,7 @@ public static partial class ResourceImportService
 			}
 			if (root.TryGetProperty("sSpriteType", out var stElm))
 			{
-				sprite.SSpriteType = (GameMakerSprite.SpriteType)stElm.GetInt32();
+				sprite.SSpriteType = (GameMakerSprite.SpriteType)(uint)stElm.GetInt64();
 			}
 			if (root.TryGetProperty("spineVersion", out var spineVersionElm) && sprite.IsSpineSprite)
 			{
@@ -6525,7 +6632,7 @@ public static partial class ResourceImportService
 			}
 			if (root.TryGetProperty("gms2PlaybackSpeedType", out var pstElm))
 			{
-				sprite.GMS2PlaybackSpeedType = (AnimSpeedType)pstElm.GetInt32();
+				sprite.GMS2PlaybackSpeedType = (AnimSpeedType)(uint)pstElm.GetInt64();
 			}
 		}
 		if (hasCollisionMasks)
@@ -6598,6 +6705,14 @@ public static partial class ResourceImportService
 		const int padding = 2;
 		List<MagickImage> imagesToCleanup = [];
 		Dictionary<GameMakerSprite, PlacedFrame> maskNodes = [];
+		var initialTextureCount = data.EmbeddedTextures.Count;
+		var initialTpiCount = data.TexturePageItems.Count;
+		var initialSpriteCount = data.Sprites.Count;
+		Dictionary<GameMakerSprite, List<GameMakerSprite.TextureEntry?>> originalSpriteTextures = [];
+		SemaphoreSlim? encodeSlots = null;
+		List<Task> encodes = [];
+		var importedToData = false;
+		var committed = false;
 		try
 		{
 			string[] pngFiles = [.. newSpriteFolders.SelectMany(folder => GetFilesIn(folder, "*.png")).OrderBy(path => path, StringComparer.OrdinalIgnoreCase)];
@@ -6606,18 +6721,42 @@ public static partial class ResourceImportService
 			if (pngFiles.Length == 0)
 			{
 				Log("[ImportSprites] No PNGs to repack");
+				committed = true;
 				return;
 			}
 			var packer = new TextureGroupPacker(atlasSize, padding, false, GMImage.ImageFormat.RawBgra);
 			// Frames that fill a whole page cannot take a border; the old packer placed them on a page of their own.
 			var wholePagePacker = new TextureGroupPacker(atlasSize, 0, false, GMImage.ImageFormat.RawBgra);
+			List<(GameMakerEmbeddedTexture Page, GameMakerTexturePageItem Item)> oversizedPages = [];
 			var frames = new List<PlacedFrame>(pngFiles.Length);
 			for (var fileIndex = 0; fileIndex < pngFiles.Length; fileIndex++)
 			{
 				var img = (GetPatchFileSystem() != null) ? new MagickImage(FReadBytes(pngFiles[fileIndex])) : new MagickImage(pngFiles[fileIndex]);
 				if (img.Width > atlasSize || img.Height > atlasSize)
 				{
-					img.Dispose();
+					// Give frames larger than the standard atlas their own exact-sized page instead of dropping them.
+					using (img)
+					{
+						var oversizedPage = new GameMakerEmbeddedTexture();
+						oversizedPage.TextureData.Image = GMImage.FromMagickImage(img);
+						var oversizedItem = new GameMakerTexturePageItem
+						{
+							TexturePage = oversizedPage,
+							SourceX = 0,
+							SourceY = 0,
+							SourceWidth = checked((ushort)img.Width),
+							SourceHeight = checked((ushort)img.Height),
+							TargetX = 0,
+							TargetY = 0,
+							TargetWidth = checked((ushort)img.Width),
+							TargetHeight = checked((ushort)img.Height),
+							BoundingWidth = checked((ushort)img.Width),
+							BoundingHeight = checked((ushort)img.Height)
+						};
+						oversizedPages.Add((oversizedPage, oversizedItem));
+						frames.Add(new PlacedFrame(pngFiles[fileIndex], oversizedItem));
+					}
+					ReportProgress(fileIndex + 1, pngFiles.Length);
 					continue;
 				}
 				imagesToCleanup.Add(img);
@@ -6628,14 +6767,22 @@ public static partial class ResourceImportService
 			packer.PackPages();
 			wholePagePacker.PackPages();
 			ReportProgress(50, 100);
+			importedToData = true;
 			packer.ImportToData(data);
 			wholePagePacker.ImportToData(data);
+			foreach (var (oversizedPage, oversizedItem) in oversizedPages)
+			{
+				oversizedPage.Name = new GameMakerString($"Texture {data.EmbeddedTextures.Count}");
+				data.EmbeddedTextures.Add(oversizedPage);
+				oversizedItem.Name = new GameMakerString($"PageItem {data.TexturePageItems.Count}");
+				data.TexturePageItems.Add(oversizedItem);
+			}
 			var newCreated = 0;
 			var atlasIndex = 0;
 			List<IGrouping<GameMakerEmbeddedTexture, PlacedFrame>> pages = [.. frames.GroupBy(frame => frame.Item.TexturePage)];
 			var atlasTotal = Math.Max(pages.Count, 1);
-			var encodeSlots = new SemaphoreSlim(Environment.ProcessorCount);
-			var encodes = new List<Task>(pages.Count);
+			encodeSlots = new SemaphoreSlim(Environment.ProcessorCount);
+			encodes = new List<Task>(pages.Count);
 			foreach (var page in pages)
 			{
 				// Pages stay raw until the masks are built, then each is encoded once.
@@ -6737,6 +6884,10 @@ public static partial class ResourceImportService
 					else
 					{
 						sprite = existingSprite;
+						if (!originalSpriteTextures.ContainsKey(sprite))
+						{
+							originalSpriteTextures[sprite] = [.. sprite.Textures];
+						}
 						if (frame >= sprite.Textures.Count)
 						{
 							while (frame >= sprite.Textures.Count)
@@ -6810,6 +6961,7 @@ public static partial class ResourceImportService
 				// The import is synchronous: this semaphore only caps how many PNG encodes run at once
 				encodeSlots.Wait();
 				var encodePage = page.Key;
+				var slots = encodeSlots;
 				encodes.Add(Task.Run(() =>
 				{
 					try
@@ -6818,13 +6970,14 @@ public static partial class ResourceImportService
 					}
 					finally
 					{
-						encodeSlots.Release();
+						slots.Release();
 					}
 				}));
 				atlasIndex++;
 				ReportProgress(50 + atlasIndex * 45 / atlasTotal, 100);
 			}
 			Task.WaitAll([.. encodes]);
+			committed = true;
 			ReportProgress(100, 100);
 			Log($"[ImportSprites] Repack done. New from repack: {newCreated}");
 		}
@@ -6835,6 +6988,43 @@ public static partial class ResourceImportService
 		}
 		finally
 		{
+			// Wait for all started encode tasks before disposing the semaphore or rolling back pages.
+			if (encodes.Count > 0)
+			{
+				try
+				{
+					Task.WaitAll([.. encodes]);
+				}
+				catch (AggregateException waitEx)
+				{
+					// The error that stopped the repack is the one reported; this only records the encode failure
+					Log("[ImportSprites] Encode error during rollback: " + waitEx.InnerException?.Message);
+				}
+			}
+			encodeSlots?.Dispose();
+			if (importedToData && !committed)
+			{
+				foreach (var (sprite, originalTextures) in originalSpriteTextures)
+				{
+					sprite.Textures.Clear();
+					foreach (var entry in originalTextures)
+					{
+						sprite.Textures.Add(entry);
+					}
+				}
+				for (var i = data.Sprites.Count - 1; i >= initialSpriteCount; i--)
+				{
+					data.Sprites.RemoveAt(i);
+				}
+				for (var i = data.TexturePageItems.Count - 1; i >= initialTpiCount; i--)
+				{
+					data.TexturePageItems.RemoveAt(i);
+				}
+				for (var i = data.EmbeddedTextures.Count - 1; i >= initialTextureCount; i--)
+				{
+					data.EmbeddedTextures.RemoveAt(i);
+				}
+			}
 			foreach (var item in imagesToCleanup)
 			{
 				item.Dispose();

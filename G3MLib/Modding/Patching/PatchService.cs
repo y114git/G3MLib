@@ -452,6 +452,13 @@ public partial class PatchService
 				nonCodeImportSw.Start();
 				continue;
 			}
+			if (hasCodeEntries && resourceType == "GlobalScripts")
+			{
+				// ImportCodeEntries already applied GlobalScripts before releasing the patch file system.
+				progressIndex++;
+				progress?.Report(new BatchProgress(progressIndex, progressTotal, resourceType));
+				continue;
+			}
 			if (hasCodeEntries && resourceType == "Scripts")
 			{
 				LogService.Log("[PatchService] Deferring Scripts import until after CodeEntries...");
@@ -2516,6 +2523,7 @@ public partial class PatchService
 			LogService.Log(ref logMessage2);
 			try
 			{
+				using var audioStaging = ResourceImportService.BeginAudioGroupStaging();
 				var inMemoryResult = ApplyPatchToDataCore(
 					data,
 					pfs,
@@ -2545,6 +2553,8 @@ public partial class PatchService
 				{
 					if (!usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 					{
+						// The xdelta output still needs the audio groups the patch's sounds were written to
+						audioStaging.Commit();
 						return new PatchApplyResult
 						{
 							Success = true
@@ -2568,6 +2578,8 @@ public partial class PatchService
 					DeleteInvalidOutput(outputPath);
 					if (!usedMinimalApply && await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 					{
+						// The xdelta output still needs the audio groups the patch's sounds were written to
+						audioStaging.Commit();
 						return new PatchApplyResult
 						{
 							Success = true
@@ -2582,6 +2594,7 @@ public partial class PatchService
 						Error = "Saved data validation failed: " + savedValidationError
 					};
 				}
+				audioStaging.Commit();
 				if (usedMinimalApply)
 				{
 					totalSw.Stop();
@@ -2629,6 +2642,8 @@ public partial class PatchService
 						LogService.Warning("[PatchService] Output hash differs from the patch's modified file hash");
 						if (await TryApplyXdeltaFallbackFromPatchAsync(dataPath, outputPath, patchPath, pfs, manifest).ConfigureAwait(false))
 						{
+							// The xdelta output still needs the audio groups the patch's sounds were written to
+							audioStaging.Commit();
 							return new PatchApplyResult
 							{
 								Success = true
