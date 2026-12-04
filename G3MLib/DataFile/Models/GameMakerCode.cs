@@ -282,21 +282,21 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
         get => (short)(_firstWord & 0x0000FFFF);
         set => _firstWord = (_firstWord & 0xFFFF0000) | ((uint)value & 0xFFFF);
     }
-    public int ValueInt { get => _primitiveValue.AsInt; set => _primitiveValue = new(value); }
-    public long ValueLong { get => _primitiveValue.AsLong; set => _primitiveValue = new(value); }
-    public double ValueDouble { get => _primitiveValue.AsDouble; set => _primitiveValue = new(value); }
-    public GameMakerResourceById<GameMakerString, GameMakerChunkSTRG> ValueString { get => _objectValue as GameMakerResourceById<GameMakerString, GameMakerChunkSTRG>; set => _objectValue = value; }
-    public GameMakerVariable ValueVariable { get => _objectValue as GameMakerVariable; set => _objectValue = value; }
-    public GameMakerFunction ValueFunction { get => _objectValue as GameMakerFunction; set => _objectValue = value; }
+    public int ValueInt { get => _value; set => SetInt(value); }
+    public long ValueLong { get => _objectValue is Wide wide ? wide.Bits : (uint)_value; set => SetWide(value); }
+    public double ValueDouble { get => BitConverter.Int64BitsToDouble(ValueLong); set => SetWide(BitConverter.DoubleToInt64Bits(value)); }
+    public GameMakerResourceById<GameMakerString, GameMakerChunkSTRG> ValueString { get => Reference as GameMakerResourceById<GameMakerString, GameMakerChunkSTRG>; set => Reference = value; }
+    public GameMakerVariable ValueVariable { get => Reference as GameMakerVariable; set => Reference = value; }
+    public GameMakerFunction ValueFunction { get => Reference as GameMakerFunction; set => Reference = value; }
     internal uint ReferenceNextOccurrenceOffset
     {
-        get => (uint)(_primitiveValue.AsInt & 0x07FFFFFF);
-        set => _primitiveValue = new((_primitiveValue.AsInt & ~0x07FFFFFF) | (int)(value & 0x07FFFFFF));
+        get => (uint)(_value & 0x07FFFFFF);
+        set => SetInt((_value & ~0x07FFFFFF) | (int)(value & 0x07FFFFFF));
     }
     public VariableType ReferenceType
     {
-        get => (VariableType)((_primitiveValue.AsInt >> 24) & 0xF8);
-        set => _primitiveValue = new((_primitiveValue.AsInt & 0x07FFFFFF) | (((int)value & 0xF8) << 24));
+        get => (VariableType)((_value >> 24) & 0xF8);
+        set => SetInt((_value & 0x07FFFFFF) | (((int)value & 0xF8) << 24));
     }
     public int JumpOffset
     {
@@ -341,11 +341,42 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
         get => (short)(_firstWord & 0x0000FFFF);
         set => _firstWord = (_firstWord & 0xFFFF0000) | (ushort)value;
     }
-    public int IntArgument { get => _primitiveValue.AsInt; set => _primitiveValue = new(value); }
+    public int IntArgument { get => _value; set => SetInt(value); }
 
+    // 32 bytes per instruction: a long or double operand (rare) lives in a Wide, so most instructions do not carry 8 bytes for it
     private uint _firstWord;
-    private InstructionPrimitiveType _primitiveValue;
-    private object _objectValue;
+    private int _value; // the operand, or the low half of a long or double one
+    private object _objectValue; // the string, variable or function, or a Wide holding it with a long or double operand
+
+    private sealed class Wide(long bits, object reference)
+    {
+        public long Bits = bits;
+        public object Reference = reference;
+    }
+
+    private object Reference
+    {
+        get => _objectValue is Wide wide ? wide.Reference : _objectValue;
+        set
+        {
+            if (_objectValue is Wide wide) wide.Reference = value;
+            else _objectValue = value;
+        }
+    }
+
+    // Like the old shared 64-bit field: a 32-bit operand clears the high half
+    private void SetInt(int value)
+    {
+        _value = value;
+        if (_objectValue is Wide wide) _objectValue = wide.Reference;
+    }
+
+    private void SetWide(long bits)
+    {
+        _value = (int)bits;
+        if (_objectValue is Wide wide) wide.Bits = bits;
+        else _objectValue = new Wide(bits, _objectValue);
+    }
 
     /// <summary>
     /// Objects (functions and variables) that can be referenced as part of a reference chain, in instructions.
@@ -539,7 +570,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
                     {
                         ReferenceNextOccurrenceOffset = (uint)function.NameStringID;
                     }
-                    writer.Write(_primitiveValue.AsInt);
+                    writer.Write(_value);
                     break;
                 }
 
@@ -590,7 +621,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
         {
             // Write actual variable being stored to (reset next occurrence to string ID for now)
             ReferenceNextOccurrenceOffset = (uint)(ValueVariable?.NameStringID ?? 0xDEAD);
-            writer.Write(_primitiveValue.AsInt);
+            writer.Write(_value);
         }
     }
 
@@ -615,13 +646,13 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
                 if (ValueFunction is GameMakerFunction function)
                 {
                     ReferenceNextOccurrenceOffset = (uint)function.NameStringID;
-                    writer.Write(_primitiveValue.AsInt);
+                    writer.Write(_value);
                     break;
                 }
                 if (ValueVariable is GameMakerVariable variable)
                 {
                     ReferenceNextOccurrenceOffset = (uint)variable.NameStringID;
-                    writer.Write(_primitiveValue.AsInt);
+                    writer.Write(_value);
                     break;
                 }
 
@@ -633,7 +664,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
             case DataType.Variable:
                 // Write variable (reset next occurrence to string ID for now)
                 ReferenceNextOccurrenceOffset = (uint)(ValueVariable?.NameStringID ?? 0xDEAD);
-                writer.Write(_primitiveValue.AsInt);
+                writer.Write(_value);
                 break;
             case DataType.String:
                 writer.WriteGameMakerObject(ValueString);
@@ -657,7 +688,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
                 // Write function (reset next occurrence to string ID for now).
                 // We additionally encode the script asset type, which can appear in files if this reference is the final one.
                 ReferenceNextOccurrenceOffset = (uint)function.NameStringID;
-                writer.Write(_primitiveValue.AsInt | (AdaptAssetTypeId(writer.gameMakerData, AssetType.Script) << 24));
+                writer.Write(_value | (AdaptAssetTypeId(writer.gameMakerData, AssetType.Script) << 24));
             }
             else
             {
@@ -676,7 +707,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
         // Read first word from instruction
         var firstWord = reader.ReadUInt32();
         _firstWord = firstWord;
-        _primitiveValue = default;
+        _value = 0;
         _objectValue = null;
 
         // Read opcode from most significant byte
@@ -754,7 +785,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
                     if (type1 != DataType.Int16)
                     {
                         // Destination is an actual variable
-                        _primitiveValue = new(reader.ReadInt32());
+                        _value = reader.ReadInt32();
                     }
                     break;
                 }
@@ -777,7 +808,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
                             ValueLong = reader.ReadInt64();
                             break;
                         case DataType.Variable:
-                            _primitiveValue = new(reader.ReadInt32());
+                            _value = reader.ReadInt32();
                             break;
                         case DataType.String:
                             ValueString = reader.ReadGameMakerObject<GameMakerResourceById<GameMakerString, GameMakerChunkSTRG>>();
@@ -793,7 +824,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
             case InstructionType.CallInstruction:
                 {
                     // Parse function being called
-                    _primitiveValue = new(reader.ReadInt32());
+                    _value = reader.ReadInt32();
                     break;
                 }
 

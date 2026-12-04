@@ -33,6 +33,7 @@
 - The reference index needs about a third less memory (85 to 54 MiB on DELTARUNE chapter 5) and builds faster.
 - MD5 of a file reads ahead while it hashes, about 10 percent faster.
 - Disassembling every code entry no longer searches the whole variable list for each local variable.
+- Each instruction takes 32 bytes instead of 40. A long or double operand is kept in a small separate object, so DELTARUNE chapter 5 holds about 11 MiB less after a read.
 - Embedded audio of 64 KiB or more stays in a temporary file until its bytes are asked for, so an open data file holds much less memory. The data file itself is not kept open. Hashing and exporting read each entry once without keeping it. Writing the model reads those entries back from the temporary file, so a write of a file with much embedded audio takes about 10 percent longer. The temporary file takes space on the drive of the temporary folder while the model is open: a read leaves at least 1 GiB free there and keeps the audio that does not fit in memory, and the file is deleted on dispose (on Windows also when the process ends).
 
 ## [1.1.8] - 2026-11-28

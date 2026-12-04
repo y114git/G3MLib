@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using G3MLib.DataFile.Models;
 
 namespace G3MLib.DataFile.Util;
 
@@ -53,48 +52,5 @@ internal readonly struct FloatAsInt
     public uint AsUInt()
     {
         return _uint;
-    }
-}
-
-/// <summary>
-/// Storage for int, long, and double, taking exactly the size of a long (64 bits).
-/// </summary>
-/// <remarks>
-/// This is used to compact data sizes on <see cref="GameMakerInstruction"/>.
-/// </remarks>
-[StructLayout(LayoutKind.Explicit)]
-internal readonly struct InstructionPrimitiveType
-{
-    [FieldOffset(0)]
-    public readonly int AsInt;
-
-    [FieldOffset(0)]
-    public readonly double AsDouble;
-
-    [FieldOffset(0)]
-    public readonly long AsLong;
-
-    /// <summary>
-    /// Constructs from the given 32-bit integer.
-    /// </summary>
-    public InstructionPrimitiveType(int value)
-    {
-        AsInt = value;
-    }
-
-    /// <summary>
-    /// Constructs from the given 64-bit integer.
-    /// </summary>
-    public InstructionPrimitiveType(double value)
-    {
-        AsDouble = value;
-    }
-
-    /// <summary>
-    /// Constructs from the given 64-bit integer.
-    /// </summary>
-    public InstructionPrimitiveType(long value)
-    {
-        AsLong = value;
     }
 }
