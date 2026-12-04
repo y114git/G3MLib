@@ -259,6 +259,7 @@ public sealed class ProjectAndImportFixTests : IDisposable
         Assert.Equal(originalObjBytes, File.ReadAllBytes(objFile));
         Assert.Equal(originalRoomBytes, File.ReadAllBytes(roomFile));
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(projectDir, "objects"), "*.old-*"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(projectDir, "*.old-*", SearchOption.AllDirectories));
     }
 
     [Fact]

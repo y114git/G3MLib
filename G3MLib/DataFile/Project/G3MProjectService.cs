@@ -432,6 +432,7 @@ public static class G3MProjectService
         HashSet<string> safeNames = new(names.Select(ResourceExportService.SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)), StringComparer.Ordinal);
         bool Matches(string candidate) => names.Contains(candidate) || safeNames.Contains(candidate);
         HashSet<string> movedAside = new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        string? asideFolder = null;
 
         foreach (var unit in ListUnits(target))
         {
@@ -445,8 +446,16 @@ public static class G3MProjectService
             {
                 continue;
             }
-            // Move replaced units aside so a failure later in the update can restore them.
-            var aside = unit + ".old-" + Guid.NewGuid().ToString("N");
+            // Move replaced units aside so a failure later in the update can restore them. They go to a folder beside
+            // the type folder, so one left behind by a failed delete is never listed as a resource.
+            if (asideFolder is null)
+            {
+                asideFolder = target + ".old-" + Guid.NewGuid().ToString("N");
+                Directory.CreateDirectory(asideFolder);
+                // Listed as its own aside: a rollback deletes it after the units are back, a commit removes it with them
+                replaced.Add((asideFolder, asideFolder));
+            }
+            var aside = Path.Join(asideFolder, name);
             replaced.Add((unit, aside));
             movedAside.Add(unit);
             if (Directory.Exists(unit))
@@ -605,7 +614,7 @@ public static class G3MProjectService
                 IReadOnlyList<ItemResult> results;
                 try
                 {
-                    results = BatchRun.RunImport(null, CancellationToken.None, () => supported = ResourceImportService.Import(type, data, typeDirectory));
+                    results = BatchRun.Collect(() => supported = ResourceImportService.Import(type, data, typeDirectory));
                 }
                 catch (Exception e) when (e is not ProjectException && !ModdingCancellation.IsCancellation(e))
                 {
