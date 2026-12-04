@@ -33,6 +33,22 @@ public sealed class AudioGroupFileTests : IDisposable
     }
 
     [Fact]
+    public void DiscardedStagingWritesNoAudioGroup()
+    {
+        var path = WriteGroup(Bytes(1, 5));
+        var target = Path.Combine(_root, "target.dat");
+        using (var staging = ResourceImportService.BeginAudioGroupStaging())
+        {
+            using (var file = AudioGroupFile.Open(path, TestContext.Current.CancellationToken))
+                staging.Stage(target, file);
+            ResourceImportService.DiscardStagedAudioGroups();
+            staging.Commit();
+        }
+
+        Assert.False(File.Exists(target));
+    }
+
+    [Fact]
     public void SaveWithoutChangesKeepsEveryByte()
     {
         var path = WriteGroup(Bytes(1, 5), Bytes(2, 8), Bytes(3, 3));

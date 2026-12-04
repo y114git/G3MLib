@@ -123,6 +123,9 @@ public static partial class ResourceImportService
 
 	internal static AudioGroupStagingScope BeginAudioGroupStaging() => new();
 
+	/// <summary>Keeps the audio groups staged so far from being written, after an audio import failed part way.</summary>
+	internal static void DiscardStagedAudioGroups() => _audioGroupStaging?.Discard();
+
 	internal sealed class AudioGroupStagingScope : IDisposable
 	{
 		private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -133,6 +136,7 @@ public static partial class ResourceImportService
 		private readonly string _stagingDir = Path.Join(TempRoot.Path, "g3m-audiogroups-" + Guid.NewGuid().ToString("N"));
 		private readonly Dictionary<string, string> _stagedFiles = new(PathComparer);
 		private bool _disposed;
+		private bool _discarded;
 
 		internal AudioGroupStagingScope()
 		{
@@ -156,8 +160,21 @@ public static partial class ResourceImportService
 			_stagedFiles[key] = stagedPath;
 		}
 
+		internal void Discard()
+		{
+			if (!_discarded && _stagedFiles.Count > 0)
+			{
+				LogService.Warning("[AudioGroups] An audio import failed, so its audio group changes are not written");
+			}
+			_discarded = true;
+		}
+
 		internal void Commit()
 		{
+			if (_discarded)
+			{
+				return;
+			}
 			foreach (var (finalPath, stagedPath) in _stagedFiles)
 			{
 				G3MLib.Modding.Internal.AtomicFile.Write(finalPath, output =>

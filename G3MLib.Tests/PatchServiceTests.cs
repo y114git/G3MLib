@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using G3MLib.Analyzer;
 using G3MLib.Modding.Hashing;
 using G3MLib.Modding.Resources;
 using G3MLib.DataFile;
@@ -1389,6 +1390,87 @@ public class PatchServiceTests
 
             using var output = Read(outputPath);
             Assert.Equal(1440u, output.Rooms[0].Width);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchCompilesCodeAgainstIndicesAfterDeletions()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "delete-and-code.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            const string codeName = "gml_Script_use_b";
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_a"), Width = 1, Height = 1 });
+                original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_b"), Width = 1, Height = 1 });
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                modified.Sprites.Remove(modified.Sprites.ByName("spr_a"));
+                CodeImportGroup group = new(modified);
+                group.QueueReplace(codeName, "return sprite_get_width(spr_b);");
+                group.Import();
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var output = Read(outputPath);
+            Assert.Null(output.Sprites.ByName("spr_a"));
+            var spriteIndex = output.Sprites.IndexOf(output.Sprites.ByName("spr_b"));
+            var code = output.Code.ByName(codeName);
+            var reference = Assert.Single(code.Instructions, i => i.Kind == GameMakerInstruction.Opcode.Break && i.ExtendedKind == (short)IGMInstruction.ExtendedOpcode.PushReference);
+            Assert.Equal(spriteIndex, reference.IntArgument & 0xFFFFFF);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchImportsScriptWhoseNameContainsCollision()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "collision-name.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            const string name = "gml_Script_check_Collision_box";
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+                Write(originalPath, original);
+            using (var modified = Read(originalPath))
+            {
+                CodeImportGroup group = new(modified);
+                group.QueueReplace(name, "return 7;");
+                group.Import();
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var output = Read(outputPath);
+            Assert.NotNull(output.Code.ByName(name));
         }
         finally
         {

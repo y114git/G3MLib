@@ -234,23 +234,35 @@ public partial class PatchService
 	// Importers catch item errors and record them in the batch run; without one they would pass unnoticed
 	private static bool ImportResourceType(string resourceType, GameMakerData data)
 	{
-		var supported = false;
-		var results = BatchRun.Collect(() => supported = ResourceImportService.Import(resourceType, data, resourceType));
-		if (!supported)
+		var succeeded = false;
+		try
 		{
-			LogService.Warning("No native importer for " + resourceType + ", skipping");
-			return false;
-		}
-		var failed = false;
-		foreach (var result in results)
-		{
-			if (result.Kind == ResultKind.Failed)
+			var supported = false;
+			var results = BatchRun.Collect(() => supported = ResourceImportService.Import(resourceType, data, resourceType));
+			if (!supported)
 			{
-				LogService.Warning($"ERROR applying {resourceType}/{result.Name}: {result.Message}");
-				failed = true;
+				LogService.Warning("No native importer for " + resourceType + ", skipping");
+				return false;
+			}
+			succeeded = true;
+			foreach (var result in results)
+			{
+				if (result.Kind == ResultKind.Failed)
+				{
+					LogService.Warning($"ERROR applying {resourceType}/{result.Name}: {result.Message}");
+					succeeded = false;
+				}
+			}
+			return succeeded;
+		}
+		finally
+		{
+			// A partly imported audio type must not reach the audio group files, even through the xdelta fallback
+			if (!succeeded && resourceType is "Sounds" or "AudioGroups" or "EmbeddedAudio")
+			{
+				ResourceImportService.DiscardStagedAudioGroups();
 			}
 		}
-		return !failed;
 	}
 
 	private static List<string> BuildResourceTypesToProcess(PatchFileSystem pfs, G3MPatchManifest? manifest)
@@ -422,15 +434,24 @@ public partial class PatchService
 		var progressIndex = 0;
 		var progressTotal = resourceTypes.Count;
 		nonCodeImportSw.Start();
+		var deferredDeletionsApplied = false;
+		HashSet<(string ResourceType, string Name)> deletedBeforeImport = [];
 		foreach (var resourceType in resourceTypes)
 		{
-			if (!IsDeferredDeletionResourceType(resourceType) && ApplyDeletedResources(data, manifest, resourceType) > 0)
+			if (IsDeferredDeletionResourceType(resourceType))
+			{
+				appliedCount += ApplyDuplicateNameDeletions(data, manifest, resourceType, deletedBeforeImport);
+			}
+			else if (ApplyDeletedResources(data, manifest, resourceType) > 0)
 			{
 				appliedCount++;
 			}
 			bool shouldAppend;
 			if (resourceType == "CodeEntries")
 			{
+				// Every asset type is imported by now; deleting before the compile keeps the asset indices code is compiled against
+				appliedCount += ApplyDeferredDeletedResources(data, manifest, deletedBeforeImport);
+				deferredDeletionsApplied = true;
 				if (PrepareCodeAssetOrder(data, pfs, resourceTypes, preparation.Helpers, preCodeReorderSw, out var preCodeReorderFailed))
 				{
 					appliedCount++;
@@ -579,7 +600,10 @@ public partial class PatchService
 			progressIndex++;
 			progress?.Report(new BatchProgress(progressIndex, progressTotal, resourceType));
 		}
-		appliedCount += ApplyDeferredDeletedResources(data, manifest);
+		if (!deferredDeletionsApplied)
+		{
+			appliedCount += ApplyDeferredDeletedResources(data, manifest, deletedBeforeImport);
+		}
 		nonCodeImportSw.Stop();
 		return (AppliedCount: appliedCount, FailedCount: failedCount);
 	}
@@ -3263,13 +3287,54 @@ public partial class PatchService
 			|| resourceType.Equals("CodeEntries", StringComparison.OrdinalIgnoreCase);
 	}
 
-	private static int ApplyDeferredDeletedResources(GameMakerData data, G3MPatchManifest? manifest)
+	// Which of several same-named resources a deletion means is only clear before the import updates one of them,
+	// so those names keep the old order: delete first, then import
+	private static int ApplyDuplicateNameDeletions(GameMakerData data, G3MPatchManifest? manifest, string resourceType, HashSet<(string ResourceType, string Name)> deletedBeforeImport)
+	{
+		if (manifest?.Resources == null || !manifest.Resources.TryGetValue(resourceType, out var changes) || changes?.Deleted == null)
+		{
+			return 0;
+		}
+		var handled = 0;
+		foreach (var name in changes.Deleted)
+		{
+			if (string.IsNullOrWhiteSpace(name) || (!deletedBeforeImport.Contains((resourceType, name)) && CountNamed(data, resourceType, name) < 2))
+			{
+				continue;
+			}
+			deletedBeforeImport.Add((resourceType, name));
+			if (RemoveResourceByName(data, resourceType, name))
+			{
+				handled++;
+			}
+		}
+		return handled > 0 ? 1 : 0;
+	}
+
+	private static int CountNamed(GameMakerData data, string resourceType, string name)
+	{
+		static int Count<T>(IList<T>? list, string name) where T : GameMakerNamedResource => list?.Count(item => item?.Name?.Content == name) ?? 0;
+		return resourceType switch
+		{
+			"Sprites" => Count(data.Sprites, name),
+			"Backgrounds" => Count(data.Backgrounds, name),
+			"Fonts" => Count(data.Fonts, name),
+			"Sounds" => Count(data.Sounds, name),
+			"GameObjects" => Count(data.GameObjects, name),
+			"CodeEntries" => Count(data.Code, name),
+			"Scripts" => Count(data.Scripts, name),
+			_ => 0,
+		};
+	}
+
+	private static int ApplyDeferredDeletedResources(GameMakerData data, G3MPatchManifest? manifest, HashSet<(string ResourceType, string Name)> deletedBeforeImport)
 	{
 		if (manifest?.Resources == null || manifest.Resources.Count == 0)
 		{
 			return 0;
 		}
 		var pending = CollectDeferredDeletions(manifest.Resources);
+		pending.RemoveAll(deletedBeforeImport.Contains);
 		var deletedScriptNames = pending.Where(p => p.ResourceType == "Scripts").Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
 		if (pending.Count == 0)
 		{
@@ -3499,7 +3564,7 @@ public partial class PatchService
 		}
 		for (var i = data.CodeLocals.Count - 1; i >= 0; i--)
 		{
-			if (data.CodeLocals[i]?.Name == codeName)
+			if (data.CodeLocals[i]?.Name is { } localsName && (localsName == codeName || string.Equals(localsName.Content, codeName.Content, StringComparison.Ordinal)))
 			{
 				data.CodeLocals.RemoveAt(i);
 				break;
@@ -5269,7 +5334,7 @@ public partial class PatchService
 					asmBackedCompileSkippedCount++;
 					continue;
 				}
-				if (codeName.Contains("_Collision_", StringComparison.Ordinal))
+				if (IsCollisionEventEntry(data, codeName))
 				{
 					try
 					{
@@ -6447,7 +6512,7 @@ public partial class PatchService
 					asmFailed++;
 					if (gmlEntries.TryGetValue(entryKey8, out var fallbackGml))
 					{
-						asmGmlFallbackEntries.Add((codeName6, fallbackGml, codeName6.Contains("_Collision_", StringComparison.Ordinal)));
+						asmGmlFallbackEntries.Add((codeName6, fallbackGml, IsCollisionEventEntry(data, codeName6)));
 					}
 					if (asmFailed <= 5)
 					{
@@ -7266,6 +7331,15 @@ public partial class PatchService
 
 	[GeneratedRegex("\"@\\d+")]
 	private static partial Regex StripStringIdxRegex();
+
+	// A collision event entry is gml_Object_<object>_Collision_<target> with an existing object; a script or
+	// object whose own name contains "_Collision_" is ordinary code
+	private static bool IsCollisionEventEntry(GameMakerData data, string codeName)
+	{
+		const string Prefix = "gml_Object_";
+		var collisionIdx = codeName.LastIndexOf("_Collision_", StringComparison.Ordinal);
+		return codeName.StartsWith(Prefix, StringComparison.Ordinal) && collisionIdx > Prefix.Length && data.GameObjects.ByName(codeName[Prefix.Length..collisionIdx]) != null;
+	}
 
 	private static bool ImportCollisionEvent(GameMakerData data, string codeName, string gmlCode, CodeImportGroup importGroup, Dictionary<string, GameMakerCode> codeLookup, Dictionary<string, (GameMakerGameObject obj, int idx)> goLookup, Dictionary<string, string> collisionTargetsByCode)
 	{
