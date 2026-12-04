@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
@@ -42,9 +43,18 @@ public static class FileHash
 		{
 			offset += read;
 			var hashed = read;
-			Parallel.Invoke(
-				() => read = RandomAccess.Read(handle, next, offset),
-				() => md5.AppendData(current, 0, hashed));
+			try
+			{
+				Parallel.Invoke(
+					() => read = RandomAccess.Read(handle, next, offset),
+					() => md5.AppendData(current, 0, hashed));
+			}
+			catch (AggregateException e)
+			{
+				// Callers catch the read error itself, as before the read ran on its own thread
+				ExceptionDispatchInfo.Throw(e.InnerExceptions[0]);
+				throw;
+			}
 			(current, next) = (next, current);
 		}
 		return Convert.ToHexStringLower(md5.GetHashAndReset());
