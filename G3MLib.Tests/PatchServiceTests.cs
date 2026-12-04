@@ -1102,6 +1102,31 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public void AnObjectWhoseNameContainsCollisionHasItsOtherEventsParsed()
+    {
+        Assert.True(PatchService.TryParseObjectEventCodeName("gml_Object_obj_Collision_probe_Create_0", out var objectName, out var eventType, out _));
+        Assert.Equal("obj_Collision_probe", objectName);
+        Assert.Equal(0, eventType);
+    }
+
+    [Theory]
+    [InlineData("gml_Object_obj_hitter_7_Collision_obj_g3m_Collision_probe", "obj_hitter_7", "obj_g3m_Collision_probe")]
+    [InlineData("gml_Object_obj_g3m_Collision_probe_Collision_obj_wall", "obj_g3m_Collision_probe", "obj_wall")]
+    [InlineData("gml_Object_obj_hitter_7_Collision_12", "obj_hitter_7", "12")]
+    [InlineData("gml_Object_obj_hitter_7_Collision_obj_ghost", "obj_hitter_7", "obj_ghost")]
+    public void ACollisionNameSplitsWhereTheOwnerExistsAndTheTargetResolves(string codeName, string owner, string target)
+    {
+        string[] objects = ["obj_hitter_7", "obj_g3m_Collision_probe", "obj_g3m", "obj_wall"];
+        Assert.True(PatchService.TrySplitCollisionName(codeName, objects.Contains, t => objects.Contains(t) || t == "12", out var objectName, out var other));
+        Assert.Equal(owner, objectName);
+        Assert.Equal(target, other);
+    }
+
+    [Fact]
+    public void ACollisionNameWithoutAnExistingOwnerIsNotACollisionEvent() =>
+        Assert.False(PatchService.TrySplitCollisionName("gml_Object_obj_none_Collision_obj_wall", _ => false, _ => true, out _, out _));
+
+    [Fact]
     public void PatchArchiveWithACorruptManifestIsRefused()
     {
         using MemoryStream stream = new();

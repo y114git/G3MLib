@@ -7289,10 +7289,6 @@ public partial class PatchService
 		{
 			return false;
 		}
-		if (codeName.Contains("_Collision_", StringComparison.Ordinal))
-		{
-			return false;
-		}
 		(string, int)[] array =
 		[
 			("_Create_", 0),
@@ -7332,11 +7328,44 @@ public partial class PatchService
 
 	// A collision event entry is gml_Object_<object>_Collision_<target> with an existing object; a script or
 	// object whose own name contains "_Collision_" is ordinary code
-	private static bool IsCollisionEventEntry(GameMakerData data, string codeName)
+	private static bool IsCollisionEventEntry(GameMakerData data, string codeName) =>
+		TrySplitCollisionName(codeName, name => data.GameObjects.ByName(name) != null, _ => false, out _, out _);
+
+	// Object and target names may contain "_Collision_" themselves, so every split is tried: the one whose owner exists and whose
+	// target resolves wins; when no target resolves, the last split whose owner exists (its target may come from the manifest)
+	internal static bool TrySplitCollisionName(string codeName, Func<string, bool> isObject, Func<string, bool> resolvesTarget, out string objectName, out string target)
 	{
-		const string Prefix = "gml_Object_";
-		var collisionIdx = codeName.LastIndexOf("_Collision_", StringComparison.Ordinal);
-		return codeName.StartsWith(Prefix, StringComparison.Ordinal) && collisionIdx > Prefix.Length && data.GameObjects.ByName(codeName[Prefix.Length..collisionIdx]) != null;
+		const string Prefix = "gml_Object_", Separator = "_Collision_";
+		objectName = target = string.Empty;
+		if (!codeName.StartsWith(Prefix, StringComparison.Ordinal))
+		{
+			return false;
+		}
+		var splits = new List<int>();
+		for (var at = codeName.IndexOf(Separator, Prefix.Length + 1, StringComparison.Ordinal); at >= 0; at = codeName.IndexOf(Separator, at + 1, StringComparison.Ordinal))
+		{
+			splits.Add(at);
+		}
+		var found = false;
+		for (var i = splits.Count - 1; i >= 0; i--)
+		{
+			var owner = codeName[Prefix.Length..splits[i]];
+			if (!isObject(owner))
+			{
+				continue;
+			}
+			var other = codeName[(splits[i] + Separator.Length)..];
+			if (!found)
+			{
+				(objectName, target, found) = (owner, other, true);
+			}
+			if (resolvesTarget(other))
+			{
+				(objectName, target) = (owner, other);
+				break;
+			}
+		}
+		return found;
 	}
 
 	private static bool ImportCollisionEvent(GameMakerData data, string codeName, string gmlCode, CodeImportGroup importGroup, Dictionary<string, GameMakerCode> codeLookup, Dictionary<string, (GameMakerGameObject obj, int idx)> goLookup, Dictionary<string, string> collisionTargetsByCode)
@@ -7345,15 +7374,11 @@ public partial class PatchService
 		{
 			return false;
 		}
-		var collisionIdx = codeName.LastIndexOf("_Collision_", StringComparison.Ordinal);
-		if (collisionIdx < 0)
-		{
-			return false;
-		}
-		var length = "gml_Object_".Length;
-		var objectName = codeName[length..collisionIdx];
-		var identifier = codeName[(collisionIdx + "_Collision_".Length)..];
-		if (!goLookup.TryGetValue(objectName, out (GameMakerGameObject, int) objEntry))
+		var objectCount = data.GameObjects.Count;
+		if (!TrySplitCollisionName(codeName, goLookup.ContainsKey,
+			other => uint.TryParse(other, out var index) ? index < (uint)objectCount && data.GameObjects[(int)index] != null : goLookup.ContainsKey(other),
+			out var objectName, out var identifier)
+			|| !goLookup.TryGetValue(objectName, out (GameMakerGameObject, int) objEntry))
 		{
 			return false;
 		}
