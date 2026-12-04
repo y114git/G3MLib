@@ -2,6 +2,11 @@
 
 ## [1.1.9] - 2026-12-04
 
+### Added
+
+- `GameMakerEmbeddedAudio.DataLength` gives the size of the audio without reading it into memory.
+- `ReferenceIndex.TryUpdate` works like `Update` and returns false when one of the given objects is not an owner, so the caller knows to build the index again.
+
 ### Fixed
 
 - A patch that deletes a sprite, object or other resource that another resource deleted by the same patch still uses now deletes both. Deletions run together after the other resources are imported, so a resource the patch stops using is no longer kept as "still referenced".
@@ -10,7 +15,9 @@
 - A patch that only changes the order of rooms reorders them when applied. Before, it applied nothing.
 - A resource that fails to import makes the patch apply fail and names the resource. Before, a broken room or object file was skipped and the apply reported success.
 - A failed asset reorder and a collision event whose object cannot be found are reported as failures instead of only logged.
-- A script or object whose name contains `_Collision_` is imported as normal code instead of being dropped.
+- A script or object whose name contains `_Collision_` is imported as normal code instead of being dropped. A collision code name is split where its object exists and its target resolves, so object names that contain `_Collision_` work on both sides.
+- Events without code, such as an empty collision event that stops built-in motion at a solid, are kept when a patch rebuilds the events of an object. An action whose code no longer exists is dropped.
+- `ReferenceIndex.Update` scans resources added to or removed from a list without being told, and an update that was cancelled leaves its work for the next one.
 - A new code entry with a long name (stored under a hashed folder name) is kept when a patch is applied or merged.
 - When the patched output does not match the expected hash, the xdelta fallback writes to a temporary file first, so a failed fallback keeps the patched output. The fallback runs only when it is allowed.
 - Audio groups from a sound import that failed are not written next to the data file.
@@ -26,6 +33,7 @@
 - The reference index needs about a third less memory (85 to 54 MiB on DELTARUNE chapter 5) and builds faster.
 - MD5 of a file reads ahead while it hashes, about 10 percent faster.
 - Disassembling every code entry no longer searches the whole variable list for each local variable.
+- Embedded audio of 64 KiB or more stays in a temporary file until its bytes are asked for, so an open data file holds much less memory. The data file itself is not kept open. Hashing and exporting read each entry once without keeping it.
 
 ## [1.1.8] - 2026-11-28
 
