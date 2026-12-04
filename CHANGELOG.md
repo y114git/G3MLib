@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.1.9] - 2026-12-04
+
+### Fixed
+
+- A patch that deletes a sprite, object or other resource that another resource deleted by the same patch still uses now deletes both. Deletions run together after the other resources are imported, so a resource the patch stops using is no longer kept as "still referenced".
+- An object whose own collision event or parent points at itself can be deleted by a patch.
+- Deleting an object shifts the collision events of later objects, deleting a code entry removes its child entries and locals, and deleting a room removes it from the room order.
+- A patch that only changes the order of rooms reorders them when applied. Before, it applied nothing.
+- A resource that fails to import makes the patch apply fail and names the resource. Before, a broken room or object file was skipped and the apply reported success.
+- A failed asset reorder and a collision event whose object cannot be found are reported as failures instead of only logged.
+- A script or object whose name contains `_Collision_` is imported as normal code instead of being dropped.
+- A new code entry with a long name (stored under a hashed folder name) is kept when a patch is applied or merged.
+- When the patched output does not match the expected hash, the xdelta fallback writes to a temporary file first, so a failed fallback keeps the patched output. The fallback runs only when it is allowed.
+- Audio groups from a sound import that failed are not written next to the data file.
+- Patch apply uses the helper files stored in the patch instead of reading them from the working folder.
+- A diff hashes sounds together with their external audio groups, like patch and merge do. The data cache layout changed (schema 6), so caches written by older versions are rebuilt once.
+- Project export, import and build: a failed update restores every replaced folder and file, build fails when a resource does not import, unsigned fields are read in full, edited tileset pixels are kept, oversized frames get their own texture page, and audio groups are written only after the data file.
+
+### Changed
+
+- Reading a data file is 15 to 35 percent faster and allocates less: instructions are no longer kept in the reverse object map.
+- Hashing all resources decodes each texture page once and is 15 to 40 percent faster, which also speeds up patch create, diff and merge.
+- bzip2 and QOI texture pages decode about twice as fast.
+- The reference index needs about a third less memory (85 to 54 MiB on DELTARUNE chapter 5) and builds faster.
+- MD5 of a file reads ahead while it hashes, about 10 percent faster.
+- Disassembling every code entry no longer searches the whole variable list for each local variable.
+
 ## [1.1.8] - 2026-11-28
 
 ### Fixed
