@@ -115,6 +115,9 @@ public class GameMakerData : IDisposable
     /// </summary>
     public GameMakerChunkFORM FORM { get; set; }
 
+    /// <summary>The temporary file holding embedded audio bytes that were not asked for yet; closed by <see cref="Dispose"/>.</summary>
+    internal Util.AudioSpill? AudioSpill;
+
     /// <summary>
     /// General info of the data file.
     /// </summary>
@@ -913,6 +916,9 @@ public class GameMakerData : IDisposable
 
             list.Clear();
         }
+
+        AudioSpill?.Dispose();
+        AudioSpill = null;
 
         // Clear other references
         FORM = null;

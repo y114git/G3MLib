@@ -1,5 +1,6 @@
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
+using G3MLib.DataFile.Util;
 using G3MLib.Modding.Caching;
 using G3MLib.Modding.Logging;
 using G3MLib.Modding.Merging;
@@ -145,7 +146,9 @@ public sealed class MergeServiceTests
 
             using (var data = GameMakerData.CreateNew2026LTS())
             {
-                data.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = new byte[16 * 1024 * 1024] });
+                // Entries under the spill size stay in memory after a read, so the released data shows in the heap
+                for (var i = 0; i < 16 * 17; i++)
+                    data.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = new byte[AudioSpill.MinLength - 1] });
                 Write(original, data);
 
                 var mod1 = Path.Combine(directory, "mod1.win");

@@ -1,4 +1,5 @@
 using System.IO;
+using G3MLib.DataFile.Util;
 
 namespace G3MLib.DataFile.Models;
 
@@ -14,17 +15,60 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
     /// <remarks>This is an editor-only attribute. GameMaker does not store names for them.</remarks>
     public GameMakerString Name { get; set; }
 
+    private byte[] _data = [];
+    private AudioSpill? _spill;
+    private long _spillOffset;
+    private int _spillLength;
+
     /// <summary>
     /// The audio data of the embedded audio entry.
     /// </summary>
-    public byte[] Data { get; set; } = [];
+    /// <remarks>Large entries read from a data file are kept in a temporary file and read into memory on first access.</remarks>
+    [PropertyChanged.DoNotCheckEquality]
+    public byte[] Data
+    {
+        get => Volatile.Read(ref _spill) is { } spill ? spill.Load(this) : _data;
+        set
+        {
+            if (Volatile.Read(ref _spill) is { } spill)
+                spill.Replace(this, value);
+            else
+                _data = value;
+        }
+    }
+
+    internal long SpillOffset => _spillOffset;
+
+    internal int SpillLength => _spillLength;
+
+    /// <summary>Whether the bytes still wait in a temporary file.</summary>
+    internal bool IsSpilled => Volatile.Read(ref _spill) is not null;
+
+    internal bool IsSpilledTo(AudioSpill spill) => ReferenceEquals(Volatile.Read(ref _spill), spill);
+
+    internal void SetSpilled(AudioSpill spill, long offset, int length)
+    {
+        _spillOffset = offset;
+        _spillLength = length;
+        _data = [];
+        Volatile.Write(ref _spill, spill);
+    }
+
+    internal void SetLoaded(byte[] data)
+    {
+        _data = data;
+        Volatile.Write(ref _spill, null);
+    }
 
     /// <inheritdoc />
     public void Serialize(GameMakerWriter writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
-        writer.Write((uint)Data.Length);
-        writer.Write(Data);
+        if (Volatile.Read(ref _spill)?.TryWrite(this, writer) == true)
+            return;
+        var data = Data;
+        writer.Write((uint)data.Length);
+        writer.Write(data);
     }
 
     /// <inheritdoc />
@@ -42,8 +86,10 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
         var len = reader.ReadUInt32();
         if (len > int.MaxValue || len > reader.Length - reader.Position)
             throw new IOException("Embedded audio data exceeds the available input.");
+        if (AudioSpill.TrySpill(reader, this, (int)len))
+            return;
         Data = reader.ReadBytes((int)len);
-        Util.DebugUtil.Assert(Data.Length == len);
+        DebugUtil.Assert(Data.Length == len);
     }
 
     /// <inheritdoc />
