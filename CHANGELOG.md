@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A project build or resource import that has a texture page folder with a higher number than a missing one fails and names the missing page. Before, the empty page in between failed the save with "No image assigned to embedded texture".
+- A shader blob marked present without data is written as absent instead of failing the save with "Value cannot be null".
+- A collision mask entry without data is written as an empty mask, and a Spine sprite without a texture blob is written with an empty one, instead of failing the save.
+- The mask size error on save names the sprite and the expected and actual sizes.
+
 ## [1.1.9] - 2026-12-04
 
 ### Added

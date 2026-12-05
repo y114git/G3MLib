@@ -561,10 +561,12 @@ public class GameMakerSprite : GameMakerNamedResource, IProjectAsset, PrePaddedO
     {
         writer.Write((uint)CollisionMasks.Count);
         long total = 0;
+        (var maskWidth, var maskHeight) = CalculateMaskDimensions(writer.gameMakerData);
         foreach (var mask in CollisionMasks)
         {
-            writer.Write(mask.Data);
-            total += mask.Data.Length;
+            var bytes = mask.Data ?? new byte[Math.Max(0, (maskWidth + 7) / 8 * maskHeight)]; // an entry without bytes is an empty mask
+            writer.Write(bytes);
+            total += bytes.Length;
         }
 
         while (total % 4 != 0)
@@ -573,8 +575,9 @@ public class GameMakerSprite : GameMakerNamedResource, IProjectAsset, PrePaddedO
             total++;
         }
 
-        (var width, var height) = CalculateMaskDimensions(writer.gameMakerData);
-        DebugUtil.Assert(total == CalculateMaskDataSize(width, height, (uint)CollisionMasks.Count), "Invalid mask data for sprite");
+        var expected = CalculateMaskDataSize(maskWidth, maskHeight, (uint)CollisionMasks.Count);
+        if (total != expected)
+            DebugUtil.Assert(false, $"Invalid mask data for sprite {Name?.Content}: the masks hold {total} bytes, but {maskWidth} x {maskHeight} needs {expected}. Recalculate its collision mask");
     }
 
     private static byte[] DecodeSpineBlob(byte[] blob)
@@ -1210,8 +1213,9 @@ public class GameMakerSpineTextureEntry : GameMakerObject, IDisposable
         }
         else
         {
-            writer.Write(TexBlob.Length);
-            writer.Write(TexBlob);
+            writer.Write(TexBlob?.Length ?? 0);
+            if (TexBlob is not null)
+                writer.Write(TexBlob);
         }
     }
 

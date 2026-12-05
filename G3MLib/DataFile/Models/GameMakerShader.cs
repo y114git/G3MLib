@@ -530,6 +530,8 @@ public class GameMakerShader : GameMakerNamedResource, IProjectAsset, IDisposabl
         public void Serialize(GameMakerWriter writer, bool writeLength = true)
         {
             ArgumentNullException.ThrowIfNull(writer);
+            if (Data is null)
+                IsNull = true; // a blob marked present without bytes is written as absent instead of failing the save
             _PointerLocation = writer.Position;
 
             // This value is *very important*, as this is the default and is commonly used
@@ -608,6 +610,7 @@ public class GameMakerShader : GameMakerNamedResource, IProjectAsset, IDisposabl
             GC.SuppressFinalize(this);
 
             Data = null;
+            IsNull = true;
         }
     }
 

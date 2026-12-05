@@ -350,4 +350,17 @@ public sealed class SpriteSerializationTests
         Assert.Equal([0, 1, 2], subshape.Triangles);
         Assert.Equal((5f, 6f), (subshape.AAVectors.Single().X, subshape.AAVectors.Single().Y));
     }
+    [Fact]
+    public void AMaskEntryWithoutBytesIsWrittenAsAnEmptyMask()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        GameMakerSprite sprite = new() { Name = data.Strings.MakeString("spr_probe"), Width = 9, Height = 2, MarginRight = 8, MarginBottom = 1, SepMasks = GameMakerSprite.SepMaskType.Precise };
+        sprite.CollisionMasks.Add(new GameMakerSprite.MaskEntry());
+        data.Sprites.Add(sprite);
+        using MemoryStream stream = new();
+        GameMakerIO.Write(stream, data);
+        stream.Position = 0;
+        using var output = GameMakerIO.Read(stream);
+        Assert.Equal(new byte[4], Assert.Single(output.Sprites.ByName("spr_probe").CollisionMasks).Data); // 9 x 2: two bytes a row
+    }
 }

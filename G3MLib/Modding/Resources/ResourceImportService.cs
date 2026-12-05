@@ -990,6 +990,8 @@ public static partial class ResourceImportService
 			return 0;
 		}
 		var imported = 0;
+		var fillers = new List<GameMakerEmbeddedTexture>();
+		var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var dirs = GetTopLevelDirs(embeddedDir);
 		BatchRun.Expect(dirs.Length);
 		foreach (var texDir in dirs)
@@ -1018,10 +1020,12 @@ public static partial class ResourceImportService
 				var format = (root.TryGetProperty("format", out var formatElm) && formatElm.ValueKind == JsonValueKind.String) ? (formatElm.GetString() ?? "Png") : "Png";
 				while (data.EmbeddedTextures.Count <= index)
 				{
-					data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture
+					var filler = new GameMakerEmbeddedTexture
 					{
 						Name = new GameMakerString($"Texture {data.EmbeddedTextures.Count}")
-					});
+					};
+					data.EmbeddedTextures.Add(filler);
+					fillers.Add(filler);
 				}
 				var texture = data.EmbeddedTextures[index];
 				texture.Name = new GameMakerString(string.IsNullOrWhiteSpace(name) ? $"Texture {index}" : name);
@@ -1062,7 +1066,16 @@ public static partial class ResourceImportService
 			{
 				Log("[ImportAssetOrder] EmbeddedTexture import error '" + folderName + "': " + ex2.Message);
 				BatchRun.Failed(folderName, ex2);
+				failed.Add(folderName);
 			}
+		}
+		// A page added to reach a higher folder number whose own folder is missing or failed has no picture, and the data file could not be written.
+		foreach (var filler in fillers.Where(t => t.TextureData?.Image is null && !t.TextureExternal))
+		{
+			var page = data.EmbeddedTextures.IndexOf(filler);
+			if (failed.Contains($"texture_{page:D4}"))
+				continue; // its own folder failed and was reported above
+			BatchRun.Failed($"texture_{page:D4}", new InvalidDataException($"Texture page {page} has no folder with a picture, but a higher page number does."));
 		}
 		if (imported > 0)
 		{

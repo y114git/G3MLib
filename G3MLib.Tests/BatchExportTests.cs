@@ -283,4 +283,19 @@ public sealed class BatchExportTests : IDisposable
 
         Assert.Equal(before, data.Scripts.Count);
     }
+    [Fact]
+    public void ATexturePageWithoutItsFolderFailsTheImportInsteadOfTheSave()
+    {
+        // Only texture_0001 is there: page 0 is added to reach it and would be written without a picture
+        var page = Path.Combine(_root, "EmbeddedTextures", "texture_0001");
+        Directory.CreateDirectory(page);
+        File.WriteAllText(Path.Combine(page, "texture_0001.json"), "{}");
+        using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, 2, 2)) picture.Write(Path.Combine(page, "texture_0001.png"), ImageMagick.MagickFormat.Png);
+        using var target = GameMakerData.CreateNew2026LTS();
+
+        var results = ResourceImportService.Import("EmbeddedTextures", target, Path.Combine(_root, "EmbeddedTextures"), null, CancellationToken.None);
+
+        Assert.Contains(("texture_0001", ResultKind.Written), results.Select(r => (r.Name, r.Kind)));
+        Assert.Contains(("texture_0000", ResultKind.Failed), results.Select(r => (r.Name, r.Kind)));
+    }
 }

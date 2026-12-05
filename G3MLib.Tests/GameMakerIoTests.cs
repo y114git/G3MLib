@@ -328,4 +328,24 @@ public sealed class GameMakerIoTests
     {
         return File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", fileName));
     }
+    [Fact]
+    public void AShaderBlobMarkedPresentWithoutBytesIsWrittenAsAbsent()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.Shaders.Add(new GameMakerShader
+        {
+            Name = data.Strings.MakeString("sh_probe"),
+            GLSL_ES_Vertex = data.Strings.MakeString("void main() {}"),
+            GLSL_ES_Fragment = data.Strings.MakeString("void main() {}"),
+            HLSL11_VertexData = new GameMakerShader.GameMakerRawShaderData { IsNull = false, Data = [1, 2] },
+            HLSL11_PixelData = new GameMakerShader.GameMakerRawShaderData { IsNull = false, Data = null },
+        });
+        using MemoryStream stream = new();
+        GameMakerIO.Write(stream, data); // threw "Value cannot be null. (Parameter 'buffer')"
+        stream.Position = 0;
+        using var output = GameMakerIO.Read(stream);
+        var shader = output.Shaders.ByName("sh_probe");
+        Assert.Equal([1, 2], shader.HLSL11_VertexData.Data[..2]);
+        Assert.True(shader.HLSL11_PixelData.IsNull);
+    }
 }
