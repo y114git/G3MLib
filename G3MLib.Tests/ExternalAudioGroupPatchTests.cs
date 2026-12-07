@@ -58,4 +58,93 @@ public sealed class ExternalAudioGroupPatchTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    // A patch made from an xdelta sees the mod's data file next to the original group files, which lack the mod's new entries.
+    [Fact]
+    public async Task NewGroupSoundsWithoutAudioInThePatchKeepTheirPlaceAndOrder()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-extaudio-").FullName;
+        try
+        {
+            using (var group = GameMakerData.CreateNew2026LTS())
+            {
+                group.EmbeddedAudio.Add(new GameMakerEmbeddedAudio { Data = [1, 2, 3, 4] });
+                Write(Path.Combine(directory, "audiogroup1.dat"), group);
+            }
+
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("voices") });
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_voice"), Type = data.Strings.MakeString(".ogg"), GroupID = 1, AudioGroup = data.AudioGroups[1], AudioID = 0 });
+                Write(original, data);
+            }
+
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_zvoice"), Type = data.Strings.MakeString(".ogg"), GroupID = 1, AudioGroup = data.AudioGroups[1], AudioID = 1 });
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_avoice"), Type = data.Strings.MakeString(".ogg"), GroupID = 1, AudioGroup = data.AudioGroups[1], AudioID = 2 });
+                Write(modified, data);
+            }
+
+            var patch = Path.Combine(directory, "voices.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+
+            using var applied = Read(output);
+            Assert.Equal(["snd_voice", "snd_zvoice", "snd_avoice"], applied.Sounds.Select(s => s.Name.Content));
+            Assert.All(applied.Sounds, s => Assert.Same(applied.AudioGroups[1], s.AudioGroup));
+            Assert.Equal([0, 1, 2], applied.Sounds.Select(s => s.AudioID));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NewStreamedSoundsAndSoundsOfANewAudioGroupAreAdded()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-extaudio-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+                Write(original, data);
+            }
+
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("voices") });
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("mus_new"), Type = data.Strings.MakeString(".ogg"), File = data.Strings.MakeString("mus_new.ogg"), GroupID = 0, AudioGroup = data.AudioGroups[0], AudioID = -1, Flags = GameMakerSound.AudioEntryFlags.Regular });
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_line"), Type = data.Strings.MakeString(".ogg"), GroupID = 1, AudioGroup = data.AudioGroups[1], AudioID = 0 });
+                Write(modified, data);
+            }
+
+            var patch = Path.Combine(directory, "music.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+
+            using var applied = Read(output);
+            Assert.Equal(["mus_new", "snd_line"], applied.Sounds.Select(s => s.Name.Content));
+            var music = applied.Sounds.ByName("mus_new");
+            Assert.Equal(("mus_new.ogg", -1, GameMakerSound.AudioEntryFlags.Regular), (music.File.Content, music.AudioID, music.Flags));
+            Assert.Null(music.AudioFile);
+            Assert.Equal("voices", applied.Sounds.ByName("snd_line").AudioGroup.Name.Content);
+            Assert.Empty(applied.EmbeddedAudio);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

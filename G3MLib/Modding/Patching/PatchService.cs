@@ -1555,7 +1555,8 @@ public partial class PatchService
 		{
 			helperRelevantResourceTypes.Add(forcedType);
 		}
-		if (!RequiresPatchHelpers(helperRelevantResourceTypes, helperForcedResourceTypes))
+		// New resources need the asset order even without code, or apply appends them by name and their indices differ from the mod's.
+		if (!RequiresPatchHelpers(helperRelevantResourceTypes, helperForcedResourceTypes) && !AddsResources(originalHashes, modifiedHashes))
 		{
 			return;
 		}
@@ -7924,6 +7925,19 @@ public partial class PatchService
 		if (!sawAny)
 		{
 			return true;
+		}
+		return false;
+	}
+
+	private static bool AddsResources(Dictionary<string, Dictionary<string, string>> originalHashes, Dictionary<string, Dictionary<string, string>> modifiedHashes)
+	{
+		foreach (var (resourceType, modTypeHashes) in modifiedHashes)
+		{
+			var origTypeHashes = originalHashes.GetValueOrDefault(resourceType);
+			if (modTypeHashes.Keys.Any(name => origTypeHashes?.ContainsKey(name) != true))
+			{
+				return true;
+			}
 		}
 		return false;
 	}
