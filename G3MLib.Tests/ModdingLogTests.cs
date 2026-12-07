@@ -44,4 +44,23 @@ public sealed class ModdingLogTests
 
         Assert.Contains(messages, message => message is { Level: ModdingLogLevel.Trace, Message: "test message" });
     }
+
+    [Fact]
+    public void ProgressOfOneOperationNeverGoesBack()
+    {
+        List<ModdingLogMessage> messages = [];
+        List<ModdingProgress> progress = [];
+        using (LogService.BeginScope(messages.Add, progress.Add, verbose: true, suppress: false))
+        using (LogService.BeginMonotonicProgress())
+        {
+            LogService.Progress(50, 100);
+            LogService.ProgressRange(1, 10, 0, 100);
+            LogService.Progress(3, 4);
+            LogService.Info("kept");
+            LogService.ProgressComplete();
+        }
+        Assert.Equal([50, 3, 0], progress.Select(p => p.Current));
+        Assert.True(progress[^1].IsComplete);
+        Assert.Equal("kept", Assert.Single(messages).Message);
+    }
 }

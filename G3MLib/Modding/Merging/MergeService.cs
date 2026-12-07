@@ -790,6 +790,7 @@ public static partial class MergeService
 		ArgumentNullException.ThrowIfNull(patchPaths);
 		ArgumentNullException.ThrowIfNull(options);
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		using var validatedFiles = ValidatedDataFiles.Begin();
 		cancellationToken.ThrowIfCancellationRequested();
 		if (options.UseSequentialMerge)

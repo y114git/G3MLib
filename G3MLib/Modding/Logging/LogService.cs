@@ -41,6 +41,30 @@ public static class LogService
 		return scope;
 	}
 
+	/// <summary>Keeps the reported percentage from going back while one operation runs; its phases report overlapping ranges.</summary>
+	internal static IDisposable BeginMonotonicProgress()
+	{
+		var outer = CurrentScope.Value;
+		var sink = outer is not null ? outer.Progress : ProgressReported;
+		var highest = 0;
+		return BeginScope(outer is not null ? outer.Message : MessageLogged, progress =>
+		{
+			if (!progress.IsComplete && progress.Total > 0)
+			{
+				var percent = (int)Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
+				int seen;
+				do
+				{
+					seen = Volatile.Read(ref highest);
+					if (percent < seen)
+						return;
+				}
+				while (Interlocked.CompareExchange(ref highest, percent, seen) != seen);
+			}
+			sink?.Invoke(progress);
+		});
+	}
+
 	private sealed class Scope(Scope? previous, Action<ModdingLogMessage>? message, Action<ModdingProgress>? progress, bool verbose, bool suppress) : IDisposable
 	{
 		public Action<ModdingLogMessage>? Message { get; } = message;

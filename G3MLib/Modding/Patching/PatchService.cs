@@ -915,6 +915,7 @@ public partial class PatchService
 	public static async Task<PatchCreateResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath, Dictionary<string, Dictionary<string, string>>? precomputedOriginalHashes = null, DataFileInfo? precomputedOriginalInfo = null, Dictionary<string, Dictionary<string, int>>? precomputedOriginalNameCounts = null, Dictionary<string, IReadOnlyList<string>>? precomputedOriginalOrderedNames = null, GameMakerData? precomputedModifiedData = null, bool includeXdeltaFallback = false, G3MCacheOptions? cacheOptions = null, CancellationToken cancellationToken = default)
 	{
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		cancellationToken.ThrowIfCancellationRequested();
 		if (!File.Exists(originalPath))
 		{
@@ -2070,6 +2071,7 @@ public partial class PatchService
 	public static async Task<PatchApplyResult> ApplyPatchAsync(string dataPath, string patchPath, string outputPath, bool allowXdeltaFallback = false, bool verifyModifiedHash = true, CancellationToken cancellationToken = default)
 	{
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		using var validatedFiles = ValidatedDataFiles.Begin();
 		cancellationToken.ThrowIfCancellationRequested();
 		string? temporaryDirectory = null;
@@ -2126,6 +2128,7 @@ public partial class PatchService
 		ArgumentNullException.ThrowIfNull(data);
 		ArgumentNullException.ThrowIfNull(patchPath);
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		cancellationToken.ThrowIfCancellationRequested();
 		if (!File.Exists(patchPath))
 		{
@@ -2175,6 +2178,7 @@ public partial class PatchService
 		ArgumentNullException.ThrowIfNull(data);
 		ArgumentNullException.ThrowIfNull(patchStream);
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		cancellationToken.ThrowIfCancellationRequested();
 		try
 		{
@@ -7530,6 +7534,7 @@ public partial class PatchService
 	public static async Task<PatchValidateResult> ValidatePatchAsync(string patchPath, string? dataPath = null, G3MCacheOptions? cacheOptions = null, CancellationToken cancellationToken = default)
 	{
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
+		using var progressScope = LogService.BeginMonotonicProgress();
 		cancellationToken.ThrowIfCancellationRequested();
 		if (!File.Exists(patchPath))
 		{
