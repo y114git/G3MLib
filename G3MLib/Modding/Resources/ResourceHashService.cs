@@ -150,8 +150,11 @@ public static class ResourceHashService
 	private static string HashEmbeddedTexture(GameMakerEmbeddedTexture texture)
 	{
 		var name = Encoding.UTF8.GetBytes(texture.Name?.Content ?? string.Empty);
-		var format = Encoding.UTF8.GetBytes(texture.TextureData?.Image?.Format.ToString() ?? string.Empty);
-		var image = texture.TextureData?.Image?.GetData() ?? [];
+		// An external page is what the data file records about it; its picture is in the texture group file, which a patch does not carry.
+		var format = Encoding.UTF8.GetBytes(texture.TextureExternal ? "external" : texture.TextureData?.Image?.Format.ToString() ?? string.Empty);
+		byte[] image = texture.TextureExternal
+			? [.. BitConverter.GetBytes(texture.TextureWidth), .. BitConverter.GetBytes(texture.TextureHeight), .. BitConverter.GetBytes(texture.IndexInGroup), .. BitConverter.GetBytes(texture.ExternalBlockSize)]
+			: texture.TextureData?.Image?.GetData() ?? [];
 		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 		Span<byte> intBuffer = stackalloc byte[4];
 		Span<byte> uintBuffer = stackalloc byte[4];

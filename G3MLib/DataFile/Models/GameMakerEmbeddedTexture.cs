@@ -35,6 +35,9 @@ public class GameMakerEmbeddedTexture : GameMakerNamedResource, IDisposable
     /// </summary>
     private uint _textureBlockSize { get; set; }
 
+    /// <summary>The recorded size of an external texture's file, which a patch carries since it carries no picture.</summary>
+    internal uint ExternalBlockSize { get => _textureBlockSize; set => _textureBlockSize = value; }
+
     /// <summary>
     /// The position of the placeholder <see cref="_textureBlockSize">TextureBlockSize</see> value
     /// to be overwritten in SerializeBlob. <br/>

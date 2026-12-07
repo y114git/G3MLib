@@ -890,6 +890,30 @@ public static partial class ResourceExportService
 		});
 	}
 
+	internal static Dictionary<string, object> EmbeddedTextureMeta(GameMakerEmbeddedTexture texture, int index)
+	{
+		var meta = new Dictionary<string, object>
+		{
+			["index"] = index,
+			["name"] = texture.Name?.Content ?? "",
+			["scaled"] = texture.Scaled,
+			["generatedMips"] = texture.GeneratedMips
+		};
+		if (texture.TextureExternal)
+		{
+			meta["external"] = true;
+			meta["width"] = texture.TextureWidth;
+			meta["height"] = texture.TextureHeight;
+			meta["indexInGroup"] = texture.IndexInGroup;
+			meta["blockSize"] = texture.ExternalBlockSize;
+		}
+		else
+		{
+			meta["format"] = texture.TextureData?.Image?.Format.ToString() ?? "Png";
+		}
+		return meta;
+	}
+
 	public static void ExportEmbeddedTextures(GameMakerData data, string outputDir, HashSet<string>? filter = null)
 	{
 		ArgumentNullException.ThrowIfNull(data);
@@ -910,7 +934,8 @@ public static partial class ResourceExportService
 			{
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
-				if (gameMakerEmbeddedTexture.TextureData?.Image != null)
+				// An external page's picture lives in the game's texture group file, not in the data file.
+				if (!gameMakerEmbeddedTexture.TextureExternal && gameMakerEmbeddedTexture.TextureData?.Image != null)
 				{
 					var flag = false;
 					try
@@ -931,15 +956,7 @@ public static partial class ResourceExportService
 						File.WriteAllBytes(Path.Combine(text2, text + ".png"), secondData);
 					}
 				}
-				var value = new Dictionary<string, object>
-				{
-					["index"] = i,
-					["name"] = gameMakerEmbeddedTexture.Name?.Content ?? "",
-					["scaled"] = gameMakerEmbeddedTexture.Scaled,
-					["generatedMips"] = gameMakerEmbeddedTexture.GeneratedMips,
-					["format"] = gameMakerEmbeddedTexture.TextureData?.Image?.Format.ToString() ?? "Png"
-				};
-				ExportText.WriteAllText(Path.Combine(text2, text + ".json"), JsonSerializer.Serialize(value, s_jsonOpts), Encoding.UTF8);
+				ExportText.WriteAllText(Path.Combine(text2, text + ".json"), JsonSerializer.Serialize(EmbeddedTextureMeta(gameMakerEmbeddedTexture, i), s_jsonOpts), Encoding.UTF8);
 				BatchRun.Item(text);
 			}
 			catch (Exception ex2) when (!ModdingCancellation.IsCancellation(ex2))

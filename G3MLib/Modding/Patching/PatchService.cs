@@ -8253,8 +8253,8 @@ public partial class PatchService
 			{
 				continue;
 			}
-			var image = texture.TextureData?.Image;
-			if (image != null)
+			var image = texture.TextureExternal ? null : texture.TextureData?.Image;
+			if (image != null || texture.TextureExternal)
 			{
 				var textureName = $"texture_{i:D4}";
 				var textureDir = Path.Combine(embeddedDir, textureName);
@@ -8263,16 +8263,11 @@ public partial class PatchService
 				if (!File.Exists(jsonPath) && !File.Exists(binPath))
 				{
 					Directory.CreateDirectory(textureDir);
-					File.WriteAllBytes(binPath, image.ToSpan(gm2022_5).ToArray());
-					var meta = new Dictionary<string, object>
+					if (image != null)
 					{
-						["index"] = i,
-						["name"] = texture.Name?.Content ?? "",
-						["scaled"] = texture.Scaled,
-						["generatedMips"] = texture.GeneratedMips,
-						["format"] = image.Format.ToString()
-					};
-					File.WriteAllText(jsonPath, JsonSerializer.Serialize(meta, s_jsonOptions), Encoding.UTF8);
+						File.WriteAllBytes(binPath, image.ToSpan(gm2022_5).ToArray());
+					}
+					File.WriteAllText(jsonPath, JsonSerializer.Serialize(ResourceExportService.EmbeddedTextureMeta(texture, i), s_jsonOptions), Encoding.UTF8);
 				}
 			}
 		}

@@ -1004,15 +1004,21 @@ public static partial class ResourceImportService
 			var jsonPath = Path.Combine(texDir, folderName + ".json");
 			var pngPath = Path.Combine(texDir, folderName + ".png");
 			var binPath = Path.Combine(texDir, folderName + ".bin");
-			if (!FExists(jsonPath) || !FExists(binPath) && !FExists(pngPath))
+			if (!FExists(jsonPath))
 			{
-				BatchRun.Item(folderName, ResultKind.Skipped, "Missing json or image file");
+				BatchRun.Item(folderName, ResultKind.Skipped, "Missing json file");
 				continue;
 			}
 			try
 			{
 				using var doc = JsonDocument.Parse(FReadText(jsonPath));
 				var root = doc.RootElement;
+				var external = root.TryGetProperty("external", out var externalElm) && externalElm.ValueKind == JsonValueKind.True;
+				if (!external && !FExists(binPath) && !FExists(pngPath))
+				{
+					BatchRun.Item(folderName, ResultKind.Skipped, "Missing image file");
+					continue;
+				}
 				var folderIndex = ParseTrailingResourceIndex(folderName);
 				var jsonIndex = (root.TryGetProperty("index", out var idxElm) && idxElm.ValueKind == JsonValueKind.Number) ? idxElm.GetInt32() : data.EmbeddedTextures.Count;
 				var index = (folderIndex >= 0) ? folderIndex : jsonIndex;
@@ -1036,6 +1042,25 @@ public static partial class ResourceImportService
 				if (root.TryGetProperty("generatedMips", out var mipsElm))
 				{
 					texture.GeneratedMips = (mipsElm.ValueKind == JsonValueKind.Number) ? mipsElm.GetUInt32() : (mipsElm.GetBoolean() ? 1u : 0u);
+				}
+				if (external)
+				{
+					// The picture stays in the game's texture group file; the page only records where it is.
+					texture.TextureExternal = true;
+					texture.TextureWidth = root.GetProperty("width").GetInt32();
+					texture.TextureHeight = root.GetProperty("height").GetInt32();
+					texture.IndexInGroup = root.GetProperty("indexInGroup").GetInt32();
+					texture.ExternalBlockSize = root.GetProperty("blockSize").GetUInt32();
+					texture.TextureData = null;
+					imported++;
+					BatchRun.Item(folderName);
+					continue;
+				}
+				if (texture.TextureExternal)
+				{
+					// A page that becomes internal needs its own picture object: an external page may share the placeholder.
+					texture.TextureExternal = false;
+					texture.TextureData = new GameMakerEmbeddedTexture.TexData();
 				}
 				var loadedImage = false;
 				if (FExists(binPath))
