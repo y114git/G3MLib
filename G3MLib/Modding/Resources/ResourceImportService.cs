@@ -4178,14 +4178,14 @@ public static partial class ResourceImportService
 				{
 					var tuple = ReadSoundAudioPlacement(metaFile);
 					var (metadataAudioId, _) = tuple;
-					if (metadataAudioId < 0 || tuple.GroupId > 0 && tuple.GroupId >= (data.AudioGroups?.Count ?? 0))
+					if (tuple.GroupId > 0 && tuple.GroupId >= (data.AudioGroups?.Count ?? 0))
 					{
 						skipped++;
-						BatchRun.Item(soundName, ResultKind.Skipped, "Audio is stored outside the main data file");
+						BatchRun.Item(soundName, ResultKind.Failed, $"Audio group {tuple.GroupId} does not exist in the target data file");
 						continue;
 					}
-					// A patch made from an xdelta has no audio for sounds a mod adds to its own group files: point at the entry, as the xdelta does.
-					var inGroupFile = tuple.GroupId > 0;
+					// A patch carries no audio for sounds a mod adds to its own group files or streams from a loose file: point at it, as the mod does.
+					var inGroupFile = tuple.GroupId > 0 || metadataAudioId < 0;
 					var slot = metadataAudioId;
 					byte[]? carriedAudio = null;
 					if (!inGroupFile && AudioSlotOwnedByOtherSound(data, null, slot))

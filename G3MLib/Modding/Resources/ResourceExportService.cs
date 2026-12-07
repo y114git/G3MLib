@@ -1345,6 +1345,7 @@ public static partial class ResourceExportService
 		var dir = EnsureDir(outputDir, "Sounds");
 		var dataDir = Path.GetDirectoryName(dataFilePath) ?? "";
 		using var audioReader = new AudioGroupReader(data, dataFilePath);
+		var missingAudio = new ConcurrentBag<string>();
 		CancellableParallel.ForEach([.. data.Sounds], delegate (GameMakerSound gameMakerSound)
 		{
 			if (gameMakerSound == null || gameMakerSound.Name?.Content == null || filter != null && !filter.Contains(gameMakerSound.Name.Content))
@@ -1370,6 +1371,7 @@ public static partial class ResourceExportService
 				else if (gameMakerSound.GroupID > 0 && gameMakerSound.AudioID >= 0 && data.AudioGroups != null && gameMakerSound.GroupID < data.AudioGroups.Count)
 				{
 					audioWarning = "Audio not found in audio group " + gameMakerSound.GroupID;
+					missingAudio.Add(gameMakerSound.Name.Content);
 				}
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);
 				using var utf8JsonWriter = new Utf8JsonWriter(utf8Json, new JsonWriterOptions
@@ -1403,6 +1405,11 @@ public static partial class ResourceExportService
 				BatchRun.Failed(gameMakerSound.Name.Content, ex2);
 			}
 		});
+		if (!missingAudio.IsEmpty)
+		{
+			var names = missingAudio.Order(StringComparer.Ordinal).ToList();
+			LogService.Warning($"[ExportSounds] {names.Count} sounds point at audio group entries that the audio group files next to the data file do not have, so only their settings are saved: {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}. The game needs the audio group files that come with the mod.");
+		}
 	}
 
 	public static void ExportEmbeddedAudio(GameMakerData data, string outputDir, HashSet<string>? filter = null)
