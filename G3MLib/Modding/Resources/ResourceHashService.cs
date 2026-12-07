@@ -1035,8 +1035,9 @@ public static class ResourceHashService
 					w.WriteNumber("groupID", snd.GroupID);
 					w.WriteNumber("audioLength", snd.AudioLength);
 					var audioHash = GetSoundAudioHash(snd, externalAudioHashes);
-					// The audio slot moves when sounds are added or removed; it only matters when the audio itself cannot be hashed.
-					if (audioHash.Length == 0)
+					// An embedded audio slot moves when sounds are added or removed, so it only matters when the audio cannot be hashed.
+					// An entry of an external group file is what the game plays: a mod that renumbers its group files changes the sound.
+					if (audioHash.Length == 0 || snd.GroupID > 0)
 					{
 						w.WriteNumber("audioID", snd.AudioID);
 					}
