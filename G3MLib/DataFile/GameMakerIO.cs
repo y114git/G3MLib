@@ -350,8 +350,8 @@ public class GameMakerReader : AdaptiveBinaryReader
         }
         catch (Exception e) when (countError is not null && e is not OperationCanceledException)
         {
-            // The read fails later and further away from the damage; the counting pass saw it first.
-            throw new GameMakerSerializationException(countError.Message, countError);
+            // A read that fails after a failed counting pass may fail further away from the damage, which the counting pass saw first.
+            throw new GameMakerSerializationException(e.Message + "\nThe object counting pass failed before: " + countError.Message, e);
         }
         lenReader.ToHere();
         if (!ReadOnlyGEN8 && Position < Length)
