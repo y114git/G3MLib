@@ -4178,15 +4178,17 @@ public static partial class ResourceImportService
 				{
 					var tuple = ReadSoundAudioPlacement(metaFile);
 					var (metadataAudioId, _) = tuple;
-					if (tuple.GroupId > 0 || metadataAudioId < 0)
+					if (metadataAudioId < 0 || tuple.GroupId > 0 && tuple.GroupId >= (data.AudioGroups?.Count ?? 0))
 					{
 						skipped++;
 						BatchRun.Item(soundName, ResultKind.Skipped, "Audio is stored outside the main data file");
 						continue;
 					}
+					// A patch made from an xdelta has no audio for sounds a mod adds to its own group files: point at the entry, as the xdelta does.
+					var inGroupFile = tuple.GroupId > 0;
 					var slot = metadataAudioId;
 					byte[]? carriedAudio = null;
-					if (AudioSlotOwnedByOtherSound(data, null, slot))
+					if (!inGroupFile && AudioSlotOwnedByOtherSound(data, null, slot))
 					{
 						// The patch was made against a file where this slot was free: its audio moves to a new slot.
 						var carried = Path.Combine(Path.GetDirectoryName(inputDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? "", "EmbeddedAudio", $"audio_{slot:D4}", $"audio_{slot:D4}.bin");
@@ -4201,9 +4203,9 @@ public static partial class ResourceImportService
 						Volume = 1f,
 						Pitch = 1f,
 						Preload = true,
-						Flags = GameMakerSound.AudioEntryFlags.Regular | GameMakerSound.AudioEntryFlags.IsEmbedded,
+						Flags = inGroupFile ? GameMakerSound.AudioEntryFlags.Regular : GameMakerSound.AudioEntryFlags.Regular | GameMakerSound.AudioEntryFlags.IsEmbedded,
 						AudioID = slot,
-						AudioFile = EnsureEmbeddedAudioSlot(data, slot)
+						AudioFile = inGroupFile ? null : EnsureEmbeddedAudioSlot(data, slot)
 					};
 					if (carriedAudio != null)
 					{

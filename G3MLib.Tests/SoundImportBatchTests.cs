@@ -88,4 +88,26 @@ public sealed class SoundImportBatchTests : IDisposable
 
         Assert.Equal(Bytes(5, 6), data.Sounds.ByName("snd_lost").AudioFile.Data);
     }
+
+    [Fact]
+    public void NewSoundWithoutAudioKeepsItsPlaceInTheGroupFile()
+    {
+        // A patch made from an xdelta has no audio for sounds the mod added to its own group files.
+        var folder = Path.Combine(_root, "Sounds", "snd_voice");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "snd_voice.json"), "{\"name\": \"snd_voice\", \"file\": \"snd_voice.ogg\", \"type\": \".ogg\", \"groupID\": 1, \"audioID\": 7, \"flags\": 102}");
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+        data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("group1") });
+
+        ResourceImportService.SetPatchFileSystem(null);
+        Assert.True(ResourceImportService.Import("Sounds", data, Path.Combine(_root, "Sounds"), cancellationToken: TestContext.Current.CancellationToken));
+
+        var sound = data.Sounds.ByName("snd_voice");
+        Assert.NotNull(sound);
+        Assert.Equal((1, 7, 102u), (sound.GroupID, sound.AudioID, (uint)sound.Flags));
+        Assert.Same(data.AudioGroups[1], sound.AudioGroup);
+        Assert.Null(sound.AudioFile);
+        Assert.Empty(data.EmbeddedAudio);
+    }
 }
