@@ -34,6 +34,10 @@ public static partial class ResourceExportService
 		}
 	}
 
+	// Audio groups whose file next to the modified data is the original's, such as the copies beside an xdelta output:
+	// an entry the mod renumbered holds another sound's clip there, so only the settings and entry numbers are exported.
+	internal static readonly AsyncLocal<IReadOnlySet<int>?> UnmoddedAudioGroups = new();
+
 	private static readonly JsonSerializerOptions s_jsonOpts = new()
 	{
 		WriteIndented = true,
@@ -115,13 +119,13 @@ public static partial class ResourceExportService
 		return text;
 	}
 
-	public static void ExportSelectiveExceptCode(GameMakerData data, string outputDir, string dataFilePath, Dictionary<string, HashSet<string>> changedNames)
+	public static void ExportSelectiveExceptCode(GameMakerData data, string outputDir, string? dataFilePath, Dictionary<string, HashSet<string>> changedNames)
 	{
 		ExportSelectiveExceptCode(data, outputDir, dataFilePath, changedNames, CancellationToken.None);
 	}
 
 	/// <summary>Cancelling throws <see cref="OperationCanceledException"/> and removes the files this call added to the output folder.</summary>
-	public static void ExportSelectiveExceptCode(GameMakerData data, string outputDir, string dataFilePath, Dictionary<string, HashSet<string>> changedNames, CancellationToken cancellationToken)
+	public static void ExportSelectiveExceptCode(GameMakerData data, string outputDir, string? dataFilePath, Dictionary<string, HashSet<string>> changedNames, CancellationToken cancellationToken)
 	{
 		ModdingCancellation.Run(outputDir, cancellationToken, () =>
 		{
@@ -1375,7 +1379,11 @@ public static partial class ResourceExportService
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				string? audioWarning = null;
-				var audio = audioReader.GetAudio(gameMakerSound, out _);
+				var audio = audioReader.GetAudio(gameMakerSound, out var audioSource);
+				if (audioSource == AudioSource.GroupFile && UnmoddedAudioGroups.Value?.Contains(gameMakerSound.GroupID) == true)
+				{
+					audio = null;
+				}
 				if (audio is { Length: > 0 } audioBytes)
 				{
 					var text3 = gameMakerSound.Type?.Content ?? ".ogg";
@@ -1425,7 +1433,7 @@ public static partial class ResourceExportService
 		if (!missingAudio.IsEmpty)
 		{
 			var names = missingAudio.Order(StringComparer.Ordinal).ToList();
-			LogService.Warning($"[ExportSounds] {names.Count} sounds point at audio group entries that the audio group files next to the data file do not have, so only their settings are saved: {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}. The game needs the audio group files that come with the mod.");
+			LogService.Warning($"[ExportSounds] {names.Count} sounds of external audio groups are saved without their audio, only with their settings and entry numbers: {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}. The game needs the audio group files that come with the mod.");
 		}
 	}
 

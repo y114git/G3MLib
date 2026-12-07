@@ -1155,7 +1155,15 @@ public partial class PatchService
 				ExpandChangedCodeEntriesForTopology(modifiedData, changedNamesPerType);
 				phaseSw.Restart();
 				LogService.Log("[PatchService] Exporting modified resources (selective)...");
-				ResourceExportService.ExportSelectiveExceptCode(modifiedData, modifiedExportDir, modifiedPath, changedNamesPerType, cancellationToken);
+				ResourceExportService.UnmoddedAudioGroups.Value = FindUnmoddedAudioGroups(modifiedData, originalPath, modifiedPath);
+				try
+				{
+					ResourceExportService.ExportSelectiveExceptCode(modifiedData, modifiedExportDir, modifiedPath, changedNamesPerType, cancellationToken);
+				}
+				finally
+				{
+					ResourceExportService.UnmoddedAudioGroups.Value = null;
+				}
 				var changedCodeNames = changedNamesPerType.GetValueOrDefault("CodeEntries") ?? [];
 				var codeExportSw = Stopwatch.StartNew();
 				codeEntriesInMemory = ResourceExportService.ExportCodeEntriesToMemory(modifiedData, changedCodeNames);
@@ -7936,6 +7944,50 @@ public partial class PatchService
 			return true;
 		}
 		return false;
+	}
+
+	private static HashSet<int> FindUnmoddedAudioGroups(GameMakerData modifiedData, string originalPath, string modifiedPath)
+	{
+		var result = new HashSet<int>();
+		var originalDir = Path.GetDirectoryName(Path.GetFullPath(originalPath));
+		var modifiedDir = Path.GetDirectoryName(Path.GetFullPath(modifiedPath));
+		// Files the original and the modified data share are the mod's own files.
+		if (modifiedData.AudioGroups == null || originalDir == null || modifiedDir == null || string.Equals(originalDir, modifiedDir, StringComparison.OrdinalIgnoreCase))
+		{
+			return result;
+		}
+		for (var groupId = 1; groupId < modifiedData.AudioGroups.Count; groupId++)
+		{
+			var originalGroup = ResourceAssetUtil.ResolveAudioGroupPath(modifiedData, originalDir, groupId);
+			var modifiedGroup = ResourceAssetUtil.ResolveAudioGroupPath(modifiedData, modifiedDir, groupId);
+			if (originalGroup != null && modifiedGroup != null && File.Exists(originalGroup) && File.Exists(modifiedGroup) && FilesEqual(originalGroup, modifiedGroup))
+			{
+				result.Add(groupId);
+			}
+		}
+		return result;
+	}
+
+	private static bool FilesEqual(string first, string second)
+	{
+		using var a = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+		using var b = new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+		if (a.Length != b.Length)
+		{
+			return false;
+		}
+		var bufferA = new byte[1 << 20];
+		var bufferB = new byte[1 << 20];
+		int read;
+		while ((read = a.ReadAtLeast(bufferA, bufferA.Length, throwOnEndOfStream: false)) > 0)
+		{
+			b.ReadExactly(bufferB, 0, read);
+			if (!bufferA.AsSpan(0, read).SequenceEqual(bufferB.AsSpan(0, read)))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static bool AddsResources(Dictionary<string, Dictionary<string, string>> originalHashes, Dictionary<string, Dictionary<string, string>> modifiedHashes)

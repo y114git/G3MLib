@@ -149,8 +149,10 @@ public sealed class ExternalAudioGroupPatchTests
     }
 
     // The mod's own group file holds its new clip in front, so every existing clip moved one entry down.
-    [Fact]
-    public async Task SoundsWhoseClipsTheModRenumberedInItsGroupFilePointAtTheNewEntries()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SoundsWhoseClipsTheModRenumberedInItsGroupFilePointAtTheNewEntries(bool modDataBesideOriginalGroupCopy)
     {
         var root = Directory.CreateTempSubdirectory("g3mlib-extaudio-").FullName;
         try
@@ -168,7 +170,14 @@ public sealed class ExternalAudioGroupPatchTests
             var mod = Path.Combine(root, "mod");
             var game = Path.Combine(root, "game");
             Group(orig, a, b);
-            Group(mod, x, a, b);
+            // A patch made from an xdelta reads the mod's data next to a copy of the original group file.
+            if (modDataBesideOriginalGroupCopy)
+            {
+                Directory.CreateDirectory(mod);
+                File.Copy(Path.Combine(orig, "audiogroup1.dat"), Path.Combine(mod, "audiogroup1.dat"));
+            }
+            else
+                Group(mod, x, a, b);
             Group(game, x, a, b);
 
             var original = Path.Combine(orig, "data.win");
@@ -191,8 +200,11 @@ public sealed class ExternalAudioGroupPatchTests
 
             var patch = Path.Combine(root, "voices.g3mpatch");
             Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
-            var output = Path.Combine(game, "data.win");
-            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            // G3M applies in the game folder, where the mod's group file already replaced the original one.
+            var installed = Path.Combine(game, "data.win");
+            File.Copy(original, installed);
+            var output = Path.Combine(game, "patched.win");
+            var result = await PatchService.ApplyPatchAsync(installed, patch, output, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(result.Success, result.Error);
 
             using var applied = Read(output);
