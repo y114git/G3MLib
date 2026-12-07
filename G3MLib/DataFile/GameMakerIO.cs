@@ -343,7 +343,16 @@ public class GameMakerReader : AdaptiveBinaryReader
         // Read all of the main data
         Position = startPos;
         var lenReader = EnsureLengthFromHere(data.FORM.Length);
-        data.FORM.UnserializeChunk(this);
+        var countError = countUnserializeExc;
+        try
+        {
+            data.FORM.UnserializeChunk(this);
+        }
+        catch (Exception e) when (countError is not null && e is not OperationCanceledException)
+        {
+            // The read fails later and further away from the damage; the counting pass saw it first.
+            throw new GameMakerSerializationException(countError.Message, countError);
+        }
         lenReader.ToHere();
         if (!ReadOnlyGEN8 && Position < Length)
             data.FORM.TrailingBytes = ReadBytes((int)(Length - Position));
