@@ -5825,6 +5825,7 @@ public static partial class ResourceImportService
 
 	private static void ImportRoomAssetsLayer(GameMakerData data, RoomImportLookup lookup, JsonElement lElm, GameMakerRoom.Layer layer)
 	{
+		// Every list the writer emits for this version must exist: a null one is written as a zero pointer the reader cannot follow.
 		var assetsData = new GameMakerRoom.Layer.LayerAssetsData
 		{
 			LegacyTiles = [],
@@ -5833,6 +5834,18 @@ public static partial class ResourceImportService
 		if (data.IsVersionAtLeast(2u, 3u))
 		{
 			assetsData.Sequences = [];
+			if (!data.IsVersionAtLeast(2u, 3u, 2u))
+			{
+				assetsData.NineSlices = [];
+			}
+			if (data.IsNonLTSVersionAtLeast(2023u, 2u))
+			{
+				assetsData.ParticleSystems = [];
+			}
+			if (data.IsVersionAtLeast(2024u, 6u))
+			{
+				assetsData.TextItems = [];
+			}
 		}
 		if (lElm.TryGetProperty("assetsData", out var adElm) && adElm.ValueKind == JsonValueKind.Object)
 		{
@@ -6001,9 +6014,9 @@ public static partial class ResourceImportService
 		if (previous.Data is GameMakerRoom.Layer.LayerAssetsData oldAssets && layer.Data is GameMakerRoom.Layer.LayerAssetsData newAssets)
 		{
 			newAssets.Sequences = oldAssets.Sequences ?? newAssets.Sequences;
-			newAssets.NineSlices = oldAssets.NineSlices;
-			newAssets.ParticleSystems = oldAssets.ParticleSystems;
-			newAssets.TextItems = oldAssets.TextItems;
+			newAssets.NineSlices = oldAssets.NineSlices ?? newAssets.NineSlices;
+			newAssets.ParticleSystems = oldAssets.ParticleSystems ?? newAssets.ParticleSystems;
+			newAssets.TextItems = oldAssets.TextItems ?? newAssets.TextItems;
 		}
 		else if (previous.Data is GameMakerRoom.Layer.LayerEffectData && layer.Data is GameMakerRoom.Layer.LayerEffectData)
 		{
