@@ -27,6 +27,10 @@ public static partial class ResourceImportService
 
 		public Dictionary<string, GameMakerSequence> Sequences { get; } = new Dictionary<string, GameMakerSequence>(StringComparer.Ordinal);
 
+		public Dictionary<string, GameMakerParticleSystem> ParticleSystems { get; } = new Dictionary<string, GameMakerParticleSystem>(StringComparer.Ordinal);
+
+		public Dictionary<string, GameMakerFont> Fonts { get; } = new Dictionary<string, GameMakerFont>(StringComparer.Ordinal);
+
 		public Dictionary<string, GameMakerString> Strings { get; } = new Dictionary<string, GameMakerString>(StringComparer.Ordinal);
 
 		public static RoomImportLookup Build(GameMakerData data)
@@ -81,6 +85,26 @@ public static partial class ResourceImportService
 					if (sequence != null && sequence.Name?.Content != null)
 					{
 						lookup.Sequences.TryAdd(sequence.Name.Content, sequence);
+					}
+				}
+			}
+			if (data.ParticleSystems != null)
+			{
+				foreach (var particleSystem in data.ParticleSystems)
+				{
+					if (particleSystem != null && particleSystem.Name?.Content != null)
+					{
+						lookup.ParticleSystems.TryAdd(particleSystem.Name.Content, particleSystem);
+					}
+				}
+			}
+			if (data.Fonts != null)
+			{
+				foreach (var font in data.Fonts)
+				{
+					if (font != null && font.Name?.Content != null)
+					{
+						lookup.Fonts.TryAdd(font.Name.Content, font);
 					}
 				}
 			}
@@ -5652,13 +5676,13 @@ public static partial class ResourceImportService
 							break;
 						}
 					case 6:
-						layer.Data = new GameMakerRoom.Layer.LayerEffectData();
+						ImportRoomEffectLayer(data, lookup, lElm, layer);
 						break;
 				}
 				var previous = previousLayers.FirstOrDefault(l => l.LayerId == layer.LayerId && l.LayerType == layer.LayerType);
 				if (previous != null)
 				{
-					CarryOverLayerData(previous, layer);
+					CarryOverLayerData(previous, layer, lElm);
 				}
 				room.Layers.Add(layer);
 			}
@@ -5709,7 +5733,57 @@ public static partial class ResourceImportService
 			{
 				layer.EffectType = MakeRoomString(data, lookup, etElm.GetString());
 			}
+			if (lElm.TryGetProperty("effectProperties", out var epElm) && epElm.ValueKind == JsonValueKind.Array)
+			{
+				layer.EffectProperties = ReadRoomEffectProperties(data, lookup, epElm);
+			}
 		}
+	}
+
+	private static GameMakerSimpleList<GameMakerRoom.EffectProperty> ReadRoomEffectProperties(GameMakerData data, RoomImportLookup lookup, JsonElement arrayElm)
+	{
+		var properties = new GameMakerSimpleList<GameMakerRoom.EffectProperty>();
+		foreach (var pElm in arrayElm.EnumerateArray())
+		{
+			var prop = new GameMakerRoom.EffectProperty
+			{
+				Name = ReadRoomStringOrNull(data, lookup, pElm, "name"),
+				Value = ReadRoomStringOrNull(data, lookup, pElm, "value")
+			};
+			if (pElm.TryGetProperty("kind", out var kElm) && kElm.ValueKind == JsonValueKind.Number)
+			{
+				prop.Kind = (GameMakerRoom.EffectProperty.PropertyType)kElm.GetInt32();
+			}
+			properties.Add(prop);
+		}
+		return properties;
+	}
+
+	private static GameMakerString? ReadRoomStringOrNull(GameMakerData data, RoomImportLookup lookup, JsonElement elm, string propertyName)
+	{
+		return elm.TryGetProperty(propertyName, out var sElm) && sElm.ValueKind == JsonValueKind.String
+			? MakeRoomString(data, lookup, sElm.GetString())
+			: null;
+	}
+
+	private static void ImportRoomEffectLayer(GameMakerData data, RoomImportLookup lookup, JsonElement lElm, GameMakerRoom.Layer layer)
+	{
+		// 2022.1+ keeps the effect on the layer itself and the reader mirrors it into the layer data.
+		if (data.IsVersionAtLeast(2022u, 1u))
+		{
+			layer.Data = new GameMakerRoom.Layer.LayerEffectData { EffectType = layer.EffectType, Properties = layer.EffectProperties };
+			return;
+		}
+		var effectData = new GameMakerRoom.Layer.LayerEffectData { Properties = [] };
+		if (lElm.TryGetProperty("effectData", out var edElm) && edElm.ValueKind == JsonValueKind.Object)
+		{
+			effectData.EffectType = ReadRoomStringOrNull(data, lookup, edElm, "effectType");
+			if (edElm.TryGetProperty("properties", out var pElm) && pElm.ValueKind == JsonValueKind.Array)
+			{
+				effectData.Properties = ReadRoomEffectProperties(data, lookup, pElm);
+			}
+		}
+		layer.Data = effectData;
 	}
 
 	private static void ImportRoomInstancesLayer(JsonElement lElm, GameMakerRoom.Layer layer, Dictionary<uint, GameMakerRoom.GameObject> roomGameObjectsByInstanceId)
@@ -5851,8 +5925,142 @@ public static partial class ResourceImportService
 		{
 			ReadRoomAssetLegacyTiles(data, lookup, adElm, assetsData);
 			ReadRoomAssetSprites(data, lookup, adElm, assetsData);
+			ReadRoomAssetSequences(data, lookup, adElm, assetsData);
+			if (assetsData.NineSlices != null && adElm.TryGetProperty("nineSlices", out var nsElm) && nsElm.ValueKind == JsonValueKind.Array)
+			{
+				foreach (var sElm in nsElm.EnumerateArray())
+				{
+					assetsData.NineSlices.Add(ReadRoomSpriteInstance(data, lookup, sElm));
+				}
+			}
+			ReadRoomAssetParticleSystems(data, lookup, adElm, assetsData);
+			ReadRoomAssetTextItems(data, lookup, adElm, assetsData);
 		}
 		layer.Data = assetsData;
+	}
+
+	private static void ReadRoomAssetSequences(GameMakerData data, RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
+	{
+		if (assetsData.Sequences == null || !adElm.TryGetProperty("sequences", out var seqElm) || seqElm.ValueKind != JsonValueKind.Array)
+		{
+			return;
+		}
+		foreach (var sElm in seqElm.EnumerateArray())
+		{
+			var si = new GameMakerRoom.SequenceInstance
+			{
+				Name = ReadRoomStringOrNull(data, lookup, sElm, "name"),
+				X = ReadRoomInt(sElm, "x"),
+				Y = ReadRoomInt(sElm, "y"),
+				ScaleX = ReadRoomFloat(sElm, "scaleX"),
+				ScaleY = ReadRoomFloat(sElm, "scaleY"),
+				AnimationSpeed = ReadRoomFloat(sElm, "animationSpeed"),
+				FrameIndex = ReadRoomFloat(sElm, "frameIndex"),
+				Rotation = ReadRoomFloat(sElm, "rotation")
+			};
+			if (sElm.TryGetProperty("sequence", out var rElm) && rElm.ValueKind == JsonValueKind.String && lookup.Sequences.TryGetValue(rElm.GetString() ?? "", out var seq))
+			{
+				si.Sequence = seq;
+			}
+			if (sElm.TryGetProperty("color", out var cElm) && TryGetUInt32(cElm, out var color))
+			{
+				si.Color = color;
+			}
+			if (sElm.TryGetProperty("animationSpeedType", out var astElm) && TryGetUInt32(astElm, out var speedType))
+			{
+				si.AnimationSpeedType = (AnimationSpeedType)speedType;
+			}
+			assetsData.Sequences.Add(si);
+		}
+	}
+
+	private static void ReadRoomAssetParticleSystems(GameMakerData data, RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
+	{
+		if (assetsData.ParticleSystems == null || !adElm.TryGetProperty("particleSystems", out var psElm) || psElm.ValueKind != JsonValueKind.Array)
+		{
+			return;
+		}
+		foreach (var pElm in psElm.EnumerateArray())
+		{
+			var pi = new GameMakerRoom.ParticleSystemInstance
+			{
+				Name = ReadRoomStringOrNull(data, lookup, pElm, "name"),
+				X = ReadRoomInt(pElm, "x"),
+				Y = ReadRoomInt(pElm, "y"),
+				ScaleX = ReadRoomFloat(pElm, "scaleX"),
+				ScaleY = ReadRoomFloat(pElm, "scaleY"),
+				Rotation = ReadRoomFloat(pElm, "rotation")
+			};
+			if (data.IsVersionAtLeast(2024u, 14u) && pElm.TryGetProperty("instanceID", out _))
+			{
+				pi.InstanceID = ReadRoomInt(pElm, "instanceID");
+				// The reader tracks the highest id the same way, the runtime keeps no other record of it.
+				data.LastParticleSystemInstanceID = Math.Max(data.LastParticleSystemInstanceID, pi.InstanceID);
+			}
+			if (pElm.TryGetProperty("particleSystem", out var rElm) && rElm.ValueKind == JsonValueKind.String && lookup.ParticleSystems.TryGetValue(rElm.GetString() ?? "", out var ps))
+			{
+				pi.ParticleSystem = ps;
+			}
+			if (pElm.TryGetProperty("color", out var cElm) && TryGetUInt32(cElm, out var color))
+			{
+				pi.Color = color;
+			}
+			assetsData.ParticleSystems.Add(pi);
+		}
+	}
+
+	private static void ReadRoomAssetTextItems(GameMakerData data, RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
+	{
+		if (assetsData.TextItems == null || !adElm.TryGetProperty("textItems", out var tiElm) || tiElm.ValueKind != JsonValueKind.Array)
+		{
+			return;
+		}
+		foreach (var tElm in tiElm.EnumerateArray())
+		{
+			var ti = new GameMakerRoom.TextItemInstance
+			{
+				Name = ReadRoomStringOrNull(data, lookup, tElm, "name"),
+				X = ReadRoomInt(tElm, "x"),
+				Y = ReadRoomInt(tElm, "y"),
+				ScaleX = ReadRoomFloat(tElm, "scaleX"),
+				ScaleY = ReadRoomFloat(tElm, "scaleY"),
+				Rotation = ReadRoomFloat(tElm, "rotation"),
+				OriginX = ReadRoomFloat(tElm, "originX"),
+				OriginY = ReadRoomFloat(tElm, "originY"),
+				Text = ReadRoomStringOrNull(data, lookup, tElm, "text"),
+				Alignment = ReadRoomInt(tElm, "alignment"),
+				CharSpacing = ReadRoomFloat(tElm, "charSpacing"),
+				LineSpacing = ReadRoomFloat(tElm, "lineSpacing"),
+				FrameWidth = ReadRoomFloat(tElm, "frameWidth"),
+				FrameHeight = ReadRoomFloat(tElm, "frameHeight"),
+				ParagraphSpacing = ReadRoomFloat(tElm, "paragraphSpacing"),
+				WrapMode = (GameMakerSequence.TextKeyframes.WrapMode)ReadRoomInt(tElm, "wrapMode"),
+				Origin = (GameMakerSequence.TextKeyframes.Origin)ReadRoomInt(tElm, "origin")
+			};
+			if (tElm.TryGetProperty("font", out var fElm) && fElm.ValueKind == JsonValueKind.String && lookup.Fonts.TryGetValue(fElm.GetString() ?? "", out var font))
+			{
+				ti.Font = font;
+			}
+			if (tElm.TryGetProperty("color", out var cElm) && TryGetUInt32(cElm, out var color))
+			{
+				ti.Color = color;
+			}
+			if (tElm.TryGetProperty("wrap", out var wElm) && (wElm.ValueKind == JsonValueKind.True || wElm.ValueKind == JsonValueKind.False))
+			{
+				ti.Wrap = wElm.GetBoolean();
+			}
+			assetsData.TextItems.Add(ti);
+		}
+	}
+
+	private static int ReadRoomInt(JsonElement elm, string propertyName)
+	{
+		return elm.TryGetProperty(propertyName, out var nElm) && nElm.ValueKind == JsonValueKind.Number && nElm.TryGetInt32(out var value) ? value : 0;
+	}
+
+	private static float ReadRoomFloat(JsonElement elm, string propertyName)
+	{
+		return elm.TryGetProperty(propertyName, out var nElm) && nElm.ValueKind == JsonValueKind.Number ? (float)nElm.GetDouble() : 0f;
 	}
 
 	private static void ReadRoomAssetLegacyTiles(GameMakerData data, RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
@@ -5948,77 +6156,87 @@ public static partial class ResourceImportService
 		{
 			foreach (var sElm in sprElm.EnumerateArray())
 			{
-				var si = new GameMakerRoom.SpriteInstance();
-				if (sElm.TryGetProperty("name", out var nElm) && nElm.ValueKind == JsonValueKind.String)
-				{
-					si.Name = MakeRoomString(data, lookup, nElm.GetString());
-				}
-				if (sElm.TryGetProperty("sprite", out var srElm) && srElm.ValueKind == JsonValueKind.String)
-				{
-					var sn3 = srElm.GetString() ?? "";
-					if (sn3.Length > 0 && lookup.Sprites.TryGetValue(sn3, out var spr3))
-					{
-						si.Sprite = spr3;
-					}
-				}
-				if (sElm.TryGetProperty("x", out var xElm5) && xElm5.ValueKind == JsonValueKind.Number)
-				{
-					si.X = xElm5.GetInt32();
-				}
-				if (sElm.TryGetProperty("y", out var yElm5) && yElm5.ValueKind == JsonValueKind.Number)
-				{
-					si.Y = yElm5.GetInt32();
-				}
-				if (sElm.TryGetProperty("scaleX", out var sxElm6) && sxElm6.ValueKind == JsonValueKind.Number)
-				{
-					si.ScaleX = (float)sxElm6.GetDouble();
-				}
-				if (sElm.TryGetProperty("scaleY", out var syElm6) && syElm6.ValueKind == JsonValueKind.Number)
-				{
-					si.ScaleY = (float)syElm6.GetDouble();
-				}
-				if (sElm.TryGetProperty("color", out var colElm4) && TryGetUInt32(colElm4, out var spriteColor))
-				{
-					si.Color = spriteColor;
-				}
-				if (sElm.TryGetProperty("animationSpeed", out var asElm) && asElm.ValueKind == JsonValueKind.Number)
-				{
-					si.AnimationSpeed = (float)asElm.GetDouble();
-				}
-				if (sElm.TryGetProperty("animationSpeedType", out var astElm) && astElm.ValueKind == JsonValueKind.Number)
-				{
-					si.AnimationSpeedType = (AnimationSpeedType)(uint)astElm.GetInt64();
-				}
-				if (sElm.TryGetProperty("frameIndex", out var fiElm) && fiElm.ValueKind == JsonValueKind.Number)
-				{
-					si.FrameIndex = (float)fiElm.GetDouble();
-				}
-				if (sElm.TryGetProperty("rotation", out var rotElm2) && rotElm2.ValueKind == JsonValueKind.Number)
-				{
-					si.Rotation = (float)rotElm2.GetDouble();
-				}
-				assetsData.Sprites.Add(si);
+				assetsData.Sprites.Add(ReadRoomSpriteInstance(data, lookup, sElm));
 			}
 		}
 	}
 
-	// The room JSON has no place for effect properties, sequence, particle system and text item instances, or an
-	// empty-versus-missing effect type, so an edited room keeps them from the layer it replaces.
-	private static void CarryOverLayerData(GameMakerRoom.Layer previous, GameMakerRoom.Layer layer)
+	private static GameMakerRoom.SpriteInstance ReadRoomSpriteInstance(GameMakerData data, RoomImportLookup lookup, JsonElement sElm)
 	{
-		if ((previous.EffectType?.Content ?? "") == (layer.EffectType?.Content ?? ""))
+		var si = new GameMakerRoom.SpriteInstance();
+		if (sElm.TryGetProperty("name", out var nElm) && nElm.ValueKind == JsonValueKind.String)
+		{
+			si.Name = MakeRoomString(data, lookup, nElm.GetString());
+		}
+		if (sElm.TryGetProperty("sprite", out var srElm) && srElm.ValueKind == JsonValueKind.String)
+		{
+			var sn3 = srElm.GetString() ?? "";
+			if (sn3.Length > 0 && lookup.Sprites.TryGetValue(sn3, out var spr3))
+			{
+				si.Sprite = spr3;
+			}
+		}
+		if (sElm.TryGetProperty("x", out var xElm5) && xElm5.ValueKind == JsonValueKind.Number)
+		{
+			si.X = xElm5.GetInt32();
+		}
+		if (sElm.TryGetProperty("y", out var yElm5) && yElm5.ValueKind == JsonValueKind.Number)
+		{
+			si.Y = yElm5.GetInt32();
+		}
+		if (sElm.TryGetProperty("scaleX", out var sxElm6) && sxElm6.ValueKind == JsonValueKind.Number)
+		{
+			si.ScaleX = (float)sxElm6.GetDouble();
+		}
+		if (sElm.TryGetProperty("scaleY", out var syElm6) && syElm6.ValueKind == JsonValueKind.Number)
+		{
+			si.ScaleY = (float)syElm6.GetDouble();
+		}
+		if (sElm.TryGetProperty("color", out var colElm4) && TryGetUInt32(colElm4, out var spriteColor))
+		{
+			si.Color = spriteColor;
+		}
+		if (sElm.TryGetProperty("animationSpeed", out var asElm) && asElm.ValueKind == JsonValueKind.Number)
+		{
+			si.AnimationSpeed = (float)asElm.GetDouble();
+		}
+		if (sElm.TryGetProperty("animationSpeedType", out var astElm) && astElm.ValueKind == JsonValueKind.Number)
+		{
+			si.AnimationSpeedType = (AnimationSpeedType)(uint)astElm.GetInt64();
+		}
+		if (sElm.TryGetProperty("frameIndex", out var fiElm) && fiElm.ValueKind == JsonValueKind.Number)
+		{
+			si.FrameIndex = (float)fiElm.GetDouble();
+		}
+		if (sElm.TryGetProperty("rotation", out var rotElm2) && rotElm2.ValueKind == JsonValueKind.Number)
+		{
+			si.Rotation = (float)rotElm2.GetDouble();
+		}
+		return si;
+	}
+
+	// Room JSON from older patches has no place for effect properties, sequence, nine slice, particle system and text item
+	// instances, or an empty-versus-missing effect type, so an edited room keeps whatever its JSON lacks from the layer it replaces.
+	private static void CarryOverLayerData(GameMakerRoom.Layer previous, GameMakerRoom.Layer layer, JsonElement lElm)
+	{
+		if (!lElm.TryGetProperty("effectProperties", out _) && (previous.EffectType?.Content ?? "") == (layer.EffectType?.Content ?? ""))
 		{
 			layer.EffectType = previous.EffectType;
 			layer.EffectProperties = previous.EffectProperties;
 		}
 		if (previous.Data is GameMakerRoom.Layer.LayerAssetsData oldAssets && layer.Data is GameMakerRoom.Layer.LayerAssetsData newAssets)
 		{
-			newAssets.Sequences = oldAssets.Sequences ?? newAssets.Sequences;
-			newAssets.NineSlices = oldAssets.NineSlices ?? newAssets.NineSlices;
-			newAssets.ParticleSystems = oldAssets.ParticleSystems ?? newAssets.ParticleSystems;
-			newAssets.TextItems = oldAssets.TextItems ?? newAssets.TextItems;
+			var hasAssets = lElm.TryGetProperty("assetsData", out var adElm) && adElm.ValueKind == JsonValueKind.Object;
+			if (!hasAssets || !adElm.TryGetProperty("sequences", out _))
+				newAssets.Sequences = oldAssets.Sequences ?? newAssets.Sequences;
+			if (!hasAssets || !adElm.TryGetProperty("nineSlices", out _))
+				newAssets.NineSlices = oldAssets.NineSlices ?? newAssets.NineSlices;
+			if (!hasAssets || !adElm.TryGetProperty("particleSystems", out _))
+				newAssets.ParticleSystems = oldAssets.ParticleSystems ?? newAssets.ParticleSystems;
+			if (!hasAssets || !adElm.TryGetProperty("textItems", out _))
+				newAssets.TextItems = oldAssets.TextItems ?? newAssets.TextItems;
 		}
-		else if (previous.Data is GameMakerRoom.Layer.LayerEffectData && layer.Data is GameMakerRoom.Layer.LayerEffectData)
+		else if (previous.Data is GameMakerRoom.Layer.LayerEffectData && layer.Data is GameMakerRoom.Layer.LayerEffectData && !lElm.TryGetProperty("effectData", out _) && !lElm.TryGetProperty("effectProperties", out _))
 		{
 			layer.Data = previous.Data;
 		}

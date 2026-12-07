@@ -2264,6 +2264,11 @@ public static partial class ResourceExportService
 		{
 			Indented = true
 		});
+		WriteRoomJson(data, room, w);
+	}
+
+	internal static void WriteRoomJson(GameMakerData data, GameMakerRoom room, Utf8JsonWriter w)
+	{
 		w.WriteStartObject();
 		w.WriteString("name", room.Name?.Content ?? string.Empty);
 		w.WriteString("caption", room.Caption?.Content ?? "");
@@ -2450,7 +2455,21 @@ public static partial class ResourceExportService
 		if (data.IsVersionAtLeast(2022u, 1u))
 		{
 			w.WriteBoolean("effectEnabled", layer.EffectEnabled);
-			w.WriteString("effectType", layer.EffectType?.Content ?? "");
+			WriteNullableString(w, "effectType", layer.EffectType);
+			if (layer.EffectProperties != null)
+			{
+				WriteEffectProperties(w, "effectProperties", layer.EffectProperties);
+			}
+		}
+		else if (layer.LayerType == GameMakerRoom.LayerType.Effect && layer.EffectData != null)
+		{
+			w.WriteStartObject("effectData");
+			WriteNullableString(w, "effectType", layer.EffectData.EffectType);
+			if (layer.EffectData.Properties != null)
+			{
+				WriteEffectProperties(w, "properties", layer.EffectData.Properties);
+			}
+			w.WriteEndObject();
 		}
 		if (layer.LayerType == GameMakerRoom.LayerType.Instances && layer.InstancesData != null)
 		{
@@ -2474,9 +2493,35 @@ public static partial class ResourceExportService
 		}
 		else if (layer.LayerType == GameMakerRoom.LayerType.Assets && layer.AssetsData != null)
 		{
-			WriteLayerAssetsData(w, layer);
+			WriteLayerAssetsData(data, w, layer);
 		}
 		w.WriteEndObject();
+	}
+
+	private static void WriteNullableString(Utf8JsonWriter w, string propertyName, GameMakerString? value)
+	{
+		if (value?.Content == null)
+		{
+			w.WriteNull(propertyName);
+		}
+		else
+		{
+			w.WriteString(propertyName, value.Content);
+		}
+	}
+
+	private static void WriteEffectProperties(Utf8JsonWriter w, string propertyName, IEnumerable<GameMakerRoom.EffectProperty> properties)
+	{
+		w.WriteStartArray(propertyName);
+		foreach (var prop in properties)
+		{
+			w.WriteStartObject();
+			w.WriteNumber("kind", (int)prop.Kind);
+			WriteNullableString(w, "name", prop.Name);
+			WriteNullableString(w, "value", prop.Value);
+			w.WriteEndObject();
+		}
+		w.WriteEndArray();
 	}
 
 	private static void WriteLayerTilesData(Utf8JsonWriter w, GameMakerRoom.Layer layer)
@@ -2522,7 +2567,7 @@ public static partial class ResourceExportService
 		w.WriteEndObject();
 	}
 
-	private static void WriteLayerAssetsData(Utf8JsonWriter w, GameMakerRoom.Layer layer)
+	private static void WriteLayerAssetsData(GameMakerData data, Utf8JsonWriter w, GameMakerRoom.Layer layer)
 	{
 		var ad = layer.AssetsData;
 		w.WriteStartObject("assetsData");
@@ -2562,22 +2607,128 @@ public static partial class ResourceExportService
 		{
 			foreach (var spr in ad.Sprites)
 			{
-				w.WriteStartObject();
-				w.WriteString("name", spr.Name?.Content ?? "");
-				w.WriteString("sprite", spr.Sprite?.Name?.Content ?? "");
-				w.WriteNumber("x", spr.X);
-				w.WriteNumber("y", spr.Y);
-				w.WriteNumber("scaleX", spr.ScaleX);
-				w.WriteNumber("scaleY", spr.ScaleY);
-				w.WriteNumber("color", spr.Color);
-				w.WriteNumber("animationSpeed", spr.AnimationSpeed);
-				w.WriteNumber("animationSpeedType", (int)spr.AnimationSpeedType);
-				w.WriteNumber("frameIndex", spr.FrameIndex);
-				w.WriteNumber("rotation", spr.Rotation);
-				w.WriteEndObject();
+				WriteSpriteInstance(w, spr);
 			}
 		}
 		w.WriteEndArray();
+		// The lists below are absent in versions without them; import tells an old patch from a new one by their keys.
+		WriteAssetSequencesAndNineSlices(w, ad);
+		WriteAssetParticleSystems(data, w, ad);
+		WriteAssetTextItems(data, w, ad);
+		w.WriteEndObject();
+	}
+
+	private static void WriteAssetSequencesAndNineSlices(Utf8JsonWriter w, GameMakerRoom.Layer.LayerAssetsData ad)
+	{
+		if (ad.Sequences != null)
+		{
+			w.WriteStartArray("sequences");
+			foreach (var seq in ad.Sequences)
+			{
+				w.WriteStartObject();
+				WriteNullableString(w, "name", seq.Name);
+				w.WriteString("sequence", seq.Sequence?.Name?.Content ?? "");
+				w.WriteNumber("x", seq.X);
+				w.WriteNumber("y", seq.Y);
+				w.WriteNumber("scaleX", seq.ScaleX);
+				w.WriteNumber("scaleY", seq.ScaleY);
+				w.WriteNumber("color", seq.Color);
+				w.WriteNumber("animationSpeed", seq.AnimationSpeed);
+				w.WriteNumber("animationSpeedType", (int)seq.AnimationSpeedType);
+				w.WriteNumber("frameIndex", seq.FrameIndex);
+				w.WriteNumber("rotation", seq.Rotation);
+				w.WriteEndObject();
+			}
+			w.WriteEndArray();
+		}
+		if (ad.NineSlices != null)
+		{
+			w.WriteStartArray("nineSlices");
+			foreach (var spr in ad.NineSlices)
+			{
+				WriteSpriteInstance(w, spr);
+			}
+			w.WriteEndArray();
+		}
+	}
+
+	private static void WriteAssetParticleSystems(GameMakerData data, Utf8JsonWriter w, GameMakerRoom.Layer.LayerAssetsData ad)
+	{
+		if (ad.ParticleSystems != null)
+		{
+			w.WriteStartArray("particleSystems");
+			foreach (var ps in ad.ParticleSystems)
+			{
+				w.WriteStartObject();
+				WriteNullableString(w, "name", ps.Name);
+				if (data.IsVersionAtLeast(2024u, 14u))
+				{
+					w.WriteNumber("instanceID", ps.InstanceID);
+				}
+				w.WriteString("particleSystem", ps.ParticleSystem?.Name?.Content ?? "");
+				w.WriteNumber("x", ps.X);
+				w.WriteNumber("y", ps.Y);
+				w.WriteNumber("scaleX", ps.ScaleX);
+				w.WriteNumber("scaleY", ps.ScaleY);
+				w.WriteNumber("color", ps.Color);
+				w.WriteNumber("rotation", ps.Rotation);
+				w.WriteEndObject();
+			}
+			w.WriteEndArray();
+		}
+	}
+
+	private static void WriteAssetTextItems(GameMakerData data, Utf8JsonWriter w, GameMakerRoom.Layer.LayerAssetsData ad)
+	{
+		if (ad.TextItems != null)
+		{
+			w.WriteStartArray("textItems");
+			foreach (var ti in ad.TextItems)
+			{
+				w.WriteStartObject();
+				WriteNullableString(w, "name", ti.Name);
+				w.WriteNumber("x", ti.X);
+				w.WriteNumber("y", ti.Y);
+				w.WriteString("font", ti.Font?.Name?.Content ?? "");
+				w.WriteNumber("scaleX", ti.ScaleX);
+				w.WriteNumber("scaleY", ti.ScaleY);
+				w.WriteNumber("rotation", ti.Rotation);
+				w.WriteNumber("color", ti.Color);
+				w.WriteNumber("originX", ti.OriginX);
+				w.WriteNumber("originY", ti.OriginY);
+				WriteNullableString(w, "text", ti.Text);
+				w.WriteNumber("alignment", ti.Alignment);
+				w.WriteNumber("charSpacing", ti.CharSpacing);
+				w.WriteNumber("lineSpacing", ti.LineSpacing);
+				w.WriteNumber("frameWidth", ti.FrameWidth);
+				w.WriteNumber("frameHeight", ti.FrameHeight);
+				w.WriteBoolean("wrap", ti.Wrap);
+				if (data.IsVersionAtLeast(2024u, 14u))
+				{
+					w.WriteNumber("paragraphSpacing", ti.ParagraphSpacing);
+					w.WriteNumber("wrapMode", (int)ti.WrapMode);
+					w.WriteNumber("origin", (int)ti.Origin);
+				}
+				w.WriteEndObject();
+			}
+			w.WriteEndArray();
+		}
+	}
+
+	private static void WriteSpriteInstance(Utf8JsonWriter w, GameMakerRoom.SpriteInstance spr)
+	{
+		w.WriteStartObject();
+		w.WriteString("name", spr.Name?.Content ?? "");
+		w.WriteString("sprite", spr.Sprite?.Name?.Content ?? "");
+		w.WriteNumber("x", spr.X);
+		w.WriteNumber("y", spr.Y);
+		w.WriteNumber("scaleX", spr.ScaleX);
+		w.WriteNumber("scaleY", spr.ScaleY);
+		w.WriteNumber("color", spr.Color);
+		w.WriteNumber("animationSpeed", spr.AnimationSpeed);
+		w.WriteNumber("animationSpeedType", (int)spr.AnimationSpeedType);
+		w.WriteNumber("frameIndex", spr.FrameIndex);
+		w.WriteNumber("rotation", spr.Rotation);
 		w.WriteEndObject();
 	}
 

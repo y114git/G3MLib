@@ -1,9 +1,12 @@
 using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
+using G3MLib.Modding.Merging;
 using G3MLib.Modding.Patching;
+using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;
 
@@ -19,6 +22,14 @@ public sealed class RoomLayerPatchTests
     {
         using var stream = File.Create(path);
         GameMakerIO.Write(stream, data);
+    }
+
+    private static string RoomJson(GameMakerData data, string roomName)
+    {
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+            ResourceExportService.WriteRoomJson(data, data.Rooms.Single(r => r.Name.Content == roomName), w);
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     // Non-LTS 2024.14 has every asset layer list: sequences, particle systems and text items.
@@ -56,6 +67,26 @@ public sealed class RoomLayerPatchTests
         TextItems = []
     };
 
+    private static GameMakerRoom.Layer EffectLayer(GameMakerData data, uint id)
+    {
+        GameMakerSimpleList<GameMakerRoom.EffectProperty> properties =
+        [
+            new() { Kind = GameMakerRoom.EffectProperty.PropertyType.Real, Name = data.Strings.MakeString("g_Intensity"), Value = data.Strings.MakeString("0.5") },
+            new() { Kind = GameMakerRoom.EffectProperty.PropertyType.Color, Name = data.Strings.MakeString("g_TintCol"), Value = data.Strings.MakeString("#FF0000FF") }
+        ];
+        var type = data.Strings.MakeString("_filter_tintfilter");
+        return new GameMakerRoom.Layer
+        {
+            LayerName = data.Strings.MakeString("Effect_1"),
+            LayerId = id,
+            LayerType = GameMakerRoom.LayerType.Effect,
+            EffectEnabled = true,
+            EffectType = type,
+            EffectProperties = properties,
+            Data = new GameMakerRoom.Layer.LayerEffectData { EffectType = type, Properties = properties }
+        };
+    }
+
     private static GameMakerRoom.Layer AssetLayer(GameMakerData data, uint id, string name, GameMakerRoom.Layer.LayerAssetsData assets) => new()
     {
         LayerName = data.Strings.MakeString(name),
@@ -63,6 +94,16 @@ public sealed class RoomLayerPatchTests
         LayerType = GameMakerRoom.LayerType.Assets,
         Data = assets
     };
+
+    private static GameMakerRoom.Layer FullAssetLayer(GameMakerData data, uint id)
+    {
+        var assets = EmptyAssets(data);
+        assets.Sprites.Add(new GameMakerRoom.SpriteInstance { Name = data.Strings.MakeString("graphic_1"), Sprite = data.Sprites[0], X = 3, Y = 4 });
+        assets.Sequences.Add(new GameMakerRoom.SequenceInstance { Name = data.Strings.MakeString("graphic_2"), Sequence = data.Sequences[0], X = 5, Y = 6, ScaleX = 1, ScaleY = 2, Color = 0xFF00FF00, AnimationSpeed = 1.5f, FrameIndex = 2, Rotation = 90 });
+        assets.ParticleSystems?.Add(new GameMakerRoom.ParticleSystemInstance { Name = data.Strings.MakeString("particle_1"), InstanceID = 8388700, ParticleSystem = data.ParticleSystems[0], X = 7, Y = 8, ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF, Rotation = 45 });
+        assets.TextItems.Add(new GameMakerRoom.TextItemInstance { Name = data.Strings.MakeString("textitem_1"), Font = data.Fonts[0], Text = data.Strings.MakeString("Hello"), X = 9, Y = 10, ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF, Alignment = 1, CharSpacing = 2, LineSpacing = 3, FrameWidth = 64, FrameHeight = 32, Wrap = true, ParagraphSpacing = 4, WrapMode = (GameMakerSequence.TextKeyframes.WrapMode)1, Origin = (GameMakerSequence.TextKeyframes.Origin)2 });
+        return AssetLayer(data, id, "Assets_1", assets);
+    }
 
     private static async Task<GameMakerData> CreateAndApplyAsync(string directory, string original, string modified, Action<ZipArchive>? editPatch = null)
     {
@@ -78,6 +119,58 @@ public sealed class RoomLayerPatchTests
         var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success, result.Error);
         return Read(output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewRoomKeepsEffectPropertiesAndAllAssetInstancesThroughCreateApplyAndMerge(bool lts)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-roomlayers-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            var modified = Path.Combine(directory, "modified.win");
+            string expected;
+            using (var data = NewData(lts))
+            {
+                Write(original, data);
+                var room = new GameMakerRoom { Name = data.Strings.MakeString("rm_new"), Caption = data.Strings.MakeString("") };
+                room.Layers.Add(EffectLayer(data, 1));
+                room.Layers.Add(FullAssetLayer(data, 2));
+                data.Rooms.Add(room);
+                Write(modified, data);
+            }
+            using (var data = Read(modified))
+                expected = RoomJson(data, "rm_new");
+
+            using (var applied = await CreateAndApplyAsync(directory, original, modified))
+            {
+                Assert.Equal(expected, RoomJson(applied, "rm_new"));
+                var layers = applied.Rooms.Single(r => r.Name.Content == "rm_new").Layers;
+                Assert.Equal(["g_Intensity", "g_TintCol"], layers[0].EffectProperties.Select(p => p.Name.Content));
+                Assert.Equal("#FF0000FF", layers[0].EffectProperties[1].Value.Content);
+                var assets = layers[1].AssetsData;
+                Assert.Same(applied.Sequences[0], Assert.Single(assets.Sequences).Sequence);
+                Assert.Equal("Hello", Assert.Single(assets.TextItems).Text.Content);
+                Assert.Same(applied.Fonts[0], assets.TextItems[0].Font);
+                if (!lts)
+                    Assert.Same(applied.ParticleSystems[0], Assert.Single(assets.ParticleSystems).ParticleSystem);
+            }
+
+            var merged = Path.Combine(directory, "merged.g3mpatch");
+            var mergeResult = await MergeService.MergePatchesAsync(original, [Path.Combine(directory, "rooms.g3mpatch"), Path.Combine(directory, "rooms.g3mpatch")], new MergeOptions { OutputPath = merged }, TestContext.Current.CancellationToken);
+            Assert.True(mergeResult.Success, mergeResult.Error);
+            var mergedOutput = Path.Combine(directory, "merged.win");
+            var mergedApply = await PatchService.ApplyPatchAsync(original, merged, mergedOutput, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(mergedApply.Success, mergedApply.Error);
+            using var fromMerge = Read(mergedOutput);
+            Assert.Equal(expected, RoomJson(fromMerge, "rm_new"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Theory]
@@ -117,6 +210,49 @@ public sealed class RoomLayerPatchTests
             Assert.Equal("spr_probe", Assert.Single(layers[1].AssetsData.Sprites).Sprite.Name.Content);
             Assert.Empty(layers[1].AssetsData.TextItems);
             Assert.Equal(lts, layers[1].AssetsData.ParticleSystems == null);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ARoomJsonWithoutTheNewFieldsStillCarriesThemOverFromTheExistingRoom()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-roomcarry-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            var modified = Path.Combine(directory, "modified.win");
+            string expected;
+            using (var data = NewData(lts: false))
+            {
+                var room = data.Rooms[0];
+                room.Layers.Add(EffectLayer(data, 1));
+                room.Layers.Add(FullAssetLayer(data, 2));
+                Write(original, data);
+                room.Width++;
+                Write(modified, data);
+            }
+            using (var data = Read(modified))
+                expected = RoomJson(data, "room0");
+
+            using var applied = await CreateAndApplyAsync(directory, original, modified, archive => EditRoomJson(archive, "room0", layer =>
+            {
+                layer.Remove("effectProperties");
+                if (layer["effectType"] == null)
+                    layer["effectType"] = "";
+                if (layer["assetsData"] is JsonObject assets)
+                {
+                    assets.Remove("sequences");
+                    assets.Remove("nineSlices");
+                    assets.Remove("particleSystems");
+                    assets.Remove("textItems");
+                }
+            }));
+            Assert.Equal(expected, RoomJson(applied, "room0"));
+            Assert.Equal(2, applied.Rooms[0].Layers[0].EffectProperties.Count);
         }
         finally
         {
