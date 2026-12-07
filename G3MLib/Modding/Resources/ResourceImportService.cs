@@ -1812,7 +1812,7 @@ public static partial class ResourceImportService
 	{
 		if (data.Options == null)
 		{
-			BatchRun.Item("Options", ResultKind.Skipped, "Target data has no OPTN chunk");
+			BatchRun.Item("Options", ResultKind.Warning, "Not applied: the target data has no OPTN chunk");
 			return;
 		}
 		var jsonPath = Path.Combine(inputDir, "options.json");
@@ -1942,7 +1942,7 @@ public static partial class ResourceImportService
 	{
 		if (data.Scripts == null)
 		{
-			BatchRun.Item("Scripts", ResultKind.Skipped, "Target data has no SCPT chunk");
+			BatchRun.Item("Scripts", ResultKind.Warning, "Not applied: the target data has no SCPT chunk");
 			return;
 		}
 		var scriptByExportFolder = BuildScriptExportFolderMap(data);
@@ -2104,7 +2104,7 @@ public static partial class ResourceImportService
 	{
 		if (data.EmbeddedImages == null)
 		{
-			BatchRun.Item("EmbeddedImages", ResultKind.Skipped, "Target data has no EMBI chunk");
+			BatchRun.Item("EmbeddedImages", ResultKind.Warning, "Not applied: the target data has no EMBI chunk");
 			return;
 		}
 		var imported = 0;
@@ -2187,7 +2187,7 @@ public static partial class ResourceImportService
 		if (data.FeatureFlags?.List == null)
 		{
 			Log("[ImportFeatureFlags] Skipped: target data has no FEAT chunk.");
-			BatchRun.Item("FeatureFlags", ResultKind.Skipped, "Target data has no FEAT chunk");
+			BatchRun.Item("FeatureFlags", ResultKind.Warning, "Not applied: the target data has no FEAT chunk");
 			return;
 		}
 		using var jsonDoc = JsonDocument.Parse(FReadText(jsonPath));
@@ -2220,7 +2220,7 @@ public static partial class ResourceImportService
 		if (data.Language == null)
 		{
 			Log("[ImportLanguage] Skipped: target data has no LANG chunk.");
-			BatchRun.Item("Language", ResultKind.Skipped, "Target data has no LANG chunk");
+			BatchRun.Item("Language", ResultKind.Warning, "Not applied: the target data has no LANG chunk");
 			return;
 		}
 		using var jsonDoc = JsonDocument.Parse(FReadText(jsonPath));
@@ -2289,7 +2289,7 @@ public static partial class ResourceImportService
 		if (data.Tags == null)
 		{
 			Log("[ImportTags] Skipped: target data has no TAGS chunk.");
-			BatchRun.Item("Tags", ResultKind.Skipped, "Target data has no TAGS chunk");
+			BatchRun.Item("Tags", ResultKind.Warning, "Not applied: the target data has no TAGS chunk");
 			return;
 		}
 		using var jsonDoc = JsonDocument.Parse(FReadText(jsonPath));
@@ -2355,7 +2355,7 @@ public static partial class ResourceImportService
 		if (data.FilterEffects == null)
 		{
 			Log("[ImportFilterEffects] Skipped: target data has no FEDS chunk.");
-			BatchRun.Item("FilterEffects", ResultKind.Skipped, "Target data has no FEDS chunk");
+			BatchRun.Item("FilterEffects", ResultKind.Warning, "Not applied: the target data has no FEDS chunk");
 			return;
 		}
 		var created = 0;
@@ -2956,7 +2956,7 @@ public static partial class ResourceImportService
 		if (data.AnimationCurves == null)
 		{
 			Log("[ImportAnimationCurves] Skipped: target data has no ACRV chunk.");
-			BatchRun.Item("AnimationCurves", ResultKind.Skipped, "Target data has no ACRV chunk");
+			BatchRun.Item("AnimationCurves", ResultKind.Warning, "Not applied: the target data has no ACRV chunk");
 			return;
 		}
 		var created = 0;
@@ -3029,7 +3029,7 @@ public static partial class ResourceImportService
 		if (data.Sequences == null)
 		{
 			Log("[ImportSequences] Skipped: target data has no SEQN chunk.");
-			BatchRun.Item("Sequences", ResultKind.Skipped, "Target data has no SEQN chunk");
+			BatchRun.Item("Sequences", ResultKind.Warning, "Not applied: the target data has no SEQN chunk");
 			return;
 		}
 		var dirs = GetTopLevelDirs(inputDir);
@@ -3101,7 +3101,7 @@ public static partial class ResourceImportService
 		if (data.ParticleSystems == null)
 		{
 			Log("[ImportParticleSystems] Skipped: target data has no PSYS chunk.");
-			BatchRun.Item("ParticleSystems", ResultKind.Skipped, "Target data has no PSYS chunk");
+			BatchRun.Item("ParticleSystems", ResultKind.Warning, "Not applied: the target data has no PSYS chunk");
 			return;
 		}
 		var dirs = GetTopLevelDirs(inputDir);
@@ -3166,7 +3166,7 @@ public static partial class ResourceImportService
 		if (data.ParticleSystemEmitters == null)
 		{
 			Log("[ImportParticleSystemEmitters] Skipped: target data has no PSEM chunk.");
-			BatchRun.Item("ParticleSystemEmitters", ResultKind.Skipped, "Target data has no PSEM chunk");
+			BatchRun.Item("ParticleSystemEmitters", ResultKind.Warning, "Not applied: the target data has no PSEM chunk");
 			return;
 		}
 		List<(GameMakerParticleSystemEmitter, string, string, string)> pendingRefs = [];
@@ -3590,7 +3590,7 @@ public static partial class ResourceImportService
 	{
 		if (data.GeneralInfo == null)
 		{
-			BatchRun.Item("GeneralInfo", ResultKind.Skipped, "Target data has no GEN8 chunk");
+			BatchRun.Item("GeneralInfo", ResultKind.Warning, "Not applied: the target data has no GEN8 chunk");
 			return;
 		}
 		var jsonPath = Path.Combine(inputDir, "GeneralInfo.json");
@@ -3786,7 +3786,7 @@ public static partial class ResourceImportService
 	{
 		if (data.TextureGroupInfo == null)
 		{
-			BatchRun.Item("TextureGroupInfo", ResultKind.Skipped, "Target data has no TGIN chunk");
+			BatchRun.Item("TextureGroupInfo", ResultKind.Warning, "Not applied: the target data has no TGIN chunk");
 			return;
 		}
 		var dirs = GetTopLevelDirs(inputDir);
@@ -4707,7 +4707,7 @@ public static partial class ResourceImportService
 	{
 		if (!data.IsGameMaker2())
 		{
-			BatchRun.Item("Tilesets", ResultKind.Skipped, "Target data is not GameMaker 2");
+			BatchRun.Item("Tilesets", ResultKind.Warning, "Not applied: the target data is not GameMaker 2");
 			return;
 		}
 		HashSet<string> names = [];

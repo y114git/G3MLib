@@ -252,6 +252,10 @@ public partial class PatchService
 					LogService.Warning($"ERROR applying {resourceType}/{result.Name}: {result.Message}");
 					succeeded = false;
 				}
+				else if (result.Kind == ResultKind.Warning)
+				{
+					LogService.Warning($"{resourceType}/{result.Name}: {result.Message}");
+				}
 			}
 			return succeeded;
 		}
