@@ -80,7 +80,7 @@ public static class LogService
 		return new FilterScope(null);
 	}
 
-	/// <summary>The part of the outer percentage that the next operation started inside this one reports into.</summary>
+	/// <summary>Gives an operation started inside this one the part from <paramref name="start"/> to <paramref name="end"/> of this one's percentage.</summary>
 	internal static IDisposable BeginNestedRange(int start, int end)
 	{
 		var previous = NestedRange.Value;

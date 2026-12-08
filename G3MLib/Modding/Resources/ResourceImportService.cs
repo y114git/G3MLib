@@ -4623,11 +4623,11 @@ public static partial class ResourceImportService
 	// A new sound without audio in the patch plays from a group file entry or a loose file the mod ships; say when the game folder lacks it.
 	private static void WarnMissingLinkedAudio(GameMakerData data, List<GameMakerSound> sounds, SoundGroupBatch groupBatch)
 	{
-		if (sounds.Count == 0 || string.IsNullOrWhiteSpace(_loadedDataPath))
+		if (sounds.Count == 0 || _loadedDataPath is not { Length: > 0 } dataPath)
 		{
 			return;
 		}
-		var dataDir = Path.GetDirectoryName(Path.GetFullPath(_loadedDataPath)) ?? "";
+		var dataDir = Path.GetDirectoryName(Path.GetFullPath(dataPath)) ?? "";
 		Dictionary<int, int> entryCounts = [];
 		List<string> missing = [];
 		foreach (var sound in sounds)
@@ -4636,7 +4636,7 @@ public static partial class ResourceImportService
 			{
 				if (!entryCounts.TryGetValue(sound.GroupID, out var count))
 				{
-					entryCounts[sound.GroupID] = count = groupBatch.EntryCount(sound.GroupID) ?? GroupEntryCount(data, sound.GroupID);
+					entryCounts[sound.GroupID] = count = groupBatch.EntryCount(sound.GroupID) ?? GroupEntryCount(data, dataPath, sound.GroupID);
 				}
 				if (sound.AudioID >= count)
 				{
@@ -4654,9 +4654,9 @@ public static partial class ResourceImportService
 		}
 	}
 
-	private static int GroupEntryCount(GameMakerData data, int groupId)
+	private static int GroupEntryCount(GameMakerData data, string dataPath, int groupId)
 	{
-		var path = ResourceAssetUtil.ResolveAudioGroupPathFromDataFile(data, _loadedDataPath!, groupId);
+		var path = ResourceAssetUtil.ResolveAudioGroupPathFromDataFile(data, dataPath, groupId);
 		if (path == null || !File.Exists(path))
 		{
 			return 0;
