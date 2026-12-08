@@ -84,8 +84,9 @@ public sealed class MergeSoundSlotTests
         }
     }
 
-    // Two patches that each append a sound, made from the same original: both fill the same new audio slot.
-    private static async Task<(string Original, List<string> Patches)> CreateAppendedSoundPatchesAsync(string directory)
+    // Two patches that each append a sound (and a sprite when asked), made from the same original:
+    // both fill the same new audio slot.
+    private static async Task<(string Original, List<string> Patches)> CreateAppendedSoundPatchesAsync(string directory, bool withSprites = false)
     {
         var original = Path.Combine(directory, "original.win");
         using (var data = GameMakerData.CreateNew2026LTS())
@@ -93,6 +94,8 @@ public sealed class MergeSoundSlotTests
             data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
             AddSound(data, "snd_a", 10);
             AddSound(data, "snd_b", 20);
+            if (withSprites)
+                data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_base") });
             Write(original, data);
         }
 
@@ -103,6 +106,8 @@ public sealed class MergeSoundSlotTests
             using (var data = Read(original))
             {
                 AddSound(data, name, seed);
+                if (withSprites)
+                    data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr" + name[3..]) });
                 Write(modified, data);
             }
             var patch = Path.Combine(directory, name + ".g3mpatch");
@@ -156,6 +161,37 @@ public sealed class MergeSoundSlotTests
             Assert.Equal(
                 sequential.Sounds.Select(s => (s.Name.Content, s.AudioID)).OrderBy(s => s.Content),
                 merged.Sounds.Select(s => (s.Name.Content, s.AudioID)).OrderBy(s => s.Content));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SequentialApplyKeepsTheNewAssetsOfAnEarlierPatchAtTheirIndices()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqorder-").FullName;
+        try
+        {
+            var (original, patches) = await CreateAppendedSoundPatchesAsync(directory, withSprites: true);
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            var single = Path.Combine(directory, "single.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            Assert.True((await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[1], single, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            using var afterFirst = Read(first);
+            using var afterSecond = Read(second);
+            Assert.Equal(afterFirst.Sounds.IndexOf(afterFirst.Sounds.ByName("snd_first")), afterSecond.Sounds.IndexOf(afterSecond.Sounds.ByName("snd_first")));
+            Assert.Equal(afterFirst.Sprites.IndexOf(afterFirst.Sprites.ByName("spr_first")), afterSecond.Sprites.IndexOf(afterSecond.Sprites.ByName("spr_first")));
+            Assert.Equal(["snd_a", "snd_b", "snd_first", "snd_second"], afterSecond.Sounds.Select(s => s.Name.Content));
+
+            using var modified = Read(Path.Combine(directory, "snd_second.win"));
+            using var applied = Read(single);
+            Assert.Equal(modified.Sounds.Select(s => s.Name.Content), applied.Sounds.Select(s => s.Name.Content));
+            Assert.Equal(modified.Sprites.Select(s => s.Name.Content), applied.Sprites.Select(s => s.Name.Content));
         }
         finally
         {

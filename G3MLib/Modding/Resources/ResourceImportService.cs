@@ -873,10 +873,6 @@ public static partial class ResourceImportService
 								}
 								Reorganize(data.Scripts, currentList, "Scripts");
 								totalReorganized++;
-								while (data.Scripts.Count > currentList.Count)
-								{
-									data.Scripts.RemoveAt(data.Scripts.Count - 1);
-								}
 								break;
 							}
 						case "objects":
@@ -1253,24 +1249,55 @@ public static partial class ResourceImportService
 				}
 			}
 		}
+		// A resource the order does not name (one an earlier patch added) stays after the resource
+		// that preceded it, so its index does not move when a later patch is applied on top.
+		var positions = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+		for (var k = 0; k < newOrder.Count; k++)
+		{
+			if (newOrder[k] is { } placed)
+			{
+				positions.TryAdd(placed, k);
+			}
+		}
+		var unlistedAfter = new Dictionary<int, List<T>>();
+		var anchor = -1;
 		var preservedCount = 0;
 		for (var j = 0; j < list.Count; j++)
 		{
-			if (!usedIndices.Contains(j) && list[j] != null)
+			if (list[j] == null)
 			{
-				newOrder.Add(list[j]);
-				usedIndices.Add(j);
-				preservedCount++;
+				continue;
 			}
+			if (usedIndices.Contains(j))
+			{
+				anchor = positions.GetValueOrDefault(list[j], anchor);
+				continue;
+			}
+			if (!unlistedAfter.TryGetValue(anchor, out var unlisted))
+			{
+				unlistedAfter[anchor] = unlisted = [];
+			}
+			unlisted.Add(list[j]);
+			preservedCount++;
 		}
 		if (preservedCount > 0)
 		{
 			Log($"[ImportAssetOrder] {typeName}: Preserved {preservedCount} resource(s) not in TARGET order");
 		}
 		list.Clear();
-		foreach (var asset2 in newOrder)
+		for (var k = -1; k < newOrder.Count; k++)
 		{
-			list.Add(asset2);
+			if (k >= 0)
+			{
+				list.Add(newOrder[k]);
+			}
+			if (unlistedAfter.TryGetValue(k, out var unlisted))
+			{
+				foreach (var asset2 in unlisted)
+				{
+					list.Add(asset2);
+				}
+			}
 		}
 		Log($"[ImportAssetOrder] {typeName}: Reorganized {list.Count} items (missing: {missingCount}, preserved: {preservedCount})");
 	}
