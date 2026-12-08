@@ -1,4 +1,5 @@
 using G3MLib.DataFile;
+using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
 using G3MLib.Modding.Resources;
@@ -76,5 +77,32 @@ public sealed class ResourceHashPositionTests
         using var changed = SoundData(0, 6);
         Assert.Equal(SoundHash(first), SoundHash(moved));
         Assert.NotEqual(SoundHash(first), SoundHash(changed));
+    }
+
+    // The pushed text moves behind stringsBefore other strings, everything else keeps its table position
+    private static GameMakerData CodeData(int stringsBefore, string text)
+    {
+        var data = GameMakerData.CreateNew2026LTS();
+        CodeImportGroup group = new(data);
+        group.QueueReplace("gml_Object_obj_a_Create_0", $"name = \"{text}\";");
+        group.Import();
+        var pushed = data.Strings.First(s => s.Content == text);
+        data.Strings.Remove(pushed);
+        for (var i = 0; i < stringsBefore; i++)
+            data.Strings.MakeString("filler " + i);
+        data.Strings.Add(pushed);
+        return data;
+    }
+
+    private static string CodeHash(GameMakerData data) => ResourceHashService.HashAll(data)["CodeEntries"]["gml_Object_obj_a_Create_0"];
+
+    [Fact]
+    public void CodeThatOnlyMovedInTheStringTableKeepsItsHashButNewTextChangesIt()
+    {
+        using var first = CodeData(0, "hello");
+        using var moved = CodeData(3, "hello");
+        using var changed = CodeData(0, "world");
+        Assert.Equal(CodeHash(first), CodeHash(moved));
+        Assert.NotEqual(CodeHash(first), CodeHash(changed));
     }
 }

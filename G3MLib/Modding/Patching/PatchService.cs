@@ -6230,7 +6230,7 @@ public partial class PatchService
 			}
 		}
 		localVarLookupSw.Stop();
-		var stripStringIdxRegex = StripStringIdxRegex();
+		var stripStringIdxRegex = ResourceHashService.StringIndexSuffixRegex();
 		var reassembled = 0;
 		var asmFailed = 0;
 		List<(string, string, bool)> asmGmlFallbackEntries = [];
@@ -7364,9 +7364,6 @@ public partial class PatchService
 		}
 		return false;
 	}
-
-	[GeneratedRegex("\"@\\d+")]
-	private static partial Regex StripStringIdxRegex();
 
 	// A collision event entry is gml_Object_<object>_Collision_<target> with an existing object; a script or
 	// object whose own name contains "_Collision_" is ordinary code

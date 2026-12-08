@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Decompiler;
 using G3MLib.DataFile.Models;
@@ -16,7 +17,7 @@ using G3MLib.DataFile.Util;
 
 namespace G3MLib.Modding.Resources;
 
-public static class ResourceHashService
+public static partial class ResourceHashService
 {
 
 	public static Dictionary<string, Dictionary<string, string>> HashAll(GameMakerData data, string? dataFilePath = null)
@@ -1785,6 +1786,11 @@ public static class ResourceHashService
 		return result;
 	}
 
+	// The string table index after push.s text only says where the string sits, so a string table that
+	// another compiler ordered differently does not make the code differ
+	[GeneratedRegex("\"@\\d+$", RegexOptions.Multiline)]
+	internal static partial Regex StringIndexSuffixRegex();
+
 	private static string HashCodeEntry(GameMakerCode entry, IList<GameMakerVariable> variables, Dictionary<string, GameMakerCodeLocals>? localsByName)
 	{
 		try
@@ -1792,7 +1798,7 @@ public static class ResourceHashService
 			using var stream = new MemoryStream();
 			GameMakerCodeLocals? entryLocals = null;
 			localsByName?.TryGetValue(entry.Name.Content, out entryLocals);
-			var bytes = Encoding.UTF8.GetBytes(entry.Disassemble(variables, entryLocals));
+			var bytes = Encoding.UTF8.GetBytes(StringIndexSuffixRegex().Replace(entry.Disassemble(variables, entryLocals), "\""));
 			stream.Write(bytes, 0, bytes.Length);
 			foreach (var child in entry.ChildEntries)
 			{
@@ -1805,7 +1811,7 @@ public static class ResourceHashService
 					stream.WriteByte(0);
 					GameMakerCodeLocals? childLocals = null;
 					localsByName?.TryGetValue(child.Name.Content, out childLocals);
-					var childBytes = Encoding.UTF8.GetBytes(child.Disassemble(variables, childLocals));
+					var childBytes = Encoding.UTF8.GetBytes(StringIndexSuffixRegex().Replace(child.Disassemble(variables, childLocals), "\""));
 					stream.Write(childBytes, 0, childBytes.Length);
 				}
 				catch (Exception ex)
