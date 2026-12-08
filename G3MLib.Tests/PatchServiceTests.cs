@@ -1478,6 +1478,61 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task ApplyPatchKeepsCodeLocalsCountsAndSharedVariableNames()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "locals.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            var reportPath = Path.Combine(directory, "locals.md");
+            const string firstName = "gml_Object_obj_probe_Step_0";
+            const string secondName = "gml_Object_obj_probe_Draw_0";
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                CodeImportGroup group = new(original);
+                group.QueueReplace(firstName, "var i = 1; x = i;");
+                group.Import();
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                CodeImportGroup group = new(modified);
+                group.QueueReplace(firstName, "var i = 2; var j = i; x = j;");
+                group.QueueReplace(secondName, "var i = 3; var k = i; y = k;");
+                group.Import();
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            var diff = await DiffService.CompareAsync(outputPath, modifiedPath, reportPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(diff.Success, diff.Error);
+            Assert.True(diff.DifferenceCount == 0, await File.ReadAllTextAsync(reportPath, TestContext.Current.CancellationToken));
+
+            using var expected = Read(modifiedPath);
+            using var output = Read(outputPath);
+            foreach (var name in new[] { firstName, secondName })
+            {
+                Assert.Equal(expected.Code.ByName(name).LocalsCount, output.Code.ByName(name).LocalsCount);
+                Assert.Equal(expected.Code.ByName(name).ArgumentsCount, output.Code.ByName(name).ArgumentsCount);
+            }
+            Assert.Equal(expected.Strings.Count, output.Strings.Count);
+            Assert.DoesNotContain(output.Strings.GroupBy(s => s.Content), g => g.Count() > 1);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ApplyPatchDeletesRoomFromRoomOrderAndShiftsCollisionTargets()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");

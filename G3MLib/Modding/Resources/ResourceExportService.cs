@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using G3MLib.Analyzer.Decompiler;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Decompiler;
@@ -2780,6 +2781,26 @@ public static partial class ResourceExportService
 		}
 	}
 
+	// The disassembly gives the counts of child entries only, so the root entry's counts go in a comment line that assemblers skip
+	private static string DisassembleRootEntry(GameMakerData data, GameMakerCode code) =>
+		string.Create(CultureInfo.InvariantCulture, $"; root locals={code.LocalsCount} argc={code.ArgumentsCount} weird={(code.WeirdLocalFlag ? 1 : 0)}\n") + code.Disassemble(data.Variables, data.CodeLocals?.For(code));
+
+	[GeneratedRegex(@"^﻿?; root locals=(\d+) argc=(\d+) weird=([01])")]
+	private static partial Regex RootCountsRegex();
+
+	internal static bool ApplyRootEntryCounts(string asm, GameMakerCode code)
+	{
+		var match = RootCountsRegex().Match(asm);
+		if (!match.Success)
+		{
+			return false;
+		}
+		code.LocalsCount = uint.Parse(match.Groups[1].ValueSpan, CultureInfo.InvariantCulture);
+		code.ArgumentsCount = ushort.Parse(match.Groups[2].ValueSpan, CultureInfo.InvariantCulture);
+		code.WeirdLocalFlag = match.Groups[3].ValueSpan[0] == '1';
+		return true;
+	}
+
 	public static Dictionary<string, (string LogicalName, string? gml, string? asm, Dictionary<string, (string LogicalName, string Asm)>? childAsms)> ExportCodeEntriesToMemory(GameMakerData data, HashSet<string> entryNames)
 	{
 		ArgumentNullException.ThrowIfNull(entryNames);
@@ -2820,7 +2841,7 @@ public static partial class ResourceExportService
 				}
 				try
 				{
-					item = gameMakerCode.Disassemble(data.Variables, data.CodeLocals?.For(gameMakerCode));
+					item = DisassembleRootEntry(data, gameMakerCode);
 				}
 				catch (Exception ex)
 				{
@@ -2893,7 +2914,7 @@ public static partial class ResourceExportService
 				Directory.CreateDirectory(text);
 				try
 				{
-					var contents = gameMakerCode.Disassemble(data.Variables, data.CodeLocals?.For(gameMakerCode));
+					var contents = DisassembleRootEntry(data, gameMakerCode);
 					ExportText.WriteAllText(Path.Combine(text, codeArchiveEntryDescriptor.ArchiveKey + ".asm"), contents, Encoding.UTF8);
 				}
 				catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))

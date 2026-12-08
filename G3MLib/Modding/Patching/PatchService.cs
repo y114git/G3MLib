@@ -6530,6 +6530,7 @@ public partial class PatchService
 						totalWords += secondInstr.CalculateInstructionSize();
 					}
 					code5.Length = totalWords * 4;
+					ResourceExportService.ApplyRootEntryCounts(asmText, code5);
 					replaceInstructionsSw.Stop();
 					reassembled++;
 				}
