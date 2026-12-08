@@ -1155,7 +1155,7 @@ public partial class PatchService
 				ExpandChangedCodeEntriesForTopology(modifiedData, changedNamesPerType);
 				phaseSw.Restart();
 				LogService.Log("[PatchService] Exporting modified resources (selective)...");
-				ResourceExportService.UnmoddedAudioGroups.Value = FindUnmoddedAudioGroups(modifiedData, originalPath, modifiedPath);
+				ResourceExportService.UnmoddedAudioGroups.Value = changedNamesPerType.GetValueOrDefault("Sounds") is { Count: > 0 } ? FindUnmoddedAudioGroups(modifiedData, originalPath, modifiedPath) : null;
 				try
 				{
 					ResourceExportService.ExportSelectiveExceptCode(modifiedData, modifiedExportDir, modifiedPath, changedNamesPerType, cancellationToken);
@@ -7960,12 +7960,26 @@ public partial class PatchService
 		{
 			var originalGroup = ResourceAssetUtil.ResolveAudioGroupPath(modifiedData, originalDir, groupId);
 			var modifiedGroup = ResourceAssetUtil.ResolveAudioGroupPath(modifiedData, modifiedDir, groupId);
-			if (originalGroup != null && modifiedGroup != null && File.Exists(originalGroup) && File.Exists(modifiedGroup) && FilesEqual(originalGroup, modifiedGroup))
+			if (originalGroup != null && modifiedGroup != null && File.Exists(originalGroup) && File.Exists(modifiedGroup) && SameFileContent(originalGroup, modifiedGroup))
 			{
 				result.Add(groupId);
 			}
 		}
 		return result;
+	}
+
+	// A file that cannot be read counts as different: its audio is then exported as before.
+	private static bool SameFileContent(string first, string second)
+	{
+		try
+		{
+			return FilesEqual(first, second);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			LogService.Log("[PatchService] Could not compare audio group files: " + ex.Message);
+			return false;
+		}
 	}
 
 	private static bool FilesEqual(string first, string second)
