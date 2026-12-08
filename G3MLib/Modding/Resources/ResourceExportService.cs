@@ -901,11 +901,12 @@ public static partial class ResourceExportService
 			["index"] = index,
 			["name"] = texture.Name?.Content ?? "",
 			["scaled"] = texture.Scaled,
-			["generatedMips"] = texture.GeneratedMips
+			["generatedMips"] = texture.GeneratedMips,
+			// Always written, so an import can tell a patch made before external pages were carried.
+			["external"] = texture.TextureExternal
 		};
 		if (texture.TextureExternal)
 		{
-			meta["external"] = true;
 			meta["width"] = texture.TextureWidth;
 			meta["height"] = texture.TextureHeight;
 			meta["indexInGroup"] = texture.IndexInGroup;
@@ -938,8 +939,17 @@ public static partial class ResourceExportService
 			{
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
-				// An external page's picture lives in the game's texture group file, not in the data file.
-				if (!gameMakerEmbeddedTexture.TextureExternal && gameMakerEmbeddedTexture.TextureData?.Image != null)
+				// An external page's picture lives in the game's texture group file. It is written as a PNG to look at when that file loads;
+				// an import keeps the page external and takes only the size and place from the json.
+				if (gameMakerEmbeddedTexture.TextureExternal)
+				{
+					var externalImage = gameMakerEmbeddedTexture.TextureData?.Image;
+					if (externalImage != null && gameMakerEmbeddedTexture.TextureLoaded)
+					{
+						File.WriteAllBytes(Path.Combine(text2, text + ".png"), externalImage.ConvertToPng().GetData());
+					}
+				}
+				else if (gameMakerEmbeddedTexture.TextureData?.Image != null)
 				{
 					var flag = false;
 					try

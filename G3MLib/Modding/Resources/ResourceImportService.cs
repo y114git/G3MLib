@@ -1037,7 +1037,8 @@ public static partial class ResourceImportService
 			{
 				using var doc = JsonDocument.Parse(FReadText(jsonPath));
 				var root = doc.RootElement;
-				var external = root.TryGetProperty("external", out var externalElm) && externalElm.ValueKind == JsonValueKind.True;
+				var hasExternalKey = root.TryGetProperty("external", out var externalElm);
+				var external = hasExternalKey && externalElm.ValueKind == JsonValueKind.True;
 				if (!external && !FExists(binPath) && !FExists(pngPath))
 				{
 					BatchRun.Item(folderName, ResultKind.Skipped, "Missing image file");
@@ -1058,6 +1059,12 @@ public static partial class ResourceImportService
 					fillers.Add(filler);
 				}
 				var texture = data.EmbeddedTextures[index];
+				if (!hasExternalKey && texture.TextureExternal)
+				{
+					// A patch made before external pages were carried holds a 1 by 1 placeholder for them; the page in the game stays as it is.
+					BatchRun.Item(folderName, ResultKind.Skipped, "The target page is stored in a texture group file");
+					continue;
+				}
 				texture.Name = new GameMakerString(string.IsNullOrWhiteSpace(name) ? $"Texture {index}" : name);
 				if (root.TryGetProperty("scaled", out var scaledElm))
 				{
@@ -1071,10 +1078,10 @@ public static partial class ResourceImportService
 				{
 					// The picture stays in the game's texture group file; the page only records where it is.
 					texture.TextureExternal = true;
-					texture.TextureWidth = root.GetProperty("width").GetInt32();
-					texture.TextureHeight = root.GetProperty("height").GetInt32();
-					texture.IndexInGroup = root.GetProperty("indexInGroup").GetInt32();
-					texture.ExternalBlockSize = root.GetProperty("blockSize").GetUInt32();
+					texture.TextureWidth = ExternalPageField(root, "width", folderName).GetInt32();
+					texture.TextureHeight = ExternalPageField(root, "height", folderName).GetInt32();
+					texture.IndexInGroup = ExternalPageField(root, "indexInGroup", folderName).GetInt32();
+					texture.ExternalBlockSize = ExternalPageField(root, "blockSize", folderName).GetUInt32();
 					texture.TextureData = null;
 					imported++;
 					BatchRun.Item(folderName);
@@ -1132,6 +1139,11 @@ public static partial class ResourceImportService
 		}
 		return imported;
 	}
+
+	private static JsonElement ExternalPageField(JsonElement root, string key, string folderName) =>
+		root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number
+			? value
+			: throw new InvalidDataException($"External texture page {folderName} has no number '{key}'.");
 
 	private static int ParseTrailingResourceIndex(string value)
 	{

@@ -70,6 +70,49 @@ public sealed class ExternalTexturePatchTests
         }
     }
 
+    // Patches made before external pages were carried hold a 1 by 1 placeholder for them.
+    [Fact]
+    public async Task AnOldPatchKeepsAnExternalPageOfTheTarget()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-exttex-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = null!, TextureWidth = 64, TextureHeight = 32, IndexInGroup = 2, ExternalBlockSize = 900 });
+                data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceWidth = 4, SourceHeight = 4, TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4 });
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                data.EmbeddedTextures[0].TextureWidth = 128;
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "pages.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            using (var zip = System.IO.Compression.ZipFile.Open(patch, System.IO.Compression.ZipArchiveMode.Update))
+            {
+                var entry = zip.GetEntry("EmbeddedTextures/texture_0000/texture_0000.json")!;
+                entry.Delete();
+                using var writer = new StreamWriter(zip.CreateEntry("EmbeddedTextures/texture_0000/texture_0000.json").Open());
+                writer.Write("{\"index\": 0, \"name\": \"Texture 0\", \"scaled\": 1, \"generatedMips\": 0, \"format\": \"RawBgra\"}");
+                using var bin = zip.CreateEntry("EmbeddedTextures/texture_0000/texture_0000.bin").Open();
+                bin.Write([0, 0, 0, 0]);
+            }
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+            using var applied = Read(output);
+            Assert.Equal((true, 64, 32, 2, 900u), Describe(applied.EmbeddedTextures[0]));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static (bool, int, int, int, uint) Describe(GameMakerEmbeddedTexture page) =>
         (page.TextureExternal, page.TextureWidth, page.TextureHeight, page.IndexInGroup, page.ExternalBlockSize);
 }
