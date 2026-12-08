@@ -6484,7 +6484,9 @@ public partial class PatchService
 								if (parts2.Length >= 4)
 								{
 									var varName = parts2[2];
-									if (localVarLookup.TryGetValue(varName, out var newIdx))
+									// The written index already names this entry's own local when the variable table matches the target
+									var keepIndex = int.TryParse(parts2[3], NumberStyles.None, CultureInfo.InvariantCulture, out var writtenIdx) && writtenIdx < data.Variables.Count && data.Variables[writtenIdx] is { InstanceType: GameMakerInstruction.InstanceType.Local } writtenVar && writtenVar.Name?.Content == varName;
+									if (!keepIndex && localVarLookup.TryGetValue(varName, out var newIdx))
 									{
 										parts2[3] = newIdx.ToString(CultureInfo.InvariantCulture);
 									}
@@ -6966,6 +6968,7 @@ public partial class PatchService
 			return;
 		}
 		var newList = new List<GameMakerVariable>(varArray.GetArrayLength());
+		var stringLookup = BuildStringLookup(data);
 		Dictionary<(string, GameMakerInstruction.InstanceType, int), GameMakerVariable> newExact = [];
 		Dictionary<(string, GameMakerInstruction.InstanceType), GameMakerVariable> newByNameType = [];
 		foreach (var vElem in varArray.EnumerateArray())
@@ -6978,13 +6981,22 @@ public partial class PatchService
 				var instanceType = (GameMakerInstruction.InstanceType)instType;
 				var variable = new GameMakerVariable
 				{
-					Name = MakeDistinctString(data, name),
+					// Shared with code locals and push.s strings, as the GameMaker compiler writes them
+					Name = MakeStringCached(data, stringLookup, name),
 					InstanceType = instanceType,
 					VarID = varId
 				};
 				newList.Add(variable);
 				newExact.TryAdd((name, instanceType, varId), variable);
 				newByNameType.TryAdd((name, instanceType), variable);
+			}
+		}
+		var oldIndexes = new Dictionary<GameMakerVariable, int>(data.Variables.Count, ReferenceEqualityComparer.Instance);
+		for (var i = 0; i < data.Variables.Count; i++)
+		{
+			if (data.Variables[i] is { } oldVariable)
+			{
+				oldIndexes.TryAdd(oldVariable, i);
 			}
 		}
 		data.Variables.Clear();
@@ -7003,7 +7015,13 @@ public partial class PatchService
 					var name2 = variable3?.Name?.Content;
 					if (!string.IsNullOrEmpty(name2) && variable3 != null)
 					{
-						if (!newExact.TryGetValue((name2, variable3.InstanceType, variable3.VarID), out var replacement))
+						// Each code entry has its own local variable entries with the same name and id, so keep the one at the same position
+						GameMakerVariable? replacement = null;
+						if (oldIndexes.TryGetValue(variable3, out var oldIndex) && oldIndex < newList.Count && newList[oldIndex] is var samePosition && samePosition.InstanceType == variable3.InstanceType && samePosition.VarID == variable3.VarID && samePosition.Name.Content == name2)
+						{
+							replacement = samePosition;
+						}
+						else if (!newExact.TryGetValue((name2, variable3.InstanceType, variable3.VarID), out replacement))
 						{
 							newByNameType.TryGetValue((name2, variable3.InstanceType), out replacement);
 						}
@@ -7027,20 +7045,6 @@ public partial class PatchService
 			handler.AppendFormatted(remapped);
 		}
 		LogService.Log(ref handler);
-	}
-
-	private static GameMakerString MakeDistinctString(GameMakerData data, string content)
-	{
-		var created = new GameMakerString(content);
-		if (data.Strings is GameMakerObservableList<GameMakerString> stringList)
-		{
-			stringList.InternalAdd(created);
-		}
-		else
-		{
-			data.Strings.Add(created);
-		}
-		return created;
 	}
 
 	private static GameMakerString MakeStringCached(GameMakerData data, Dictionary<string, GameMakerString> stringLookup, string content)
