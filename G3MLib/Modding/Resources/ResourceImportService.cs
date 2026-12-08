@@ -4203,6 +4203,7 @@ public static partial class ResourceImportService
 		var skipped = 0;
 		var metadataApplied = 0;
 		using var groupBatch = new SoundGroupBatch();
+		List<GameMakerSound> linkedOnly = [];
 		foreach (var soundFolder in soundDirs)
 		{
 			if (soundFolder == null)
@@ -4273,6 +4274,10 @@ public static partial class ResourceImportService
 						existing.AudioFile.Data = carriedAudio;
 					}
 					data.Sounds.Add(existing);
+					if (inGroupFile)
+					{
+						linkedOnly.Add(existing);
+					}
 					created++;
 				}
 				try
@@ -4396,6 +4401,7 @@ public static partial class ResourceImportService
 			}
 		}
 		groupBatch.Flush(data);
+		WarnMissingLinkedAudio(data, linkedOnly, groupBatch);
 		Log($"[ImportSounds] Done. {imported} imported ({created} new, {metadataApplied} with metadata), {skipped} skipped.");
 	}
 
@@ -4614,8 +4620,62 @@ public static partial class ResourceImportService
 	}
 
 	// Audio group files are opened once per import and written once at the end, not once per sound.
+	// A new sound without audio in the patch plays from a group file entry or a loose file the mod ships; say when the game folder lacks it.
+	private static void WarnMissingLinkedAudio(GameMakerData data, List<GameMakerSound> sounds, SoundGroupBatch groupBatch)
+	{
+		if (sounds.Count == 0 || string.IsNullOrWhiteSpace(_loadedDataPath))
+		{
+			return;
+		}
+		var dataDir = Path.GetDirectoryName(Path.GetFullPath(_loadedDataPath)) ?? "";
+		Dictionary<int, int> entryCounts = [];
+		List<string> missing = [];
+		foreach (var sound in sounds)
+		{
+			if (sound.GroupID > 0)
+			{
+				if (!entryCounts.TryGetValue(sound.GroupID, out var count))
+				{
+					entryCounts[sound.GroupID] = count = groupBatch.EntryCount(sound.GroupID) ?? GroupEntryCount(data, sound.GroupID);
+				}
+				if (sound.AudioID >= count)
+				{
+					missing.Add(sound.Name.Content);
+				}
+			}
+			else if (sound.AudioID < 0 && sound.File?.Content is { Length: > 0 } file && !File.Exists(Path.Combine(dataDir, file)) && !File.Exists(Path.Combine(dataDir, file + ".ogg")))
+			{
+				missing.Add(sound.Name.Content);
+			}
+		}
+		if (missing.Count > 0)
+		{
+			LogService.Warning($"[ImportSounds] {missing.Count} new sounds play from audio group entries or audio files that are not next to the data file: {string.Join(", ", missing.Take(10))}{(missing.Count > 10 ? $" and {missing.Count - 10} more" : "")}. They need the files that come with the mod.");
+		}
+	}
+
+	private static int GroupEntryCount(GameMakerData data, int groupId)
+	{
+		var path = ResourceAssetUtil.ResolveAudioGroupPathFromDataFile(data, _loadedDataPath!, groupId);
+		if (path == null || !File.Exists(path))
+		{
+			return 0;
+		}
+		try
+		{
+			using var file = AudioGroupFile.Open(path);
+			return file.Count;
+		}
+		catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+		{
+			return 0;
+		}
+	}
+
 	private sealed class SoundGroupBatch : IDisposable
 	{
+		public int? EntryCount(int groupId) => _groups.TryGetValue(groupId, out var group) && group?.File != null ? group.File.Count : null;
+
 		private sealed class Group
 		{
 			public AudioGroupFile? File;

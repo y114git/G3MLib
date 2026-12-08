@@ -141,6 +141,7 @@ public sealed class ExternalAudioGroupPatchTests
             Assert.Null(music.AudioFile);
             Assert.Equal("voices", applied.Sounds.ByName("snd_line").AudioGroup.Name.Content);
             Assert.Empty(applied.EmbeddedAudio);
+            Assert.Contains(result.Warnings, w => w.Contains("mus_new") && w.Contains("snd_line"));
         }
         finally
         {

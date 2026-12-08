@@ -1390,7 +1390,8 @@ public static partial class ResourceExportService
 				Directory.CreateDirectory(text2);
 				string? audioWarning = null;
 				var audio = audioReader.GetAudio(gameMakerSound, out var audioSource);
-				if (audioSource == AudioSource.GroupFile && UnmoddedAudioGroups.Value?.Contains(gameMakerSound.GroupID) == true)
+				var leftInGroupFile = audioSource == AudioSource.GroupFile && UnmoddedAudioGroups.Value?.Contains(gameMakerSound.GroupID) == true;
+				if (leftInGroupFile)
 				{
 					audio = null;
 				}
@@ -1403,7 +1404,7 @@ public static partial class ResourceExportService
 					}
 					File.WriteAllBytes(Path.Combine(text2, text + text3), audioBytes.ToArray());
 				}
-				else if (gameMakerSound.GroupID > 0 && gameMakerSound.AudioID >= 0 && data.AudioGroups != null && gameMakerSound.GroupID < data.AudioGroups.Count)
+				else if (!leftInGroupFile && gameMakerSound.GroupID > 0 && gameMakerSound.AudioID >= 0 && data.AudioGroups != null && gameMakerSound.GroupID < data.AudioGroups.Count)
 				{
 					audioWarning = "Audio not found in audio group " + gameMakerSound.GroupID;
 					missingAudio.Add(gameMakerSound.Name.Content);
@@ -1443,7 +1444,7 @@ public static partial class ResourceExportService
 		if (!missingAudio.IsEmpty)
 		{
 			var names = missingAudio.Order(StringComparer.Ordinal).ToList();
-			LogService.Warning($"[ExportSounds] {names.Count} sounds of external audio groups are saved without their audio, only with their settings and entry numbers: {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}. The game needs the audio group files that come with the mod.");
+			LogService.Warning($"[ExportSounds] {names.Count} sounds are saved without their audio, because the audio group files next to the data file do not have it: {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}. They keep their settings and entry numbers and play from the audio group files the game has.");
 		}
 	}
 
