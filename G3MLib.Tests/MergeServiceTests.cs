@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
@@ -171,6 +172,55 @@ public sealed class MergeServiceTests
             using var merged = Read(output);
             var create = Assert.Single(merged.GameObjects.ByName("obj_keep").Events[0]);
             Assert.Null(Assert.Single(create.Actions).CodeId);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MergeOfCodeEditsKeepsPartialCodeMetadata()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergemeta-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            int variableCount;
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_one", "return 1;");
+                ImportCode(data, "gml_Script_two", "return 2;");
+                Write(original, data);
+                variableCount = data.Variables.Count;
+            }
+            var patches = new List<string>();
+            foreach (var (codeName, value) in new[] { ("gml_Script_one", 5), ("gml_Script_two", 6) })
+            {
+                var modified = Path.Combine(directory, codeName + ".win");
+                using (var data = Read(original))
+                {
+                    ImportCode(data, codeName, $"return {value};");
+                    Write(modified, data);
+                }
+                var patch = Path.Combine(directory, codeName + ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var mergedPatch = Path.Combine(directory, "merged.g3mpatch");
+            var output = Path.Combine(directory, "merged.win");
+            Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { OutputPath = mergedPatch, ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
+
+            using (var archive = ZipFile.OpenRead(mergedPatch))
+            {
+                Assert.Contains(archive.Entries, e => e.FullName == "Helpers/code_patch_metadata.json");
+                Assert.DoesNotContain(archive.Entries, e => e.FullName == "Helpers/variables_functions.json");
+            }
+            using var merged = Read(output);
+            Assert.Equal(variableCount, merged.Variables.Count);
+            Assert.Equal("pushi.e 5", merged.Code.ByName("gml_Script_one").Instructions[0].ToString());
+            Assert.Equal("pushi.e 6", merged.Code.ByName("gml_Script_two").Instructions[0].ToString());
         }
         finally
         {

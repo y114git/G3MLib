@@ -638,6 +638,7 @@ public static partial class MergeService
 
 				if (excludeCodeSensitiveResources &&
 					(path.EndsWith("variables_functions.json", StringComparison.OrdinalIgnoreCase) ||
+					 path.EndsWith("code_patch_metadata.json", StringComparison.OrdinalIgnoreCase) ||
 					 path.EndsWith("object_events.json", StringComparison.OrdinalIgnoreCase)))
 				{
 					continue;
@@ -1238,6 +1239,8 @@ public static partial class MergeService
 			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems);
 			if (mergedVarFuncs != null)
 				finalPfs.AddTextFile("Helpers/variables_functions.json", mergedVarFuncs);
+			else if (MergePartialCodeMetadata(originalData, patchFileSystems, finalPfs) is { } partialCodeMetadata)
+				finalPfs.AddTextFile("Helpers/code_patch_metadata.json", partialCodeMetadata);
 			LogService.Progress(69, 100);
 
 			var mergedObjEvents = MergeObjectEvents(patchFileSystems);
@@ -2545,7 +2548,10 @@ public static partial class MergeService
 		var codeEntries = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
 		Dictionary<string, object>? varCounts = null;
 		var codeMetadata = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
-		var foundAny = SeedVariablesFunctionsFromOriginal(originalData, variables, functions, codeEntries);
+		// Only a patch with full metadata asks for a full table: seeding alone would turn partial
+		// code metadata into a full rewrite, which apply handles differently from each input patch.
+		SeedVariablesFunctionsFromOriginal(originalData, variables, functions, codeEntries);
+		var foundAny = false;
 		variableKeys = [.. variables.Select(v => (v.name, v.instType))];
 		functionKeys = functions.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -2692,14 +2698,55 @@ public static partial class MergeService
 		return JsonSerializer.Serialize(result);
 	}
 
-	private static bool SeedVariablesFunctionsFromOriginal(
+	// Partial code metadata names only the code entries the merged patch carries, like each input's own.
+	private static string? MergePartialCodeMetadata(GameMakerData originalData, PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	{
+		var codeEntries = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+		foreach (var pfs in patches)
+		{
+			var path = $"{pfs.HelpersPrefix}/code_patch_metadata.json";
+			if (!pfs.FileExists(path))
+				continue;
+			if (JsonNode.Parse(pfs.ReadAllText(path))?["codeEntries"] is not JsonArray entries)
+				continue;
+			foreach (var entry in entries)
+			{
+				if (entry?["key"]?.GetValue<string>() is { Length: > 0 } key)
+					codeEntries.TryAdd(key, entry.DeepClone());
+			}
+		}
+
+		// Original entries the merge added for asset-index recompiles need a descriptor too.
+		var names = finalPfs.GmlEntries.Keys.Concat(finalPfs.AsmEntries.Keys)
+			.Select(key => finalPfs.CodeEntryLogicalNames.GetValueOrDefault(key) ?? key)
+			.ToHashSet(StringComparer.Ordinal);
+		var ordered = new JsonArray();
+		foreach (var descriptor in CodeEntryArchiveIdentity.DescribeEntries(originalData, names))
+		{
+			var entry = new JsonObject
+			{
+				["key"] = descriptor.ArchiveKey,
+				["name"] = descriptor.LogicalName,
+				["occurrence"] = descriptor.Occurrence
+			};
+			if (!string.IsNullOrWhiteSpace(descriptor.ParentArchiveKey))
+				entry["parent"] = descriptor.ParentArchiveKey;
+			ordered.Add(codeEntries.Remove(descriptor.ArchiveKey, out var fromPatch) ? fromPatch : entry);
+		}
+		foreach (var entry in codeEntries.Values)
+			ordered.Add(entry);
+		if (ordered.Count == 0)
+			return null;
+
+		return new JsonObject { ["codeEntries"] = ordered, ["completeCodeEntries"] = false }.ToJsonString();
+	}
+
+	private static void SeedVariablesFunctionsFromOriginal(
 		GameMakerData originalData,
 		List<(string name, int instType, int varId)> variables,
 		List<string> functions,
 		Dictionary<string, Dictionary<string, object>> codeEntries)
 	{
-		var added = false;
-
 		foreach (var variable in originalData.Variables ?? [])
 		{
 			var variableEntry = variable;
@@ -2712,7 +2759,6 @@ public static partial class MergeService
 
 			var instType = (int)variableEntry.InstanceType;
 			variables.Add((name, instType, variableEntry.VarID));
-			added = true;
 		}
 
 		foreach (var function in originalData.Functions ?? [])
@@ -2722,7 +2768,6 @@ public static partial class MergeService
 				continue;
 
 			functions.Add(name);
-			added = true;
 		}
 
 		foreach (var descriptor in CodeEntryArchiveIdentity.DescribeEntries(originalData))
@@ -2740,10 +2785,7 @@ public static partial class MergeService
 				entry["parent"] = descriptor.ParentArchiveKey;
 
 			codeEntries[descriptor.ArchiveKey] = entry;
-			added = true;
 		}
-
-		return added;
 	}
 	// Object Events Merge (union per object)
 	private static string? MergeObjectEvents(PatchFileSystem[] patches)
