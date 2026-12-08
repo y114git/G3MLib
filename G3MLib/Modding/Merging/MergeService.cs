@@ -2240,7 +2240,7 @@ public static partial class MergeService
 				continue;
 
 			var score = ComputeAssetOrderDifferenceScore(originalList, patchList);
-			if (score >= selectedScore)
+			if (score > 0 && score >= selectedScore)
 			{
 				selected = patchList;
 				selectedScore = score;
@@ -2252,8 +2252,10 @@ public static partial class MergeService
 
 	private static int ComputeAssetOrderDifferenceScore(List<string> originalList, List<string> patchList)
 	{
+		// Appended entries do not count: a patch that only adds assets keeps the original order as base,
+		// so every patch's new assets follow in patch order.
 		var common = Math.Min(originalList.Count, patchList.Count);
-		var score = Math.Abs(originalList.Count - patchList.Count);
+		var score = Math.Max(originalList.Count - patchList.Count, 0);
 		for (var i = 0; i < common; i++)
 		{
 			if (!string.Equals(originalList[i], patchList[i], StringComparison.Ordinal))

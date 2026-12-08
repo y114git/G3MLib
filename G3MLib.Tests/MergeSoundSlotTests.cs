@@ -83,4 +83,60 @@ public sealed class MergeSoundSlotTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    // Two patches that each append a sound, made from the same original: both fill the same new audio slot.
+    private static async Task<(string Original, List<string> Patches)> CreateAppendedSoundPatchesAsync(string directory)
+    {
+        var original = Path.Combine(directory, "original.win");
+        using (var data = GameMakerData.CreateNew2026LTS())
+        {
+            data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+            AddSound(data, "snd_a", 10);
+            AddSound(data, "snd_b", 20);
+            Write(original, data);
+        }
+
+        var patches = new List<string>();
+        foreach (var (name, seed) in new[] { ("snd_first", (byte)100), ("snd_second", (byte)200) })
+        {
+            var modified = Path.Combine(directory, name + ".win");
+            using (var data = Read(original))
+            {
+                AddSound(data, name, seed);
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, name + ".g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            patches.Add(patch);
+        }
+        return (original, patches);
+    }
+
+    [Fact]
+    public async Task AppendedSoundsFollowPatchOrderAndGetSequentialAudioIds()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-sndorder-").FullName;
+        try
+        {
+            var (original, patches) = await CreateAppendedSoundPatchesAsync(directory);
+
+            var output = Path.Combine(directory, "merged.win");
+            Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            Assert.True((await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            using var merged = Read(output);
+            using var sequential = Read(second);
+            Assert.Equal(["snd_a", "snd_b", "snd_first", "snd_second"], merged.Sounds.Select(s => s.Name.Content));
+            Assert.Equal(
+                sequential.Sounds.Select(s => (s.Name.Content, s.AudioID)).OrderBy(s => s.Content),
+                merged.Sounds.Select(s => (s.Name.Content, s.AudioID)).OrderBy(s => s.Content));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }
