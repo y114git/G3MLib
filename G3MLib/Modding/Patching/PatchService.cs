@@ -6972,6 +6972,8 @@ public partial class PatchService
 			data.Functions.Add(function3);
 		}
 		var remapped = 0;
+		// Functions the target does not list but code still calls (added by an earlier patch) stay in the table
+		var listed = new HashSet<GameMakerFunction>(newList, ReferenceEqualityComparer.Instance);
 		foreach (var listItem2 in data.Code)
 		{
 			foreach (var listItem3 in EnumerateCodeTreeRecursive(listItem2))
@@ -6983,6 +6985,10 @@ public partial class PatchService
 					{
 						instruction.ValueFunction = replacement;
 						remapped++;
+					}
+					else if (!string.IsNullOrEmpty(name3) && instruction.ValueFunction is { } unlisted && listed.Add(unlisted))
+					{
+						data.Functions.Add(unlisted);
 					}
 				}
 			}
@@ -7044,6 +7050,8 @@ public partial class PatchService
 			data.Variables.Add(variable2);
 		}
 		var remapped = 0;
+		// Variables the target does not list but code still uses (added by an earlier patch) stay in the table
+		var listed = new HashSet<GameMakerVariable>(newList, ReferenceEqualityComparer.Instance);
 		foreach (var item in data.Code)
 		{
 			foreach (var listItem2 in EnumerateCodeTreeRecursive(item))
@@ -7068,6 +7076,10 @@ public partial class PatchService
 						{
 							instruction.ValueVariable = replacement;
 							remapped++;
+						}
+						else if (replacement == null && listed.Add(variable3))
+						{
+							data.Variables.Add(variable3);
 						}
 					}
 				}

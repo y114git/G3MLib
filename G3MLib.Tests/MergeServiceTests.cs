@@ -258,6 +258,45 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsAVariableAnEarlierPatchAddedWhenALaterPatchListsAllVariables()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqvars-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_edited", "return 1;");
+                Write(original, data);
+            }
+            var edit = Path.Combine(directory, "edit.win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Script_edited", "global.g3m_first = 1; return 1;");
+                Write(edit, data);
+            }
+            var editPatch = Path.Combine(directory, "edit.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, edit, editPatch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            // A patch that adds code carries the full variable table of its own target, which lacks g3m_first
+            var addPatch = (await CreateCodePatchesAsync(directory, original, "gml_Object_obj_second_Create_0"))[0];
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, editPatch, first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, addPatch, second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            var used = result.Code.ByName("gml_Script_edited").Instructions.Select(i => i.ValueVariable).Single(v => v?.Name?.Content == "g3m_first");
+            Assert.Contains(used, result.Variables);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
