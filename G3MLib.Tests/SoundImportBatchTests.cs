@@ -110,4 +110,23 @@ public sealed class SoundImportBatchTests : IDisposable
         Assert.Null(sound.AudioFile);
         Assert.Empty(data.EmbeddedAudio);
     }
+
+    [Fact]
+    public void NewSoundWithoutAudioFindsItsGroupByNameWhenTheNumberDiffers()
+    {
+        var folder = Path.Combine(_root, "Sounds", "snd_voice");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "snd_voice.json"), "{\"name\": \"snd_voice\", \"file\": \"snd_voice.ogg\", \"type\": \".ogg\", \"groupID\": 3, \"audioID\": 2, \"flags\": 102, \"audioGroupName\": \"voices\"}");
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+        data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("voices") });
+
+        ResourceImportService.SetPatchFileSystem(null);
+        Assert.True(ResourceImportService.Import("Sounds", data, Path.Combine(_root, "Sounds"), cancellationToken: TestContext.Current.CancellationToken));
+
+        var sound = data.Sounds.ByName("snd_voice");
+        Assert.NotNull(sound);
+        Assert.Equal((1, 2), (sound.GroupID, sound.AudioID));
+        Assert.Same(data.AudioGroups[1], sound.AudioGroup);
+    }
 }

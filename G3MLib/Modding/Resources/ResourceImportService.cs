@@ -15,6 +15,9 @@ public static partial class ResourceImportService
 {
 	private sealed class RoomImportLookup
 	{
+		// Instances from a patch made before 2024.14 get their ids after every room is read, above every id the patch names.
+		public List<GameMakerRoom.ParticleSystemInstance> ParticlesWithoutId { get; } = [];
+
 		public Dictionary<string, GameMakerRoom> Rooms { get; } = new Dictionary<string, GameMakerRoom>(StringComparer.Ordinal);
 
 		public Dictionary<string, GameMakerCode> Code { get; } = new Dictionary<string, GameMakerCode>(StringComparer.Ordinal);
@@ -4238,7 +4241,7 @@ public static partial class ResourceImportService
 				var existing = data.Sounds.ByName(soundName);
 				if (existing == null)
 				{
-					var tuple = ReadSoundAudioPlacement(metaFile);
+					var tuple = ReadSoundAudioPlacement(data, metaFile);
 					var (metadataAudioId, _) = tuple;
 					if (tuple.GroupId > 0 && tuple.GroupId >= (data.AudioGroups?.Count ?? 0))
 					{
@@ -4303,7 +4306,7 @@ public static partial class ResourceImportService
 					BatchRun.Item(soundName, ResultKind.Skipped, "Empty audio file");
 					continue;
 				}
-				(var AudioId, var GroupId) = ReadSoundAudioPlacement(metaFile);
+				(var AudioId, var GroupId) = ReadSoundAudioPlacement(data, metaFile);
 				var metadataAudioId2 = AudioId;
 				var metadataGroupId = GroupId;
 				var sound = data.Sounds.ByName(soundName);
@@ -4522,7 +4525,8 @@ public static partial class ResourceImportService
 			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.LegacySafeName(owner.Name.Content)));
 	}
 
-	private static (int AudioId, int GroupId) ReadSoundAudioPlacement(string metaFile)
+	// The group name wins over the number, as in ApplySoundMetadata: group numbers can differ between the patch's file and the target.
+	private static (int AudioId, int GroupId) ReadSoundAudioPlacement(GameMakerData data, string metaFile)
 	{
 		if (!FExists(metaFile))
 		{
@@ -4534,6 +4538,10 @@ public static partial class ResourceImportService
 			var root = jsonDoc.RootElement;
 			var item = root.TryGetProperty("audioID", out var audioIdElm) ? audioIdElm.GetInt32() : (-1);
 			var groupId = root.TryGetProperty("groupID", out var groupIdElm) ? groupIdElm.GetInt32() : (-1);
+			if (root.TryGetProperty("audioGroupName", out var nameElm) && nameElm.GetString() is { Length: > 0 } groupName && data.AudioGroups?.ByName(groupName) is { } named)
+			{
+				groupId = data.AudioGroups.IndexOf(named);
+			}
 			return (AudioId: item, GroupId: groupId);
 		}
 		catch
@@ -4674,7 +4682,8 @@ public static partial class ResourceImportService
 
 	private sealed class SoundGroupBatch : IDisposable
 	{
-		public int? EntryCount(int groupId) => _groups.TryGetValue(groupId, out var group) && group?.File != null ? group.File.Count : null;
+		// A group whose write failed counts as it is on disk: the entries added in memory were not saved.
+		public int? EntryCount(int groupId) => _groups.TryGetValue(groupId, out var group) && group?.File != null && group.Error == null ? group.File.Count : null;
 
 		private sealed class Group
 		{
@@ -4780,6 +4789,7 @@ public static partial class ResourceImportService
 				}
 				catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 				{
+					group.Error = ex.Message;
 					foreach ((var sound, var audio) in group.Sounds)
 					{
 						Log("[ImportSounds] External audiogroup write skipped for " + sound.Name?.Content + ": " + ex.Message);
@@ -5252,6 +5262,10 @@ public static partial class ResourceImportService
 					}
 				}
 			}
+		}
+		foreach (var particle in lookup.ParticlesWithoutId)
+		{
+			particle.InstanceID = ++data.LastParticleSystemInstanceID;
 		}
 		Log("[ImportRooms] Done.");
 	}
@@ -6066,7 +6080,10 @@ public static partial class ResourceImportService
 			if (data.IsVersionAtLeast(2024u, 14u))
 			{
 				// A patch from a version before 2024.14 carries no id; such an instance gets a new one so no two share an id.
-				pi.InstanceID = pElm.TryGetProperty("instanceID", out _) ? ReadRoomInt(pElm, "instanceID") : ++data.LastParticleSystemInstanceID;
+				if (pElm.TryGetProperty("instanceID", out _))
+					pi.InstanceID = ReadRoomInt(pElm, "instanceID");
+				else
+					lookup.ParticlesWithoutId.Add(pi);
 				// The reader tracks the highest id the same way, the runtime keeps no other record of it.
 				data.LastParticleSystemInstanceID = Math.Max(data.LastParticleSystemInstanceID, pi.InstanceID);
 			}
@@ -6309,7 +6326,7 @@ public static partial class ResourceImportService
 			if (!hasAssets || !adElm.TryGetProperty("textItems", out _))
 				newAssets.TextItems = oldAssets.TextItems ?? newAssets.TextItems;
 		}
-		else if (previous.Data is GameMakerRoom.Layer.LayerEffectData && layer.Data is GameMakerRoom.Layer.LayerEffectData && !lElm.TryGetProperty("effectData", out _) && !lElm.TryGetProperty("effectProperties", out _))
+		else if (previous.Data is GameMakerRoom.Layer.LayerEffectData && layer.Data is GameMakerRoom.Layer.LayerEffectData && !lElm.TryGetProperty("effectData", out _) && !lElm.TryGetProperty("effectProperties", out _) && (previous.EffectType?.Content ?? "") == (layer.EffectType?.Content ?? ""))
 		{
 			layer.Data = previous.Data;
 		}
