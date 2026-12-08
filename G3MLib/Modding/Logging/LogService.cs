@@ -66,7 +66,8 @@ public static class LogService
 		{
 			if (progress.IsComplete || progress.Total <= 0)
 				return progress;
-			var percent = (int)Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
+			// Compared in hundredths of a percent, so 50.9 followed by 50.1 counts as going back.
+			var percent = (int)Math.Clamp((long)progress.Current * 10000 / progress.Total, 0, 10000);
 			int seen;
 			do
 			{

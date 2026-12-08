@@ -87,4 +87,18 @@ public sealed class ModdingLogTests
         Assert.Equal([10, 15, 30], progress.Select(p => p.Current));
         Assert.DoesNotContain(progress, p => p.IsComplete);
     }
+
+    [Fact]
+    public void ProgressThatGoesBackWithinOnePercentIsDropped()
+    {
+        List<ModdingProgress> progress = [];
+        using (LogService.BeginScope(null, progress.Add, verbose: false, suppress: false))
+        using (LogService.BeginMonotonicProgress())
+        {
+            LogService.Progress(509, 1000);
+            LogService.Progress(501, 1000);
+            LogService.Progress(510, 1000);
+        }
+        Assert.Equal([509, 510], progress.Select(p => p.Current));
+    }
 }
