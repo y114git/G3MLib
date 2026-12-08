@@ -42,27 +42,41 @@ public static class LogService
 	}
 
 	/// <summary>Keeps the reported percentage from going back while one operation runs; its phases report overlapping ranges.</summary>
+	/// <remarks>Only the outermost operation filters, so a create inside a merge reports through the merge's filter.</remarks>
 	internal static IDisposable BeginMonotonicProgress()
 	{
-		var outer = CurrentScope.Value;
-		var sink = outer is not null ? outer.Progress : ProgressReported;
+		if (CurrentProgressFilter.Value is not null)
+			return NoScope.Instance;
 		var highest = 0;
-		return BeginScope(outer is not null ? outer.Message : MessageLogged, progress =>
+		CurrentProgressFilter.Value = progress =>
 		{
-			if (!progress.IsComplete && progress.Total > 0)
+			if (progress.IsComplete || progress.Total <= 0)
+				return true;
+			var percent = (int)Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
+			int seen;
+			do
 			{
-				var percent = (int)Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
-				int seen;
-				do
-				{
-					seen = Volatile.Read(ref highest);
-					if (percent < seen)
-						return;
-				}
-				while (Interlocked.CompareExchange(ref highest, percent, seen) != seen);
+				seen = Volatile.Read(ref highest);
+				if (percent < seen)
+					return false;
 			}
-			sink?.Invoke(progress);
-		});
+			while (Interlocked.CompareExchange(ref highest, percent, seen) != seen);
+			return true;
+		};
+		return new FilterScope();
+	}
+
+	private static readonly AsyncLocal<Func<ModdingProgress, bool>?> CurrentProgressFilter = new();
+
+	private sealed class FilterScope : IDisposable
+	{
+		public void Dispose() => CurrentProgressFilter.Value = null;
+	}
+
+	private sealed class NoScope : IDisposable
+	{
+		public static readonly NoScope Instance = new();
+		public void Dispose() { }
 	}
 
 	private sealed class Scope(Scope? previous, Action<ModdingLogMessage>? message, Action<ModdingProgress>? progress, bool verbose, bool suppress) : IDisposable
@@ -143,6 +157,8 @@ public static class LogService
 
 	private static void ReportProgress(ModdingProgress progress)
 	{
+		if (CurrentProgressFilter.Value is { } filter && !filter(progress))
+			return;
 		var sink = CurrentScope.Value is { } scope ? scope.Progress : ProgressReported;
 		sink?.Invoke(progress);
 	}
