@@ -113,6 +113,29 @@ public sealed class MergeSoundSlotTests
     }
 
     [Fact]
+    public async Task AppendedSoundsFromTwoPatchesAreNoConflictAndKeepTheirAudio()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-sndslot-").FullName;
+        try
+        {
+            var (original, patches) = await CreateAppendedSoundPatchesAsync(directory);
+
+            var output = Path.Combine(directory, "merged.win");
+            var result = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(0, result.TotalConflicts);
+            using var merged = Read(output);
+            Assert.Equal(Audio(100), merged.Sounds.ByName("snd_first").AudioFile!.Data);
+            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_second").AudioFile!.Data);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AppendedSoundsFollowPatchOrderAndGetSequentialAudioIds()
     {
         var directory = Directory.CreateTempSubdirectory("g3mlib-sndorder-").FullName;

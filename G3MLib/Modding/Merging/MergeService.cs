@@ -859,6 +859,7 @@ public static partial class MergeService
 
 			var originalAssetOrder = ExtractAssetOrder(originalData);
 			var originalEmbeddedTextureCount = originalData.EmbeddedTextures?.Count ?? 0;
+			var originalEmbeddedAudioCount = originalData.EmbeddedAudio?.Count ?? 0;
 			var originalTpiCount = originalData.TexturePageItems?.Count ?? 0;
 
 			// Pre-compute original hashes + info only when raw data/xdelta inputs need conversion.
@@ -994,6 +995,12 @@ public static partial class MergeService
 					}
 
 					if (existingData.AsSpan().SequenceEqual(fileData))
+						continue;
+
+					// Patches that each add a sound fill the same first free audio slot; the audioID remap
+					// after the loop gives every new sound its own slot and payload.
+					if (filePath.StartsWith("EmbeddedAudio/", StringComparison.OrdinalIgnoreCase) &&
+						ParseTrailingIndex(Path.GetFileNameWithoutExtension(filePath)) >= originalEmbeddedAudioCount)
 						continue;
 
 					if (ShouldKeepExistingLanguageSprite(filePath))
@@ -1959,7 +1966,7 @@ public static partial class MergeService
 
 		if (remapped > 0)
 		{
-			RestoreAffectedEmbeddedAudioEntries(finalPfs, sourcePayloads, affected);
+			RestoreAffectedEmbeddedAudioEntries(finalPfs, sourcePayloads, affected, remaps);
 			LogService.Log($"[MergeService] Remapped {remapped} embedded sound audioID collision(s)");
 		}
 		return new SoundAudioIdRemapResult(remaps, affected);
@@ -1968,7 +1975,8 @@ public static partial class MergeService
 	private static void RestoreAffectedEmbeddedAudioEntries(
 		PatchFileSystem finalPfs,
 		Dictionary<string, MergedSoundPayload> sourcePayloads,
-		HashSet<string> affectedSoundNames)
+		HashSet<string> affectedSoundNames,
+		Dictionary<string, (int OldAudioId, int NewAudioId)> remaps)
 	{
 		foreach (var soundName in affectedSoundNames)
 		{
@@ -1980,7 +1988,9 @@ public static partial class MergeService
 				continue;
 			}
 
-			WriteEmbeddedAudioEntry(finalPfs, payload.AudioId, payload.AudioBytes);
+			// The source payload still names the patch's own slot; a remapped sound owns its new slot now.
+			var audioId = remaps.TryGetValue(soundName, out var remap) ? remap.NewAudioId : payload.AudioId;
+			WriteEmbeddedAudioEntry(finalPfs, audioId, payload.AudioBytes);
 			WriteSoundAudioPayload(finalPfs, soundName, payload);
 		}
 	}
