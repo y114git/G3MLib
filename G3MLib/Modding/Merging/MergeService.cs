@@ -1344,7 +1344,9 @@ public static partial class MergeService
 					tempFiles.Add(applyZipPath);
 				}
 
-				var applyResult = await PatchService.ApplyPatchAsync(originalPath, applyZipPath, options.ApplyPath).ConfigureAwait(false);
+				PatchApplyResult applyResult;
+				using (LogService.BeginNestedRange(88, 99))
+					applyResult = await PatchService.ApplyPatchAsync(originalPath, applyZipPath, options.ApplyPath).ConfigureAwait(false);
 				LogService.SetOperation("Merging");
 				if (!applyResult.Success)
 					return new MergeResult
@@ -1555,6 +1557,7 @@ public static partial class MergeService
 			for (var i = 0; i < patchPaths.Count; i++)
 			{
 				LogService.Progress(5 + i * 70 / patchPaths.Count, 100);
+				using var applyRange = LogService.BeginNestedRange(5 + i * 70 / patchPaths.Count, 5 + (i + 1) * 70 / patchPaths.Count);
 
 				var normalizedPatchPath = normalizedPatchPaths[i];
 				var manifest = await TryReadPatchManifestAsync(normalizedPatchPath).ConfigureAwait(false);

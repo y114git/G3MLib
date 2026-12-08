@@ -42,41 +42,63 @@ public static class LogService
 	}
 
 	/// <summary>Keeps the reported percentage from going back while one operation runs; its phases report overlapping ranges.</summary>
-	/// <remarks>Only the outermost operation filters, so a create inside a merge reports through the merge's filter.</remarks>
+	/// <remarks>
+	/// An operation inside another one, such as an apply inside a merge, reports its 0 to 100 inside the part the outer one gave it with
+	/// <see cref="BeginNestedRange"/>, or nothing when it was given none, so it cannot hide the outer progress.
+	/// </remarks>
 	internal static IDisposable BeginMonotonicProgress()
 	{
-		if (CurrentProgressFilter.Value is not null)
-			return NoScope.Instance;
+		var previous = CurrentProgressFilter.Value;
+		if (previous is not null)
+		{
+			var range = NestedRange.Value;
+			CurrentProgressFilter.Value = progress =>
+			{
+				if (range is not { } r || progress.IsComplete || progress.Total <= 0)
+					return null;
+				var percent = Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
+				return previous(new ModdingProgress { Operation = progress.Operation, Current = r.Start + (int)(percent * (r.End - r.Start) / 100), Total = 100 });
+			};
+			return new FilterScope(previous);
+		}
 		var highest = 0;
 		CurrentProgressFilter.Value = progress =>
 		{
 			if (progress.IsComplete || progress.Total <= 0)
-				return true;
+				return progress;
 			var percent = (int)Math.Clamp((long)progress.Current * 100 / progress.Total, 0, 100);
 			int seen;
 			do
 			{
 				seen = Volatile.Read(ref highest);
 				if (percent < seen)
-					return false;
+					return null;
 			}
 			while (Interlocked.CompareExchange(ref highest, percent, seen) != seen);
-			return true;
+			return progress;
 		};
-		return new FilterScope();
+		return new FilterScope(null);
 	}
 
-	private static readonly AsyncLocal<Func<ModdingProgress, bool>?> CurrentProgressFilter = new();
-
-	private sealed class FilterScope : IDisposable
+	/// <summary>The part of the outer percentage that the next operation started inside this one reports into.</summary>
+	internal static IDisposable BeginNestedRange(int start, int end)
 	{
-		public void Dispose() => CurrentProgressFilter.Value = null;
+		var previous = NestedRange.Value;
+		NestedRange.Value = (start, end);
+		return new RangeScope(previous);
 	}
 
-	private sealed class NoScope : IDisposable
+	private static readonly AsyncLocal<Func<ModdingProgress, ModdingProgress?>?> CurrentProgressFilter = new();
+	private static readonly AsyncLocal<(int Start, int End)?> NestedRange = new();
+
+	private sealed class FilterScope(Func<ModdingProgress, ModdingProgress?>? previous) : IDisposable
 	{
-		public static readonly NoScope Instance = new();
-		public void Dispose() { }
+		public void Dispose() => CurrentProgressFilter.Value = previous;
+	}
+
+	private sealed class RangeScope((int Start, int End)? previous) : IDisposable
+	{
+		public void Dispose() => NestedRange.Value = previous;
 	}
 
 	private sealed class Scope(Scope? previous, Action<ModdingLogMessage>? message, Action<ModdingProgress>? progress, bool verbose, bool suppress) : IDisposable
@@ -157,8 +179,12 @@ public static class LogService
 
 	private static void ReportProgress(ModdingProgress progress)
 	{
-		if (CurrentProgressFilter.Value is { } filter && !filter(progress))
-			return;
+		if (CurrentProgressFilter.Value is { } filter)
+		{
+			if (filter(progress) is not { } kept)
+				return;
+			progress = kept;
+		}
 		var sink = CurrentScope.Value is { } scope ? scope.Progress : ProgressReported;
 		sink?.Invoke(progress);
 	}

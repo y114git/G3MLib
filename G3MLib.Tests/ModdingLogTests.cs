@@ -63,4 +63,28 @@ public sealed class ModdingLogTests
         Assert.True(progress[^1].IsComplete);
         Assert.Equal("kept", Assert.Single(messages).Message);
     }
+
+    [Fact]
+    public void AnOperationInsideAnotherReportsInsideItsRangeOrNotAtAll()
+    {
+        List<ModdingProgress> progress = [];
+        using (LogService.BeginScope(null, progress.Add, verbose: false, suppress: false))
+        using (LogService.BeginMonotonicProgress())
+        {
+            LogService.Progress(10, 100);
+            using (LogService.BeginNestedRange(10, 20))
+            using (LogService.BeginMonotonicProgress())
+            {
+                LogService.Progress(50, 100);
+                LogService.ProgressComplete();
+            }
+            using (LogService.BeginMonotonicProgress())
+            {
+                LogService.Progress(90, 100);
+            }
+            LogService.Progress(30, 100);
+        }
+        Assert.Equal([10, 15, 30], progress.Select(p => p.Current));
+        Assert.DoesNotContain(progress, p => p.IsComplete);
+    }
 }
