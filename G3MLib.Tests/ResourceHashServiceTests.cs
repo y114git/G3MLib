@@ -31,7 +31,7 @@ public sealed class ResourceHashServiceTests
 
         var sprites = ResourceHashService.HashAll(data)["Sprites"];
 
-        Assert.Equal("bed0ccf804ea4fcbb064c31a96aa31055cd9e5e9506840e2b42a63bfc4e31888", sprites["spr_probe"]);
+        Assert.Equal("fdd977179a565ed4bb5071de789bd73e33305c1ed81d64e2933b6a03bd8151c4", sprites["spr_probe"]);
     }
 
     [Fact("ResourceHashServiceTests.cs", 22)]

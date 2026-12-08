@@ -621,6 +621,8 @@ public static partial class ResourceHashService
 					w.WriteNumber("specialOrGMS2PlaybackSpeed", gameMakerSprite.GMS2PlaybackSpeed);
 					w.WriteNumber("specialOrGMS2PlaybackSpeedType", (int)gameMakerSprite.GMS2PlaybackSpeedType);
 					w.WriteBoolean("isSpecialType", gameMakerSprite.IsSpecialType);
+				w.WriteNumber("sVersion", gameMakerSprite.SVersion);
+				w.WriteNumber("sSpriteType", (int)gameMakerSprite.SSpriteType);
 					w.WriteNumber("spineVersion", gameMakerSprite.SpineVersion);
 					if (gameMakerSprite.SpineJSON != null)
 					{
@@ -1696,6 +1698,7 @@ public static partial class ResourceHashService
 					w.WriteNumber("linearDamping", gameMakerGameObject.LinearDamping);
 					w.WriteNumber("angularDamping", gameMakerGameObject.AngularDamping);
 					w.WriteNumber("friction", gameMakerGameObject.Friction);
+					w.WriteBoolean("awake", gameMakerGameObject.Awake);
 					w.WriteBoolean("kinematic", gameMakerGameObject.Kinematic);
 					w.WriteStartArray("events");
 					for (var num = 0; num < gameMakerGameObject.Events.Count; num++)

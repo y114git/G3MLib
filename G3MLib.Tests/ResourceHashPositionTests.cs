@@ -105,4 +105,17 @@ public sealed class ResourceHashPositionTests
         Assert.Equal(CodeHash(first), CodeHash(moved));
         Assert.NotEqual(CodeHash(first), CodeHash(changed));
     }
+
+    [Fact]
+    public void SpriteVersionAndObjectAwakeChangeTheirHashes()
+    {
+        using var data = SpriteData(0, 200);
+        data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_a") });
+        var spriteBefore = SpriteHash(data);
+        var objectBefore = ResourceHashService.HashAll(data)["GameObjects"]["obj_a"];
+        data.Sprites[0].SVersion = 3;
+        data.GameObjects[0].Awake = !data.GameObjects[0].Awake;
+        Assert.NotEqual(spriteBefore, SpriteHash(data));
+        Assert.NotEqual(objectBefore, ResourceHashService.HashAll(data)["GameObjects"]["obj_a"]);
+    }
 }
