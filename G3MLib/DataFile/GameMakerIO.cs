@@ -348,10 +348,11 @@ public class GameMakerReader : AdaptiveBinaryReader
         {
             data.FORM.UnserializeChunk(this);
         }
-        catch (Exception e) when (countError is not null && e is not OperationCanceledException)
+        catch (Exception e) when (countError is not null && e is not OperationCanceledException and not OutOfMemoryException)
         {
             // A read that fails after a failed counting pass may fail further away from the damage, which the counting pass saw first.
-            throw new GameMakerSerializationException(e.Message + "\nThe object counting pass failed before: " + countError.Message, e);
+            var message = e.Message + "\nThe object counting pass failed before: " + countError.Message;
+            throw e is IOException ? new IOException(message, e) : new GameMakerSerializationException(message, e);
         }
         lenReader.ToHere();
         if (!ReadOnlyGEN8 && Position < Length)
