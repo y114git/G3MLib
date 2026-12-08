@@ -4,6 +4,19 @@
 
 ### Fixed
 
+- A patch that adds sounds stored in an external audio group keeps them when the patch has no audio for them, which happens when a patch is made from an xdelta next to the original audio group files. The sounds point at their group entry, as in the mod's data file. Before, they were skipped and the game crashed with "invalid reference to (sound)".
+- A patch that adds a sound played from a separate audio file keeps it. Before, it was skipped too.
+- A sound whose audio group does not exist in the target makes the apply fail and names the sound instead of being skipped.
+- Patch create no longer takes audio from an audio group file that is the same as the original's, such as the copies next to an xdelta output. A sound the mod moved to another entry of that group is saved with its settings and entry number only. Before, the clip that sat at the new entry in the original file was saved and written over the mod's clip when the patch was applied.
+- Patch create warns once, with the sound names, when the audio group files next to the data file do not have the audio of sounds it saves. Patch apply warns when new sounds point at audio group entries or audio files that are not next to the data file.
+- A sound of an external audio group whose clip the mod moved to another entry of the group file is part of the patch and points at the new entry. Before, it counted as unchanged when the clip itself was the same, so it kept the old entry number and played the wrong clip with the mod's group files.
+- Rooms keep the effect properties of their layers, the sequences, nine slices, particle systems and text items of their asset layers, and the difference between an empty and a missing effect type when a patch adds or changes them. Before, a new room or layer lost them. A room is compared by everything a patch carries for it.
+- A patched room whose asset layer the patch built anew reads back. Before, a list the version writes was left out, and the saved file failed to read with "Reading out of chunk bounds".
+- A patch that adds resources without changing code keeps their order. Before, the new resources were added by name, so their numbers differed from the mod's.
+- Texture pages stored in a texture group file are carried by a patch as external pages with their size and place in the group. Before, the patch held a 1 by 1 placeholder that failed the apply with "Unable to read beyond the end of the stream". Their hash uses these values instead of the picture, an export still writes the picture when the texture group file loads, and a patch made before this version leaves external pages of the target as they are. The data cache layout changed (schema 7), so caches written by older versions are rebuilt once.
+- Changes a patch cannot apply because the target has no chunk for them (for example tags or sequences in an older file) are reported as warnings of the apply instead of being dropped silently.
+- A data file that fails to read after the object counting pass found damage reports the counting error, which points at the damaged chunk, instead of a later "Object reference not set to an instance of an object".
+- The progress of a patch create, apply or merge no longer goes back between phases, and an apply inside a merge reports within the merge's progress.
 - A project build or resource import that has a texture page folder with a higher number than a missing one fails and names the missing page. Before, the empty page in between failed the save with "No image assigned to embedded texture".
 - A shader blob marked present without data is written as absent instead of failing the save with "Value cannot be null".
 - A collision mask entry without data is written as an empty mask, and a Spine sprite without a texture blob is written with an empty one, instead of failing the save.
