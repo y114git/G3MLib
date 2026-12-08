@@ -2359,7 +2359,7 @@ public static partial class ResourceExportService
 	private static void WriteRoomBackgrounds(Utf8JsonWriter w, GameMakerRoom room)
 	{
 		w.WriteStartArray("backgrounds");
-		foreach (var bg in room.Backgrounds)
+		foreach (var bg in room.Backgrounds ?? [])
 		{
 			w.WriteStartObject();
 			w.WriteBoolean("enabled", bg.Enabled);
@@ -2380,7 +2380,7 @@ public static partial class ResourceExportService
 	private static void WriteRoomViews(Utf8JsonWriter w, GameMakerRoom room)
 	{
 		w.WriteStartArray("views");
-		foreach (var v in room.Views)
+		foreach (var v in room.Views ?? [])
 		{
 			w.WriteStartObject();
 			w.WriteBoolean("enabled", v.Enabled);
@@ -2405,7 +2405,7 @@ public static partial class ResourceExportService
 	private static void WriteRoomGameObjects(GameMakerData data, Utf8JsonWriter w, GameMakerRoom room)
 	{
 		w.WriteStartArray("gameObjects");
-		foreach (var o in room.GameObjects)
+		foreach (var o in room.GameObjects ?? [])
 		{
 			w.WriteStartObject();
 			w.WriteNumber("x", o.X);
@@ -2431,7 +2431,7 @@ public static partial class ResourceExportService
 	private static void WriteRoomTiles(Utf8JsonWriter w, GameMakerRoom room)
 	{
 		w.WriteStartArray("tiles");
-		foreach (var t in room.Tiles)
+		foreach (var t in room.Tiles ?? [])
 		{
 			w.WriteStartObject();
 			w.WriteNumber("x", t.X);

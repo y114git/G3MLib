@@ -6063,9 +6063,10 @@ public static partial class ResourceImportService
 				ScaleY = ReadRoomFloat(pElm, "scaleY"),
 				Rotation = ReadRoomFloat(pElm, "rotation")
 			};
-			if (data.IsVersionAtLeast(2024u, 14u) && pElm.TryGetProperty("instanceID", out _))
+			if (data.IsVersionAtLeast(2024u, 14u))
 			{
-				pi.InstanceID = ReadRoomInt(pElm, "instanceID");
+				// A patch from a version before 2024.14 carries no id; such an instance gets a new one so no two share an id.
+				pi.InstanceID = pElm.TryGetProperty("instanceID", out _) ? ReadRoomInt(pElm, "instanceID") : ++data.LastParticleSystemInstanceID;
 				// The reader tracks the highest id the same way, the runtime keeps no other record of it.
 				data.LastParticleSystemInstanceID = Math.Max(data.LastParticleSystemInstanceID, pi.InstanceID);
 			}
