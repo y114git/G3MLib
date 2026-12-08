@@ -1478,6 +1478,51 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task ApplyPatchKeepsAssetTagsOnTheirSpritesAfterSpriteInsertion()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "tags.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+            var reportPath = Path.Combine(directory, "tags.md");
+            const int spriteTagType = 1 << 24;
+
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_a"), Width = 1, Height = 1 });
+                original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_b"), Width = 1, Height = 1 });
+                original.Tags.AssetTags[spriteTagType | 1] = [original.Strings.MakeString("hero")];
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                modified.Sprites.Insert(0, new GameMakerSprite { Name = modified.Strings.MakeString("spr_new"), Width = 1, Height = 1 });
+                modified.Tags.AssetTags.Clear();
+                modified.Tags.AssetTags[spriteTagType | 2] = [modified.Strings.MakeString("hero"), modified.Strings.MakeString("dark")];
+                Write(modifiedPath, modified);
+            }
+
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            var diff = await DiffService.CompareAsync(outputPath, modifiedPath, reportPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(diff.Success, diff.Error);
+            Assert.True(diff.DifferenceCount == 0, await File.ReadAllTextAsync(reportPath, TestContext.Current.CancellationToken));
+            using var output = Read(outputPath);
+            var tagged = Assert.Single(output.Tags.AssetTags);
+            Assert.Equal("spr_b", output.Sprites[tagged.Key & 0xFFFFFF].Name.Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ApplyPatchKeepsCodeLocalsCountsAndSharedVariableNames()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");

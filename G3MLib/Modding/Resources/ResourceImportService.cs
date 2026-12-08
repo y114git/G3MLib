@@ -2458,12 +2458,38 @@ public static partial class ResourceImportService
 		return true;
 	}
 
-	private static bool IsAssetTagIdValid(GameMakerData data, int assetId)
+	private static string? GetAssetTagOwnerName(GameMakerData data, int assetId)
 	{
 		var type = (ResourceType)(assetId >> 24);
 		var rawIndex = assetId & 0xFFFFFF;
 		var index = (type == ResourceType.Script) ? (rawIndex - 100000) : rawIndex;
-		return ResourceAssetUtil.GetAssetNameByTagType(data, type, index) != null;
+		return ResourceAssetUtil.GetAssetNameByTagType(data, type, index);
+	}
+
+	private static bool IsAssetTagIdValid(GameMakerData data, int assetId) => GetAssetTagOwnerName(data, assetId) != null;
+
+	// Asset tag ids hold asset indices, so they are read as names before assets move and written back as ids after
+	internal static List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> CaptureAssetTagOwners(GameMakerData data) =>
+		[.. (data.Tags?.AssetTags ?? []).Select(kvp => (kvp.Key, GetAssetTagOwnerName(data, kvp.Key), kvp.Value))];
+
+	internal static void RestoreAssetTagOwners(GameMakerData data, List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> owners)
+	{
+		if (data.Tags?.AssetTags == null || owners.Count == 0)
+		{
+			return;
+		}
+		data.Tags.AssetTags.Clear();
+		foreach (var (assetId, name, tags) in owners)
+		{
+			if (name == null)
+			{
+				data.Tags.AssetTags[assetId] = tags;
+			}
+			else if (TryEncodeAssetTagId(data, ((ResourceType)(assetId >> 24)).ToString(), name, out var currentId))
+			{
+				data.Tags.AssetTags[currentId] = tags;
+			}
+		}
 	}
 
 	private static int GetAssetIndexByTagType(GameMakerData data, ResourceType type, string assetName)

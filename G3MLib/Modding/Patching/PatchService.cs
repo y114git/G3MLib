@@ -57,6 +57,8 @@ public partial class PatchService
 		public string? CodeMetadataForFinalCleanup { get; set; }
 
 		public bool GmlCompilationRan { get; set; }
+
+		public List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> AssetTagOwners { get; set; } = [];
 	}
 
 	internal static class ScriptCodeResolver
@@ -440,6 +442,7 @@ public partial class PatchService
 		nonCodeImportSw.Start();
 		var deferredDeletionsApplied = false;
 		HashSet<(string ResourceType, string Name)> deletedBeforeImport = [];
+		preparation.AssetTagOwners = ResourceImportService.CaptureAssetTagOwners(data);
 		foreach (var resourceType in resourceTypes)
 		{
 			if (IsDeferredDeletionResourceType(resourceType))
@@ -591,6 +594,10 @@ public partial class PatchService
 					logMessage4.AppendLiteral("MB");
 				}
 				LogService.Log(ref logMessage4);
+			}
+			if (resourceType == "Tags")
+			{
+				preparation.AssetTagOwners = ResourceImportService.CaptureAssetTagOwners(data);
 			}
 			if (resourceType == "Sprites")
 			{
@@ -2443,6 +2450,7 @@ public partial class PatchService
 				preparation.GmlCompilationRan |= RecompileUntouchedCodeForAssetOrderShifts(data, preparation.AssetNamesAtCodeImportStart, preparation.OriginalGmlForCodeRemap, preparation.PatchCodeEntryNames, preparation.VariablesFunctionsContent, capturedObjectEvents);
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
+			ResourceImportService.RestoreAssetTagOwners(data, preparation.AssetTagOwners);
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
 			if (!preparation.GmlCompilationRan)
 			{
