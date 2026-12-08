@@ -554,19 +554,15 @@ public static class DataIntegrityService
 		{
 			foreach (var code in data.Code ?? [])
 			{
-				var codeName = code?.Name?.Content;
-				if (!string.IsNullOrEmpty(codeName) && code.ParentEntry == null && codeName.StartsWith("gml_Script_", StringComparison.Ordinal) && !codeName.StartsWith("gml_Script_anon_", StringComparison.Ordinal))
+				if (code is { ParentEntry: null } && PatchService.MissingScriptNameForCode(code, scriptNames) is { } scriptName)
 				{
-					var scriptName = codeName["gml_Script_".Length..];
-					if (!string.IsNullOrEmpty(scriptName) && !scriptNames.Contains(codeName) && scriptNames.Add(scriptName))
+					scriptNames.Add(scriptName);
+					data.Scripts.Add(new GameMakerScript
 					{
-						data.Scripts.Add(new GameMakerScript
-						{
-							Name = data.Strings.MakeString(scriptName),
-							Code = code
-						});
-						created++;
-					}
+						Name = data.Strings.MakeString(scriptName),
+						Code = code
+					});
+					created++;
 				}
 			}
 		}

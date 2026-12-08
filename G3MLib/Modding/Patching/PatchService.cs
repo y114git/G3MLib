@@ -3198,6 +3198,22 @@ public partial class PatchService
 		}
 	}
 
+	// GMS1 and pre-2.3 data name the script of top-level gml_Script_X code X, while 2.3+ function children keep the code name
+	internal static string? MissingScriptNameForCode(GameMakerCode code, HashSet<string> scriptNames)
+	{
+		var codeName = code.Name?.Content;
+		if (string.IsNullOrEmpty(codeName) || !codeName.StartsWith("gml_Script_", StringComparison.Ordinal) || scriptNames.Contains(codeName))
+		{
+			return null;
+		}
+		if (code.ParentEntry != null)
+		{
+			return codeName;
+		}
+		var scriptName = codeName["gml_Script_".Length..];
+		return codeName.StartsWith("gml_Script_anon_", StringComparison.Ordinal) || scriptName.Length == 0 || scriptNames.Contains(scriptName) ? null : scriptName;
+	}
+
 	private static void EnsureScriptEntriesForLiveScriptCode(GameMakerData data)
 	{
 		if (data.Scripts == null || data.Code == null)
@@ -3227,14 +3243,14 @@ public partial class PatchService
 		{
 			foreach (var code in EnumerateCodeTreeRecursive(item))
 			{
-				var codeName = code?.Name?.Content;
-				if (!string.IsNullOrEmpty(codeName) && codeName.StartsWith("gml_Script_", StringComparison.Ordinal) && scriptNames.Add(codeName))
+				if (code != null && MissingScriptNameForCode(code, scriptNames) is { } scriptName)
 				{
+					scriptNames.Add(scriptName);
 					data.Scripts.Add(new GameMakerScript
 					{
-						Name = data.Strings.MakeString(codeName),
+						Name = data.Strings.MakeString(scriptName),
 						Code = code,
-						IsConstructor = codeName.StartsWith("gml_Script____struct___", StringComparison.Ordinal)
+						IsConstructor = code.Name.Content.StartsWith("gml_Script____struct___", StringComparison.Ordinal)
 					});
 					created++;
 				}

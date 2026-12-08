@@ -1578,6 +1578,62 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task ApplyPatchKeepsOneScriptForTopLevelScriptCodeNamedWithoutPrefix()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var modifiedPath = Path.Combine(directory, "modified.win");
+            var patchPath = Path.Combine(directory, "script.g3mpatch");
+            var outputPath = Path.Combine(directory, "output.win");
+
+            // GMS1 data names the script of the top-level code gml_Script_probe just probe
+            using (var original = GameMakerData.CreateNew2026LTS())
+            {
+                var code = GameMakerCode.CreateEmptyEntry(original, "gml_Script_probe");
+                original.Scripts.Add(new GameMakerScript { Name = original.Strings.MakeString("probe"), Code = code });
+                Write(originalPath, original);
+            }
+            using (var modified = Read(originalPath))
+            {
+                CodeImportGroup group = new(modified);
+                group.QueueReplace(modified.Code.ByName("gml_Script_probe"), "return 2;");
+                group.Import();
+                Write(modifiedPath, modified);
+            }
+
+            var created = await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var output = Read(outputPath);
+            var script = Assert.Single(output.Scripts, s => s.Code?.Name?.Content == "gml_Script_probe");
+            Assert.Equal("probe", script.Name.Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MissingScriptNameForCodeAcceptsBothScriptNameSpellings()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        var root = GameMakerCode.CreateEmptyEntry(data, "gml_Script_probe");
+        var child = GameMakerCode.CreateEmptyEntry(data, "gml_Script_inner");
+        child.ParentEntry = GameMakerCode.CreateEmptyEntry(data, "gml_GlobalScript_inner");
+
+        Assert.Null(PatchService.MissingScriptNameForCode(root, ["probe"]));
+        Assert.Null(PatchService.MissingScriptNameForCode(root, ["gml_Script_probe"]));
+        Assert.Equal("probe", PatchService.MissingScriptNameForCode(root, []));
+        Assert.Equal("gml_Script_inner", PatchService.MissingScriptNameForCode(child, ["inner"]));
+        Assert.Null(PatchService.MissingScriptNameForCode(child, ["gml_Script_inner"]));
+    }
+
+    [Fact]
     public async Task ApplyPatchDeletesRoomFromRoomOrderAndShiftsCollisionTargets()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
