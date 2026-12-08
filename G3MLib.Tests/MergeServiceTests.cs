@@ -297,6 +297,45 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyDropsAVariableOnlyTheReplacedCodeUsedWhenTheFullTableDoesNotListIt()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-dropvar-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_edited", "global.g3m_old = 1; return 1;");
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            int expectedVariables;
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Script_edited", "return 1;");
+                ImportCode(data, "gml_Script_added", "return 2;");
+                data.Variables.Remove(data.Variables.Single(v => v.Name.Content == "g3m_old"));
+                expectedVariables = data.Variables.Count;
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Equal(expectedVariables, result.Variables.Count);
+            Assert.DoesNotContain(result.Variables, v => v.Name.Content == "g3m_old");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

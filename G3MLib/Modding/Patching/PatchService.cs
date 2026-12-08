@@ -5333,7 +5333,7 @@ public partial class PatchService
 		{
 			if (hasFunctionVariableTables)
 			{
-				ApplyTargetFunctionVariableTables(data, root, "precompile");
+				ApplyTargetFunctionVariableTables(data, root, "precompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames));
 			}
 			ctx = new GlobalDecompileContext(data);
 			ctx.PrepareForCompilation();
@@ -6215,7 +6215,7 @@ public partial class PatchService
 		var functionReconcileSw = Stopwatch.StartNew();
 		if (hasFunctionVariableTables && !gmlCompilationRan)
 		{
-			ApplyTargetFunctionVariableTables(data, root, "postcompile");
+			ApplyTargetFunctionVariableTables(data, root, "postcompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames));
 		}
 		else if (hasFunctionVariableTables)
 		{
@@ -6927,13 +6927,17 @@ public partial class PatchService
 		return failed;
 	}
 
-	private static void ApplyTargetFunctionVariableTables(GameMakerData data, JsonElement root, string phase)
+	private static void ApplyTargetFunctionVariableTables(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames)
 	{
-		ApplyTargetFunctionsExact(data, root, phase);
-		ApplyTargetVariablesExact(data, root, phase);
+		ApplyTargetFunctionsExact(data, root, phase, patchedCodeNames);
+		ApplyTargetVariablesExact(data, root, phase, patchedCodeNames);
 	}
 
-	private static void ApplyTargetFunctionsExact(GameMakerData data, JsonElement root, string phase)
+	// Code the patch replaces gets its references from the patch, so only the rest keeps unlisted table entries alive.
+	private static HashSet<string> PatchedCodeNames(Dictionary<string, string> gmlEntries, Dictionary<string, string> asmEntries, Dictionary<string, string>? codeEntryLogicalNames) =>
+		[.. gmlEntries.Keys.Concat(asmEntries.Keys).Select(key => codeEntryLogicalNames?.GetValueOrDefault(key) ?? key)];
+
+	private static void ApplyTargetFunctionsExact(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames)
 	{
 		if (!root.TryGetProperty("functions", out var funcArray))
 		{
@@ -6976,6 +6980,7 @@ public partial class PatchService
 		var listed = new HashSet<GameMakerFunction>(newList, ReferenceEqualityComparer.Instance);
 		foreach (var listItem2 in data.Code)
 		{
+			var keepsUnlisted = !patchedCodeNames.Contains(listItem2?.Name?.Content ?? "");
 			foreach (var listItem3 in EnumerateCodeTreeRecursive(listItem2))
 			{
 				foreach (var instruction in listItem3.Instructions ?? [])
@@ -6986,7 +6991,7 @@ public partial class PatchService
 						instruction.ValueFunction = replacement;
 						remapped++;
 					}
-					else if (!string.IsNullOrEmpty(name3) && instruction.ValueFunction is { } unlisted && listed.Add(unlisted))
+					else if (keepsUnlisted && !string.IsNullOrEmpty(name3) && instruction.ValueFunction is { } unlisted && listed.Add(unlisted))
 					{
 						data.Functions.Add(unlisted);
 					}
@@ -7006,7 +7011,7 @@ public partial class PatchService
 		LogService.Log(ref handler);
 	}
 
-	private static void ApplyTargetVariablesExact(GameMakerData data, JsonElement root, string phase)
+	private static void ApplyTargetVariablesExact(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames)
 	{
 		if (!root.TryGetProperty("variables", out var varArray))
 		{
@@ -7054,6 +7059,7 @@ public partial class PatchService
 		var listed = new HashSet<GameMakerVariable>(newList, ReferenceEqualityComparer.Instance);
 		foreach (var item in data.Code)
 		{
+			var keepsUnlisted = !patchedCodeNames.Contains(item?.Name?.Content ?? "");
 			foreach (var listItem2 in EnumerateCodeTreeRecursive(item))
 			{
 				foreach (var instruction in listItem2.Instructions ?? [])
@@ -7077,7 +7083,7 @@ public partial class PatchService
 							instruction.ValueVariable = replacement;
 							remapped++;
 						}
-						else if (replacement == null && listed.Add(variable3))
+						else if (keepsUnlisted && replacement == null && listed.Add(variable3))
 						{
 							data.Variables.Add(variable3);
 						}
@@ -7085,17 +7091,7 @@ public partial class PatchService
 				}
 			}
 		}
-		var handler = new LogInterpolatedStringHandler(49, 3, out var shouldAppend);
-		if (shouldAppend)
-		{
-			handler.AppendLiteral("[ImportCodeEntries] Variables ");
-			handler.AppendFormatted(phase);
-			handler.AppendLiteral(": exact=");
-			handler.AppendFormatted(data.Variables.Count);
-			handler.AppendLiteral(", remapped=");
-			handler.AppendFormatted(remapped);
-		}
-		LogService.Log(ref handler);
+		LogService.Log($"[ImportCodeEntries] Variables {phase}: exact={data.Variables.Count}, remapped={remapped}");
 	}
 
 	private static GameMakerString MakeStringCached(GameMakerData data, Dictionary<string, GameMakerString> stringLookup, string content)
