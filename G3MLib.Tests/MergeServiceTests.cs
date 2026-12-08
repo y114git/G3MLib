@@ -228,6 +228,36 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsObjectCodeOfAnEarlierPatchThatALaterCompleteCodeListDoesNotName()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqcode-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+                Write(original, data);
+            var patches = await CreateCodePatchesAsync(directory, original, "gml_Object_obj_first_Create_0", "gml_Script_second");
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            var code = result.Code.ByName("gml_Object_obj_first_Create_0");
+            Assert.NotNull(code);
+            Assert.NotNull(result.Code.ByName("gml_Script_second"));
+            var create = Assert.Single(result.GameObjects.ByName("obj_first").Events[0]);
+            Assert.Same(code, Assert.Single(create.Actions).CodeId);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

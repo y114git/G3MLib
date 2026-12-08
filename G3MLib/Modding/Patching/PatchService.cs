@@ -890,7 +890,7 @@ public partial class PatchService
 				handler.AppendLiteral(" ASM entries from PFS");
 			}
 			LogService.Log(ref handler);
-			ImportCodeEntriesDirect(data, new CodeImportSources(pfs.GmlEntries, pfs.AsmEntries, pfs.AsmEntryPaths, pfs.CodeEntryLogicalNames, codeMetadata, objectEvents), out var gmlCompilationRan);
+			ImportCodeEntriesDirect(data, new CodeImportSources(pfs.GmlEntries, pfs.AsmEntries, pfs.AsmEntryPaths, pfs.CodeEntryLogicalNames, codeMetadata, objectEvents, DeletedCodeNames: GetDeletedCodeNames(pfs.Manifest)), out var gmlCompilationRan);
 			if (hasScripts)
 			{
 				if (!ImportResourceType("Scripts", data))
@@ -2454,7 +2454,7 @@ public partial class PatchService
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
 			if (!preparation.GmlCompilationRan)
 			{
-				PruneCodeEntriesOutsideTargetMetadata(data, preparation.CodeMetadataForFinalCleanup ?? ReadCodeMetadataContent(pfs, preparation.Helpers.HelpersDir));
+				PruneCodeEntriesOutsideTargetMetadata(data, preparation.CodeMetadataForFinalCleanup ?? ReadCodeMetadataContent(pfs, preparation.Helpers.HelpersDir), GetDeletedCodeNames(manifest));
 			}
 			PruneDeletedScriptOrphans(data, manifest);
 			PruneMissingScriptCodeOrphans(data);
@@ -4449,7 +4449,7 @@ public partial class PatchService
 		}
 	}
 
-	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> targetCodeEntriesByKey)
+	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> targetCodeEntriesByKey, HashSet<string>? deletedCodeNames)
 	{
 		if (targetCodeEntriesByKey.Count == 0)
 		{
@@ -4460,7 +4460,7 @@ public partial class PatchService
 		List<GameMakerCode> toRemove = [];
 		foreach (var (entryKey, code) in dictionary)
 		{
-			if (!targetCodeEntriesByKey.ContainsKey(entryKey) && seen.Add(code))
+			if (!targetCodeEntriesByKey.ContainsKey(entryKey) && IsDeletedByPatch(deletedCodeNames, code.Name?.Content, entryKey) && seen.Add(code))
 			{
 				toRemove.Add(code);
 			}
@@ -4508,7 +4508,7 @@ public partial class PatchService
 		LogService.Log(ref handler);
 	}
 
-	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, string? variablesFunctionsJson)
+	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, string? variablesFunctionsJson, HashSet<string>? deletedCodeNames)
 	{
 		if (string.IsNullOrWhiteSpace(variablesFunctionsJson))
 		{
@@ -4520,8 +4520,8 @@ public partial class PatchService
 			if (HasCompleteCodeEntryMetadata(doc.RootElement))
 			{
 				Dictionary<string, (string, int, string)> targetCodeEntriesByKey = ParseTargetCodeEntryMetadata(doc.RootElement, null);
-				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey);
-				PruneExcessCodeAndScriptsByTargetNames(data, targetCodeEntriesByKey.Values.Select(((string LogicalName, int Occurrence, string ParentArchiveKey) x) => x.LogicalName));
+				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, deletedCodeNames);
+				PruneExcessCodeAndScriptsByTargetNames(data, targetCodeEntriesByKey.Values.Select(((string LogicalName, int Occurrence, string ParentArchiveKey) x) => x.LogicalName), deletedCodeNames);
 			}
 		}
 		catch (Exception ex)
@@ -4536,7 +4536,7 @@ public partial class PatchService
 		}
 	}
 
-	private static void PruneExcessCodeAndScriptsByTargetNames(GameMakerData data, IEnumerable<string> targetCodeNames)
+	private static void PruneExcessCodeAndScriptsByTargetNames(GameMakerData data, IEnumerable<string> targetCodeNames, HashSet<string>? deletedCodeNames)
 	{
 		var remainingByName = new Dictionary<string, int>(StringComparer.Ordinal);
 		foreach (var name in targetCodeNames)
@@ -4562,7 +4562,7 @@ public partial class PatchService
 				{
 					remainingByName[name2] = remaining - 1;
 				}
-				else
+				else if (remainingByName.ContainsKey(name2) || IsDeletedByPatch(deletedCodeNames, name2))
 				{
 					removeCodes.Add(code);
 					data.Code.RemoveAt(i);
@@ -5121,7 +5121,7 @@ public partial class PatchService
 			handler.AppendLiteral(" shifted asset name(s))");
 		}
 		LogService.Log(ref handler);
-		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, null, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true), out var gmlCompilationRan);
+		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, null, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true, DeletedCodeNames: []), out var gmlCompilationRan);
 		return gmlCompilationRan;
 	}
 
@@ -5224,7 +5224,18 @@ public partial class PatchService
 		Dictionary<string, string>? CodeEntryLogicalNames,
 		string? VariablesFunctions,
 		string? ObjectEvents,
-		bool AssetShiftRecompileOnly = false);
+		bool AssetShiftRecompileOnly = false,
+		HashSet<string>? DeletedCodeNames = null);
+
+	// A complete target code list does not name code an earlier patch added, so only code the patch's own
+	// manifest deletes may go. Without a manifest every entry outside the list counts as deleted.
+	private static bool IsDeletedByPatch(HashSet<string>? deletedCodeNames, string? name, string? entryKey = null) =>
+		deletedCodeNames == null ||
+		(name != null && deletedCodeNames.Contains(name)) ||
+		(entryKey != null && deletedCodeNames.Contains(entryKey));
+
+	private static HashSet<string>? GetDeletedCodeNames(G3MPatchManifest? manifest) =>
+		manifest == null ? null : [.. manifest.Resources?.GetValueOrDefault("CodeEntries")?.Deleted ?? []];
 
 	private static void ImportCodeEntriesDirect(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
@@ -5236,7 +5247,7 @@ public partial class PatchService
 
 	private static void ImportCodeEntriesDirectCore(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
-		var (gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, vfContentOverride, objectEventsContentOverride, isAssetShiftRecompileOnly) = sources;
+		var (gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, vfContentOverride, objectEventsContentOverride, isAssetShiftRecompileOnly, _) = sources;
 		gmlCompilationRan = false;
 		var sw = Stopwatch.StartNew();
 		var phaseSw = new Stopwatch();
@@ -5469,7 +5480,10 @@ public partial class PatchService
 				}
 				if (!targetEntryNames.Contains(c2.Name.Content))
 				{
-					entriesToDelete.Add(c2);
+					if (IsDeletedByPatch(sources.DeletedCodeNames, c2.Name.Content))
+					{
+						entriesToDelete.Add(c2);
+					}
 					continue;
 				}
 				var seen = seenCounts.GetValueOrDefault(c2.Name.Content) + 1;
@@ -6718,7 +6732,7 @@ public partial class PatchService
 			ReorderCodeEntriesFromTargetMetadata(data, targetCodeEntriesByKey);
 			if (!gmlCompilationRan)
 			{
-				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey);
+				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, sources.DeletedCodeNames);
 			}
 		}
 		archiveCodeLookup = BuildArchiveCodeLookup(data);
