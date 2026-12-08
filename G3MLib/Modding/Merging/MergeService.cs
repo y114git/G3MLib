@@ -2773,6 +2773,8 @@ public static partial class MergeService
 					if (evt.TryGetProperty("c", out var c)) evtDict["c"] = c.GetString() ?? "";
 					if (evt.TryGetProperty("cn", out var cn)) evtDict["cn"] = cn.GetString() ?? "";
 					if (evt.TryGetProperty("co", out var co)) evtDict["co"] = co.GetInt32();
+					// Apply rebuilds events from their actions; an event whose action has no code exists only through them.
+					if (evt.TryGetProperty("actions", out var actions)) evtDict["actions"] = actions.Clone();
 
 					events.Add(evtDict);
 				}

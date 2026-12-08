@@ -148,6 +148,36 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task MergeKeepsAnUntouchedEventWhoseActionHasNoCode()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergeevents-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Object_obj_keep_Step_0", "x += 1;");
+                var codeless = new GameMakerGameObject.Event();
+                codeless.Actions.Add(new GameMakerGameObject.EventAction { LibID = 1, ID = 603, Kind = 7, ExeType = 2 });
+                data.GameObjects.ByName("obj_keep").Events[0].Add(codeless);
+                Write(original, data);
+            }
+            var patches = await CreateCodePatchesAsync(directory, original, "gml_Object_obj_one_Create_0", "gml_Object_obj_two_Create_0");
+
+            var output = Path.Combine(directory, "merged.win");
+            Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
+
+            using var merged = Read(output);
+            var create = Assert.Single(merged.GameObjects.ByName("obj_keep").Events[0]);
+            Assert.Null(Assert.Single(create.Actions).CodeId);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
