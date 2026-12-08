@@ -2679,10 +2679,8 @@ public static partial class MergeService
 		{
 			["variables"] = varList,
 			["functions"] = functions,
-			["codeEntries"] = codeEntries
-				.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
-				.Select(kvp => kvp.Value)
-				.ToList()
+			// Apply orders the Code list by this list: original entries first, then new ones in patch order.
+			["codeEntries"] = codeEntries.Values.ToList()
 		};
 
 		if (varCounts != null)

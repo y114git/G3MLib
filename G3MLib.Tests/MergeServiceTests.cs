@@ -1,4 +1,5 @@
 using G3MLib.DataFile;
+using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
 using G3MLib.Modding.Caching;
@@ -85,6 +86,61 @@ public sealed class MergeServiceTests
             using var merged = Read(output);
             Assert.Equal(0.25f, merged.Sounds.ByName("snd_music").Volume);
             Assert.Equal(baseWidth + 10, merged.Rooms[0].Width);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void ImportCode(GameMakerData data, string name, string source)
+    {
+        var group = new CodeImportGroup(data);
+        group.QueueReplace(name, source);
+        group.Import();
+    }
+
+    // Each patch adds one code entry to the same original.
+    private static async Task<List<string>> CreateCodePatchesAsync(string directory, string original, params string[] codeNames)
+    {
+        var patches = new List<string>();
+        foreach (var codeName in codeNames)
+        {
+            var modified = Path.Combine(directory, codeName + ".win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, codeName, "return 1;");
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, codeName + ".g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            patches.Add(patch);
+        }
+        return patches;
+    }
+
+    [Fact]
+    public async Task MergedApplyKeepsTheOriginalCodeOrderAndAppendsNewCodeInPatchOrder()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-mergecodeorder-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            List<string> expected;
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_zeta", "return 2;");
+                ImportCode(data, "gml_Script_alpha", "return 3;");
+                Write(original, data);
+                expected = [.. data.Code.Select(c => c.Name.Content), "gml_Script_one", "gml_Script_two"];
+            }
+            var patches = await CreateCodePatchesAsync(directory, original, "gml_Script_one", "gml_Script_two");
+
+            var output = Path.Combine(directory, "merged.win");
+            Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
+
+            using var merged = Read(output);
+            Assert.Equal(expected, merged.Code.Select(c => c.Name.Content));
         }
         finally
         {
