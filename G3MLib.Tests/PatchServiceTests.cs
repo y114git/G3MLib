@@ -2106,6 +2106,7 @@ public class PatchServiceTests
     [InlineData(new byte[] { 0x50, 0x4B, 3, 4, 0, 0, 0, 0, 0, 0 }, "zip archive")]
     [InlineData(new byte[] { 0xD6, 0xC3, 0xC4, 0, 0, 0, 0, 0, 0, 0 }, "xdelta patch")]
     [InlineData(new byte[] { 0x4D, 0x5A, 0x90, 0, 0, 0, 0, 0, 0, 0 }, "is a program")]
+    [InlineData(new byte[] { 0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2, 0, 0 }, "is a program")]
     [InlineData(new byte[] { 0x3F, 0x3F, 0x3F, 0x3F, 0, 0, 0, 0, 0, 0 }, "does not start with a FORM chunk")]
     public void ReadingAFileWithoutFormSaysWhatTheFileIs(byte[] bytes, string expected)
     {

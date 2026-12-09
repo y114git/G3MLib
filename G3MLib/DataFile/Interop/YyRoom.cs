@@ -299,7 +299,7 @@ public static class YyRoom
     {
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(data);
-        if (!data.IsGameMaker2())
+        if (!data.IsGameMaker2() || room.Layers is null)
             throw new NotSupportedException($"Room \"{room.Name.Content}\" has no layers (data file before GameMaker Studio 2).");
         var name = room.Name.Content;
         Directory.CreateDirectory(folder);
