@@ -5382,7 +5382,7 @@ public partial class PatchService
 		{
 			if (hasFunctionVariableTables)
 			{
-				ApplyTargetFunctionVariableTables(data, root, "precompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames));
+				ApplyTargetFunctionVariableTables(data, root, "precompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), UsesSharedVariableNames(asmEntries));
 			}
 			ctx = new GlobalDecompileContext(data);
 			ctx.PrepareForCompilation();
@@ -6264,7 +6264,7 @@ public partial class PatchService
 		var functionReconcileSw = Stopwatch.StartNew();
 		if (hasFunctionVariableTables && !gmlCompilationRan)
 		{
-			ApplyTargetFunctionVariableTables(data, root, "postcompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames));
+			ApplyTargetFunctionVariableTables(data, root, "postcompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), UsesSharedVariableNames(asmEntries));
 		}
 		else if (hasFunctionVariableTables)
 		{
@@ -6307,6 +6307,7 @@ public partial class PatchService
 		LogService.Log("[ImportCodeEntries] Reassembling from ASM for byte-perfect bytecode...");
 		var localVarLookupSw = Stopwatch.StartNew();
 		Dictionary<string, int> localVarLookup = [];
+		var currentAsmFormat = UsesSharedVariableNames(asmEntries);
 		for (var vi = 0; vi < data.Variables.Count; vi++)
 		{
 			var v = data.Variables[vi];
@@ -6572,7 +6573,8 @@ public partial class PatchService
 								{
 									var varName = parts2[2];
 									// The written index already names this entry's own local when the variable table matches the target
-									var keepIndex = int.TryParse(parts2[3], NumberStyles.None, CultureInfo.InvariantCulture, out var writtenIdx) && writtenIdx < data.Variables.Count && data.Variables[writtenIdx] is { InstanceType: GameMakerInstruction.InstanceType.Local } writtenVar && writtenVar.Name?.Content == varName;
+									// (older patches wrote indices of their own table, so they keep the name lookup they were made with)
+									var keepIndex = currentAsmFormat && int.TryParse(parts2[3], NumberStyles.None, CultureInfo.InvariantCulture, out var writtenIdx) && writtenIdx < data.Variables.Count && data.Variables[writtenIdx] is { InstanceType: GameMakerInstruction.InstanceType.Local } writtenVar && writtenVar.Name?.Content == varName && int.TryParse(parts2[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var writtenVarId) && writtenVar.VarID == writtenVarId;
 									if (!keepIndex && localVarLookup.TryGetValue(varName, out var newIdx))
 									{
 										parts2[3] = newIdx.ToString(CultureInfo.InvariantCulture);
@@ -6976,11 +6978,17 @@ public partial class PatchService
 		return failed;
 	}
 
-	private static void ApplyTargetFunctionVariableTables(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames)
+	private static void ApplyTargetFunctionVariableTables(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames, bool shareNameStrings)
 	{
 		ApplyTargetFunctionsExact(data, root, phase, patchedCodeNames);
-		ApplyTargetVariablesExact(data, root, phase, patchedCodeNames);
+		ApplyTargetVariablesExact(data, root, phase, patchedCodeNames, shareNameStrings);
 	}
+
+	// Patches whose assembly has no root counts line come from G3MLib 1.1.9 or older, which gave every variable its own name
+	// string and bound locals by name; the compiler then defines new variables instead of reusing listed ones, and those
+	// patches were made to match that
+	internal static bool UsesSharedVariableNames(Dictionary<string, string> asmEntries) =>
+		asmEntries.Count == 0 || asmEntries.Values.Any(ResourceExportService.HasRootEntryCounts);
 
 	// Code the patch replaces gets its references from the patch, so only the rest keeps unlisted table entries alive.
 	private static HashSet<string> PatchedCodeNames(Dictionary<string, string> gmlEntries, Dictionary<string, string> asmEntries, Dictionary<string, string>? codeEntryLogicalNames) =>
@@ -7060,7 +7068,7 @@ public partial class PatchService
 		LogService.Log(ref handler);
 	}
 
-	private static void ApplyTargetVariablesExact(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames)
+	private static void ApplyTargetVariablesExact(GameMakerData data, JsonElement root, string phase, HashSet<string> patchedCodeNames, bool shareNameStrings)
 	{
 		if (!root.TryGetProperty("variables", out var varArray))
 		{
@@ -7081,7 +7089,7 @@ public partial class PatchService
 				var variable = new GameMakerVariable
 				{
 					// Shared with code locals and push.s strings, as the GameMaker compiler writes them
-					Name = MakeStringCached(data, stringLookup, name),
+					Name = shareNameStrings ? MakeStringCached(data, stringLookup, name) : MakeDistinctString(data, name),
 					InstanceType = instanceType,
 					VarID = varId
 				};
@@ -7119,7 +7127,7 @@ public partial class PatchService
 					{
 						// Each code entry has its own local variable entries with the same name and id, so keep the one at the same position
 						GameMakerVariable? replacement = null;
-						if (oldIndexes.TryGetValue(variable3, out var oldIndex) && oldIndex < newList.Count && newList[oldIndex] is var samePosition && samePosition.InstanceType == variable3.InstanceType && samePosition.VarID == variable3.VarID && samePosition.Name.Content == name2)
+						if (shareNameStrings && oldIndexes.TryGetValue(variable3, out var oldIndex) && oldIndex < newList.Count && newList[oldIndex] is var samePosition && samePosition.InstanceType == variable3.InstanceType && samePosition.VarID == variable3.VarID && samePosition.Name.Content == name2)
 						{
 							replacement = samePosition;
 						}
@@ -7141,6 +7149,20 @@ public partial class PatchService
 			}
 		}
 		LogService.Log($"[ImportCodeEntries] Variables {phase}: exact={data.Variables.Count}, remapped={remapped}");
+	}
+
+	private static GameMakerString MakeDistinctString(GameMakerData data, string content)
+	{
+		var created = new GameMakerString(content);
+		if (data.Strings is GameMakerObservableList<GameMakerString> stringList)
+		{
+			stringList.InternalAdd(created);
+		}
+		else
+		{
+			data.Strings.Add(created);
+		}
+		return created;
 	}
 
 	private static GameMakerString MakeStringCached(GameMakerData data, Dictionary<string, GameMakerString> stringLookup, string content)

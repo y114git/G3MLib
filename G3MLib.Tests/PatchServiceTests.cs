@@ -1477,6 +1477,15 @@ public class PatchServiceTests
         }
     }
 
+    [Fact]
+    public void PatchAssemblyWithoutRootCountsKeepsTheVariableBindingOlderPatchesWereMadeWith()
+    {
+        // G3MLib 1.1.9 and older wrote no root counts line; their patches were made against unshared variable name strings
+        Assert.False(PatchService.UsesSharedVariableNames(new() { ["gml_Script_a"] = ".localvar 0 arguments 3\npushi.e 1\nret.i" }));
+        Assert.True(PatchService.UsesSharedVariableNames(new() { ["gml_Script_a"] = "; root locals=1 argc=0 weird=0\n.localvar 0 arguments 3\nret.i" }));
+        Assert.True(PatchService.UsesSharedVariableNames([]));
+    }
+
     private static async Task<GameMakerData> ApplyTagPatchAsync(string directory, Action<GameMakerData> makeOriginal, Action<GameMakerData> modify)
     {
         var originalPath = Path.Combine(directory, "original.win");

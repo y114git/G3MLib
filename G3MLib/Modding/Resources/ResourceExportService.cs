@@ -2788,6 +2788,8 @@ public static partial class ResourceExportService
 	[GeneratedRegex(@"^﻿?; root locals=(\d+) argc=(\d+) weird=([01])")]
 	private static partial Regex RootCountsRegex();
 
+	internal static bool HasRootEntryCounts(string asm) => RootCountsRegex().IsMatch(asm);
+
 	internal static bool ApplyRootEntryCounts(string asm, GameMakerCode code)
 	{
 		var match = RootCountsRegex().Match(asm);
