@@ -1402,11 +1402,11 @@ public static partial class ResourceImportService
 		var ownPages = ownItems.Select(PageOf).ToHashSet();
 		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && !ownPages.Contains(page)).ToHashSet();
 		var patchItems = ReadPatchTexturePageItemPages(pfs);
-		var patchPageCount = patchItems.Count == 0 ? 0 : patchItems.Max() + 1;
-		foreach (var path in pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase)))
-		{
-			patchPageCount = Math.Max(patchPageCount, ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path)) + 1);
-		}
+		var pageFolders = pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase))
+			.Select(path => ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path))).Distinct().ToList();
+		// A page index past every page the data and the patch can have is bogus and must not size the slot map
+		var pageLimit = data.EmbeddedTextures.Count + pageFolders.Count;
+		var patchPageCount = patchItems.Concat(pageFolders).Where(page => page < pageLimit).DefaultIfEmpty(-1).Max() + 1;
 		TextureSlotsContext.Value = new TextureSlots(
 			BuildSlots(patchItems.Count, data.TexturePageItems.Count, foreignItems),
 			BuildSlots(patchPageCount, data.EmbeddedTextures.Count, foreignPages),

@@ -657,6 +657,20 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact(Timeout = 20000)]
+    public async Task TextureSlotsIgnoreABogusPageIndex()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+        AddSpriteWithFrame(data, "spr_earlier", 0);
+        var pfs = new PatchFileSystem();
+        pfs.AddTextFile("Helpers/asset_order.txt", "@@sprites@@\nspr_patch\n");
+        pfs.AddTextFile("Helpers/texture_page_items.json", "[[2000000000,0,0,1,1,0,0,1,1,1,1]]");
+
+        await Task.Run(() => ResourceImportService.SetTextureSlots(data, pfs), TestContext.Current.CancellationToken);
+        ResourceImportService.SetTextureSlots(null, null);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
