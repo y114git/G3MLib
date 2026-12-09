@@ -676,6 +676,29 @@ public sealed class MergeServiceTests
     }
 
     [Fact]
+    public void ImportOfAnIndexedTexturePageItemListKeepsTheItemsItDoesNotName()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-sparsetpi-").FullName;
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+            for (var i = 0; i < 3; i++)
+                data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = (ushort)i, SourceWidth = 1, SourceHeight = 1 });
+            File.WriteAllText(Path.Combine(directory, "texture_page_items.json"), "[{\"index\":2,\"sourceX\":3,\"sourceWidth\":1,\"sourceHeight\":1,\"texturePageIndex\":0}]");
+
+            Assert.True(ResourceImportService.Import("TexturePageItems", data, directory));
+
+            Assert.Equal(3, data.TexturePageItems.Count);
+            Assert.Equal(3, data.TexturePageItems[2].SourceX);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AssetOrderImportOutsideAPatchKeepsOnlyTheListedScripts()
     {
         var directory = Directory.CreateTempSubdirectory("g3mlib-orderscripts-").FullName;

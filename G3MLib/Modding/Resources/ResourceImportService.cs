@@ -3067,7 +3067,9 @@ public static partial class ResourceImportService
 				BatchRun.Failed(itemLabel, ex);
 			}
 		}
-		for (var i = data.TexturePageItems.Count - 1; i >= TexturePageItemLimit(items.Count); i--)
+		// A list with explicit indices may name only some items, so nothing at or below its highest index goes
+		var highestIndex = items.Select(item => item.TryGetProperty("index", out var indexElm) && indexElm.TryGetInt32(out var index) ? index : -1).DefaultIfEmpty(-1).Max();
+		for (var i = data.TexturePageItems.Count - 1; i >= Math.Max(TexturePageItemLimit(items.Count), highestIndex + 1); i--)
 		{
 			data.TexturePageItems.RemoveAt(i);
 		}
