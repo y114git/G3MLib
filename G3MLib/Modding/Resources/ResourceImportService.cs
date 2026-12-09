@@ -881,7 +881,7 @@ public static partial class ResourceImportService
 								// Unlisted scripts belong to earlier patches, except outside a patch apply (the list is the whole target)
 								// and for the scripts older G3MLib named after top-level GMS1 code, which are never a target's own
 								var dropped = data.Scripts.Where(script => script?.Name?.Content is { } scriptName && !listedScripts.Contains(scriptName) &&
-									(!PatchApplyContext.Value || (scriptName.StartsWith("gml_Script_", StringComparison.Ordinal) && script.Code?.Name?.Content == scriptName))).ToList();
+									(!PatchApplyContext.Value || (scriptName.StartsWith("gml_Script_", StringComparison.Ordinal) && script.Code?.Name?.Content == scriptName && script.Code.ParentEntry == null))).ToList();
 								foreach (var script in dropped)
 								{
 									data.Scripts.Remove(script);

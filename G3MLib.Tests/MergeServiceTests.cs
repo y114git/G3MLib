@@ -637,6 +637,45 @@ public sealed class MergeServiceTests
     }
 
     [Fact]
+    public async Task ApplyKeepsAFunctionScriptNamedAfterItsChildCode()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-funcscript-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_kept", "return 1;");
+                Write(original, data);
+            }
+            var patch = (await CreateCodePatchesAsync(directory, original, "gml_Script_added"))[0];
+            var based = Path.Combine(directory, "based.win");
+            using (var data = Read(original))
+            {
+                // Struct and anonymous functions of GameMaker 2.3+ are scripts named like their child code entry
+                ImportCode(data, "gml_GlobalScript_holder", "function g3m_inner() { return 1; }");
+                var child = data.Code.ByName("gml_Script_g3m_inner");
+                Assert.NotNull(child.ParentEntry);
+                var function = data.Scripts.Single(script => script.Code == child);
+                function.Name = child.Name;
+                function.IsConstructor = true;
+                Write(based, data);
+            }
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(based, patch, output, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.True(result.Scripts.ByName("gml_Script_g3m_inner").IsConstructor);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AssetOrderImportOutsideAPatchKeepsOnlyTheListedScripts()
     {
         var directory = Directory.CreateTempSubdirectory("g3mlib-orderscripts-").FullName;
