@@ -656,10 +656,9 @@ public class GameMakerReader : AdaptiveBinaryReader
         return res;
     }
     /// <summary>
-    /// The registered size of one object, or 0 while no chunk has set it. Bounds checks use it before the size is known,
-    /// so a missing size there is expected and not logged.
+    /// The registered size of one object, or 1 while no chunk has set it: every object takes at least one byte, so a list count
+    /// is still bounded by the input left. Bounds checks call it before sizes are known, so a missing size is not logged.
     /// </summary>
-    // A size not counted yet still bounds a list count: every object takes at least one byte
     internal uint GetStaticChildObjectsMinimumSize(Type objType) => Math.Max(staticObjSizeDict.GetValueOrDefault(objType), 1u);
     public void SetStaticChildCount(Type objType, uint count)
     {

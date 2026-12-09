@@ -41,4 +41,14 @@ public class EmbeddedAudioTest
         Assert.True(stream.Length == fullData.Length);
         Assert.Equal(stream.ToArray(), fullData);
     }
+    [Fact]
+    public void ListCountOfATypeWithoutACountedSizeIsBoundedByTheInputLeft()
+    {
+        using var stream = new MemoryStream([0xFF, 0xFF, 0, 0]);
+        var reader = new GameMakerReader(stream);
+
+        var exception = Assert.Throws<IOException>(() => new GameMakerSimpleListShort<GameMakerAudioGroup>().Unserialize(reader));
+
+        Assert.Equal("Short simple list data exceeds the available input.", exception.Message);
+    }
 }
