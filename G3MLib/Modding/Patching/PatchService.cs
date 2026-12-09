@@ -7851,6 +7851,11 @@ public partial class PatchService
 					break;
 			}
 		}
+		// Apply tells the patch's texture items from those of resources it does not know by these lists, so all three go together
+		if (keep.Contains("sprites") || keep.Contains("backgrounds") || keep.Contains("fonts"))
+		{
+			keep.UnionWith(["sprites", "backgrounds", "fonts"]);
+		}
 		return keep;
 	}
 

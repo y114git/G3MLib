@@ -549,6 +549,57 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsTheTextureOfAnEarlierPatchsBackgroundWhenALaterPatchOnlyAddsASprite()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqbgtpi-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                Write(original, data);
+            }
+            var backgroundMod = Path.Combine(directory, "background.win");
+            using (var data = Read(original))
+            {
+                var item = new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = 1, SourceWidth = 1, SourceHeight = 1, TargetWidth = 1, TargetHeight = 1, BoundingWidth = 1, BoundingHeight = 1 };
+                data.TexturePageItems.Add(item);
+                data.Backgrounds.Add(new GameMakerBackground { Name = data.Strings.MakeString("bg_first"), Texture = item, GMS2TileCount = 0 });
+                Write(backgroundMod, data);
+            }
+            var spriteMod = Path.Combine(directory, "sprite.win");
+            using (var data = Read(original))
+            {
+                AddSpriteWithFrame(data, "spr_second", 2);
+                Write(spriteMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { backgroundMod, spriteMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            Assert.Equal(1, result.Backgrounds.ByName("bg_first").Texture!.SourceX);
+            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture!.SourceX);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
