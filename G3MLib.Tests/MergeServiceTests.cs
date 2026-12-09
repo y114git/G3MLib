@@ -657,6 +657,49 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsASecondCodeOccurrenceAnEarlierPatchAdded()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqdupcode-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_twice", "return 1;");
+                Write(original, data);
+            }
+            var duplicate = Path.Combine(directory, "duplicate.win");
+            using (var data = Read(original))
+            {
+                // A second entry with the same name, compiled on its own so it has its own instructions
+                ImportCode(data, "gml_Script_copy", "return 2;");
+                data.Scripts.Remove(data.Scripts.ByName("copy"));
+                data.Code.ByName("gml_Script_copy").Name = data.Code.ByName("gml_Script_twice").Name;
+                Write(duplicate, data);
+            }
+            var duplicatePatch = Path.Combine(directory, "duplicate.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, duplicate, duplicatePatch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var laterPatch = (await CreateCodePatchesAsync(directory, original, "gml_Script_later"))[0];
+
+            var step1 = Path.Combine(directory, "seq1.win");
+            var step2 = Path.Combine(directory, "seq2.win");
+            var dup = await PatchService.ApplyPatchAsync(original, duplicatePatch, step1, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(dup.Success, dup.Error);
+            using (var afterFirst = Read(step1))
+                Assert.Equal(2, afterFirst.Code.Count(c => c.Name.Content == "gml_Script_twice"));
+            var applied = await PatchService.ApplyPatchAsync(step1, laterPatch, step2, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(step2);
+            Assert.Equal(2, result.Code.Count(c => c.Name.Content == "gml_Script_twice"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact(Timeout = 20000)]
     public async Task TextureSlotsIgnoreABogusPageIndex()
     {

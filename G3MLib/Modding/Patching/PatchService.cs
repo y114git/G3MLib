@@ -4606,7 +4606,8 @@ public partial class PatchService
 				{
 					remainingByName[name2] = remaining - 1;
 				}
-				else if (remainingByName.ContainsKey(name2) || IsDeletedByPatch(deletedCodeNames, name2))
+				// An occurrence past the target's count can be one an earlier patch added; only the patch's own deletions go
+				else if (IsDeletedByPatch(deletedCodeNames, name2))
 				{
 					removeCodes.Add(code);
 					data.Code.RemoveAt(i);
@@ -5547,7 +5548,8 @@ public partial class PatchService
 				}
 				var seen = seenCounts.GetValueOrDefault(c2.Name.Content) + 1;
 				seenCounts[c2.Name.Content] = seen;
-				if (seen > targetEntryCounts.GetValueOrDefault(c2.Name.Content))
+				// An occurrence past the target's count is this import's leftover, or the patch's own deletion; one an earlier patch added stays
+				if (seen > targetEntryCounts.GetValueOrDefault(c2.Name.Content) && (!codeBeforeImport.Contains(c2) || IsDeletedByPatch(sources.DeletedCodeNames, c2.Name.Content)))
 				{
 					entriesToDelete.Add(c2);
 				}
@@ -5618,7 +5620,7 @@ public partial class PatchService
 							data.GlobalInitScripts.RemoveAt(i4);
 						}
 					}
-					for (var i5 = data.CodeLocals.Count - 1; i5 >= 0; i5--)
+					for (var i5 = (data.CodeLocals?.Count ?? 0) - 1; i5 >= 0; i5--)
 					{
 						if (data.CodeLocals[i5].Name == code.Name)
 						{
