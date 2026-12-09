@@ -1359,7 +1359,6 @@ public static partial class ResourceImportService
 			}
 		}
 		var foreignItems = new HashSet<int>();
-		var ownItems = new HashSet<int>();
 		void Collect<T>(IList<T> resources, string section, string resourceType, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
 		{
 			// A patch without this section keeps every resource of the type, so none of them is foreign;
@@ -1369,16 +1368,15 @@ public static partial class ResourceImportService
 			foreach (var resource in resources)
 			{
 				var name = resource?.Name?.Content;
-				if (resource == null || name == null)
+				if (resource == null || name == null || named == null || named.Contains(name))
 				{
 					continue;
 				}
-				var target = named == null || named.Contains(name) ? ownItems : foreignItems;
 				foreach (var item in items(resource))
 				{
 					if (item != null && itemIndexes.TryGetValue(item, out var index))
 					{
-						target.Add(index);
+						foreignItems.Add(index);
 					}
 				}
 			}
@@ -1399,11 +1397,11 @@ public static partial class ResourceImportService
 			}
 		}
 		int PageOf(int item) => data.TexturePageItems[item]?.TexturePage is { } page && pageIndexes.TryGetValue(page, out var index) ? index : -1;
-		var ownPages = ownItems.Select(PageOf).ToHashSet();
-		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && !ownPages.Contains(page)).ToHashSet();
 		var patchItems = ReadPatchTexturePageItemPages(pfs);
 		var pageFolders = pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase))
 			.Select(path => ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path))).Distinct().ToList();
+		// A page the patch redraws that an item it does not know uses keeps its pixels; the patch's version goes to a new page
+		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && pageFolders.Contains(page)).ToHashSet();
 		// A page index past every page the data and the patch can have is bogus and must not size the slot map
 		var pageLimit = data.EmbeddedTextures.Count + pageFolders.Count;
 		var patchPageCount = patchItems.Concat(pageFolders).Where(page => page < pageLimit).DefaultIfEmpty(-1).Max() + 1;
