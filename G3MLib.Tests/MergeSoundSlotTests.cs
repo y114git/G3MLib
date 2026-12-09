@@ -198,4 +198,43 @@ public sealed class MergeSoundSlotTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task TheSameNewSoundFromTwoPatchesPlaysTheLaterPatchsAudio()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-sndsame-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("default") });
+                AddSound(data, "snd_a", 10);
+                Write(original, data);
+            }
+            var patches = new List<string>();
+            foreach (var seed in new byte[] { 100, 200 })
+            {
+                var modified = Path.Combine(directory, $"mod{seed}.win");
+                using (var data = Read(original))
+                {
+                    AddSound(data, "snd_same", seed);
+                    Write(modified, data);
+                }
+                var patch = Path.Combine(directory, $"mod{seed}.g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var output = Path.Combine(directory, "merged.win");
+            Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
+
+            using var merged = Read(output);
+            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_same").AudioFile!.Data);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

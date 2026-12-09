@@ -1884,6 +1884,8 @@ public static partial class MergeService
 		}
 
 		var audioIdOwners = new Dictionary<int, string>();
+		var originalEmbeddedAudioCount = originalData.EmbeddedAudio?.Count ?? 0;
+		var newSlotOwners = new List<(string SoundName, int AudioId)>();
 		var nextAudioId = Math.Max(
 			originalData.EmbeddedAudio?.Count ?? 0,
 			originalData.Sounds.Where(s => s != null && s.GroupID <= 0 && s.AudioID >= 0)
@@ -1953,6 +1955,8 @@ public static partial class MergeService
 				string.Equals(ownerName, soundName, StringComparison.Ordinal))
 			{
 				audioIdOwners[audioId] = soundName;
+				if (audioId >= originalEmbeddedAudioCount)
+					newSlotOwners.Add((soundName, audioId));
 				continue;
 			}
 
@@ -1971,6 +1975,12 @@ public static partial class MergeService
 		{
 			RestoreAffectedEmbeddedAudioEntries(finalPfs, sourcePayloads, affected, remaps);
 			LogService.Log($"[MergeService] Remapped {remapped} embedded sound audioID collision(s)");
+		}
+		// The merge loop keeps the first patch's bytes of a new slot; the sound that owns the slot may come from a later patch
+		foreach (var (soundName, audioId) in newSlotOwners)
+		{
+			if (!affected.Contains(soundName) && sourcePayloads.TryGetValue(soundName, out var payload) && payload.AudioBytes != null)
+				WriteEmbeddedAudioEntry(finalPfs, audioId, payload.AudioBytes);
 		}
 		return new SoundAudioIdRemapResult(remaps, affected);
 	}
