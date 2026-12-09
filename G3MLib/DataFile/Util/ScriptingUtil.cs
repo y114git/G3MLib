@@ -32,7 +32,9 @@ public static class ScriptingUtil
                             typeof(ParallelEnumerable).GetTypeInfo().Assembly,
                             typeof(System.Timers.Timer).GetTypeInfo().Assembly,
                             typeof(ImageMagick.MagickImage).GetTypeInfo().Assembly,
-                            typeof(Analyzer.Decompiler.DecompileContext).Assembly)
+                            typeof(Analyzer.Decompiler.DecompileContext).Assembly,
+                            // UndertaleModTool references Newtonsoft.Json for its scripts, and many community scripts read JSON with it
+                            typeof(Newtonsoft.Json.JsonConvert).Assembly)
             .WithEmitDebugInformation(true); // When script throws an exception, adds an exception location (line number)
     }
 

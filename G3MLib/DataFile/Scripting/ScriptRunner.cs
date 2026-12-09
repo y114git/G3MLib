@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using G3MLib.DataFile.Legacy;
@@ -30,7 +31,7 @@ public static class ScriptRunner
         return ScriptingUtil.CreateDefaultScriptOptions()
             .WithFilePath(scriptPath)
             .WithFileEncoding(Encoding.UTF8)
-            .WithSourceResolver(ScriptSourceResolver.Default.WithBaseDirectory(directory))
+            .WithSourceResolver(new TranslatingSourceResolver(ScriptSourceResolver.Default.WithBaseDirectory(directory)))
             .WithMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory));
     }
 
@@ -112,7 +113,7 @@ public static class ScriptRunner
         catch (CompilationErrorException e)
         {
             globals.SetScriptError(e);
-            return new ScriptRunResult(false, "Compilation error:" + Environment.NewLine + string.Join(Environment.NewLine, e.Diagnostics));
+            return new ScriptRunResult(false, DescribeCompilationError(e.Diagnostics));
         }
         catch (Exception e) when (token.IsCancellationRequested && ModdingCancellation.IsCancellation(e))
         {
@@ -167,6 +168,40 @@ public static class ScriptRunner
         return true;
     }
 
+    // Names a missing-type error quotes when a script builds its own window the way UndertaleModTool scripts do on Windows
+    private static readonly string[] WindowToolkitNames = ["'System.Windows'", "'System.Drawing'", "'Form'", "'Bitmap'", "'Graphics'", "'MessageBox'"];
+
+    /// <summary>The compiler errors, led by a plain reason when the script needs UndertaleModTool's Windows-only UI.</summary>
+    internal static string DescribeCompilationError(ImmutableArray<Diagnostic> diagnostics)
+    {
+        var details = string.Join(Environment.NewLine, diagnostics.Take(20));
+        var needsWindows = diagnostics.Any(diagnostic => diagnostic.Id is "CS0234" or "CS0246" or "CS0103"
+            && WindowToolkitNames.Any(name => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(name, StringComparison.Ordinal)));
+        return (needsWindows
+            ? "This script opens its own window with the Windows-only UI of UndertaleModTool (Windows Forms, WPF or System.Drawing). This tool does not have that UI, so the script cannot run here. Use a version of the script without its own window."
+            : "Compilation error:") + Environment.NewLine + details;
+    }
+
     private static Script<object> Create(string scriptPath) =>
         CSharpScript.Create(UTMTScriptTranslator.Translate(File.ReadAllText(scriptPath, Encoding.UTF8)), CreateOptions(scriptPath), typeof(ScriptGlobals));
+}
+
+/// <summary>Resolves <c>#load</c> like the default resolver and translates the loaded file, so helpers written for UndertaleModTool compile as the main script does.</summary>
+internal sealed class TranslatingSourceResolver(SourceReferenceResolver inner) : SourceReferenceResolver
+{
+    private readonly SourceReferenceResolver inner = inner;
+
+    public override string? NormalizePath(string path, string? baseFilePath) => inner.NormalizePath(path, baseFilePath);
+
+    public override string? ResolveReference(string path, string? baseFilePath) => inner.ResolveReference(path, baseFilePath);
+
+    public override Stream OpenRead(string resolvedPath)
+    {
+        using var reader = new StreamReader(inner.OpenRead(resolvedPath), Encoding.UTF8);
+        return new MemoryStream(Encoding.UTF8.GetBytes(UTMTScriptTranslator.Translate(reader.ReadToEnd())));
+    }
+
+    public override bool Equals(object? obj) => obj is TranslatingSourceResolver other && inner.Equals(other.inner);
+
+    public override int GetHashCode() => inner.GetHashCode();
 }

@@ -236,4 +236,39 @@ public sealed class ScriptGlobalsTests : IDisposable
         Assert.Equal("T|L|D|Cancel|OK|True|False", globals.Asked);
         Assert.Equal("typed/D", Assert.Single(messages));
     }
+
+    [Fact]
+    public async Task LoadedHelpersAndUndertaleModToolImportsAndJsonCompileLikeInUndertaleModTool()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        List<string> messages = [];
+        ScriptGlobals globals = new(data, "data.win") { MessageHandler = messages.Add };
+        WriteScript("helper.csx", "string RoomCount(UndertaleData d) => d.Rooms.Count.ToString();");
+        var script = WriteScript("main.csx", "#load \"helper.csx\"\nusing UndertaleModTool;\nusing Newtonsoft.Json;\nScriptMessage(RoomCount(Data) + JsonConvert.SerializeObject(new[] { 1 }));");
+
+        var result = await ScriptRunner.RunAsync(script, globals, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(data.Rooms.Count + "[1]", Assert.Single(messages));
+    }
+
+    [Theory]
+    [InlineData("using System.Windows.Forms;\nForm f = new();", true)]
+    [InlineData("var b = new Bitmap(1, 1);", true)]
+    [InlineData("int x = \"no\";", false)]
+    public async Task CompileErrorSaysPlainlyWhenAScriptNeedsUndertaleModToolWindows(string source, bool needsWindows)
+    {
+        var result = await ScriptRunner.RunAsync(WriteScript("ui.csx", source), new ScriptGlobals(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(needsWindows, result.Error!.StartsWith("This script opens its own window", StringComparison.Ordinal));
+        Assert.Equal(!needsWindows, result.Error.StartsWith("Compilation error:", StringComparison.Ordinal));
+    }
+    [Fact]
+    public void ExePathIsTheFolderAboveScriptsLikeInUndertaleModTool()
+    {
+        var root = Path.GetFullPath(_dir);
+        Assert.Equal(root, new ScriptGlobals(scriptPath: Path.Combine(root, "Scripts", "Technical Scripts", "a.csx")).ExePath);
+        Assert.Equal(Path.Combine(root, "mine"), new ScriptGlobals(scriptPath: Path.Combine(root, "mine", "a.csx")).ExePath);
+    }
 }

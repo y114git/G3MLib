@@ -45,6 +45,8 @@ public static class UTMTScriptTranslator
         replacement = identifier switch
         {
             "UndertaleModLib" => "G3MLib.DataFile",
+            // UndertaleModTool's own types are its WPF window; only the namespace import is kept working
+            "UndertaleModTool" => "G3MLib.DataFile.Scripting",
             "Underanalyzer" => "G3MLib.Analyzer",
             "undertaleData" => "gameMakerData",
             _ when identifier.StartsWith("Undertale", StringComparison.Ordinal) => "GameMaker" + identifier["Undertale".Length..],

@@ -24,6 +24,23 @@ public class ScriptGlobals : IScriptInterface
         FilePath = filePath ?? string.Empty;
         ScriptPath = scriptPath;
         ScriptRootPath = scriptPath is null ? null : Path.GetDirectoryName(Path.GetFullPath(scriptPath));
+        if (scriptPath is not null) ExePath = ExePathFor(scriptPath);
+    }
+
+    /// <summary>
+    /// The folder UndertaleModTool scripts expect as <see cref="ExePath"/>: the parent of the nearest "Scripts" folder above the script
+    /// (UndertaleModTool keeps its scripts in &lt;program folder&gt;/Scripts), else the script's own folder.
+    /// </summary>
+    public static string ExePathFor(string scriptPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(scriptPath);
+        var scriptDirectory = Path.GetDirectoryName(Path.GetFullPath(scriptPath)) ?? Environment.CurrentDirectory;
+        for (var directory = new DirectoryInfo(scriptDirectory); directory.Parent is not null; directory = directory.Parent)
+        {
+            if (directory.Name.Equals("Scripts", StringComparison.OrdinalIgnoreCase))
+                return directory.Parent.FullName;
+        }
+        return scriptDirectory;
     }
 
     public GameMakerData Data { get; set; }
