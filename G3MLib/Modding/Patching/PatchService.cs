@@ -5578,7 +5578,7 @@ public partial class PatchService
 					foreach (var child in children)
 					{
 						data.Code.Remove(child);
-						for (var i2 = data.CodeLocals.Count - 1; i2 >= 0; i2--)
+						for (var i2 = (data.CodeLocals?.Count ?? 0) - 1; i2 >= 0; i2--)
 						{
 							if (data.CodeLocals[i2].Name == child.Name)
 							{

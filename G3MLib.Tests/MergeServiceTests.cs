@@ -700,6 +700,50 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyRemovesAGlobalScriptWithFunctionsThePatchDeleted()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-delglobal-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_GlobalScript_holder", "function g3m_inner() { return 1; }");
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Script_added", "return 2;");
+                var holder = data.Code.ByName("gml_GlobalScript_holder");
+                foreach (var child in holder.ChildEntries.ToList())
+                {
+                    data.Code.Remove(child);
+                    foreach (var script in data.Scripts.Where(script => script.Code == child).ToList())
+                        data.Scripts.Remove(script);
+                }
+                data.GlobalInitScripts.Remove(data.GlobalInitScripts.Single(g => g.Code == holder));
+                data.Code.Remove(holder);
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Null(result.Code.ByName("gml_GlobalScript_holder"));
+            Assert.Null(result.Code.ByName("gml_Script_g3m_inner"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact(Timeout = 20000)]
     public async Task TextureSlotsIgnoreABogusPageIndex()
     {
