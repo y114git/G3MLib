@@ -2,8 +2,32 @@
 
 ## [Unreleased]
 
+### Added
+
+- Scripts written for UndertaleModTool also work when they pull in helper files with `#load` or import the `UndertaleModTool` namespace: the loaded files are translated like the script itself. Scripts can use Newtonsoft.Json, as in UndertaleModTool.
+- `ScriptGlobals.ExePath` is the folder above the nearest `Scripts` folder of the script, as in UndertaleModTool, so scripts that run other scripts by their place in that folder find them. A script outside such a folder gets its own folder.
+- A script that builds its own window with the Windows-only UI of UndertaleModTool (Windows Forms, WPF or System.Drawing) fails with a short message that says so, followed by the compiler errors.
+
+### Changed
+
+- The data cache layout changed (schema 9), so caches written by older versions are rebuilt once.
+- Rooms of data files made before GameMaker Studio 2 have an empty layer list instead of none, as in UndertaleModTool, so scripts can go through the layers of any room.
+
 ### Fixed
 
+- Opening a file that is not a GameMaker data file says what it is (a zip archive or .g3mpatch, another archive, an xdelta patch, a program, an empty file) and which file to pick instead. A cut-short data file says it is damaged. Before, the message was "Root chunk is "???", not FORM".
+- Validating a patch against a data file that is not its original warns in plain words.
+- Reading a data file or an audio group no longer writes thousands of lookup lines to the log.
+- Patches carry the local variables and argument counts of every code entry, share variable names and keep each entry's own locals. Patches made by older versions, and patches that mix the old and new layout, still apply.
+- Code hashes leave out string table positions and include the sprite version and type and the object awake flag, so the same change hashes the same in different files.
+- An apply deletes only the code the patch lists as deleted, removes the code of scripts it deletes and code its own import left over, and keeps variables, functions, function scripts of child code entries and events that code still uses. Data without a code locals table is handled too.
+- Resources and code a patch's asset order does not name stay where they are. Sprite, background, font and texture owner orders are written together when a patch is made, so an apply reorders only what the patch changed, and resources the patch deletes no longer count as moved.
+- A patch whose resources land at other numbers in the target rebuilds its own code from its GML and applies code that occurs twice. Code an earlier patch added stays.
+- Texture page items and pages a patch adds get new slots instead of writing over others, ownership follows the target's asset order, and only page folders with a picture count as redrawn pages.
+- Asset tags stay on their assets when an apply moves or deletes assets, and tags of new assets resolve after the import.
+- Sounds are placed by audio group name, and a failed audio group write makes the apply fail.
+- Scripts made from top-level GameMaker Studio 1 script code get the right name.
+- Merging keeps the original asset and code order, keeps event actions, gives new sounds from different patches their own audio slots and writes code metadata when no patch has the full list.
 - A patch that adds sounds stored in an external audio group keeps them when the patch has no audio for them, which happens when a patch is made from an xdelta next to the original audio group files. The sounds point at their group entry, as in the mod's data file. Before, they were skipped and the game crashed with "invalid reference to (sound)".
 - A patch that adds a sound played from a separate audio file keeps it. Before, it was skipped too.
 - A sound whose audio group does not exist in the target makes the apply fail and names the sound instead of being skipped.
@@ -13,7 +37,7 @@
 - Rooms keep the effect properties of their layers, the sequences, nine slices, particle systems and text items of their asset layers, and the difference between an empty and a missing effect type when a patch adds or changes them. Before, a new room or layer lost them. A room is compared by everything a patch carries for it.
 - A patched room whose asset layer the patch built anew reads back. Before, a list the version writes was left out, and the saved file failed to read with "Reading out of chunk bounds".
 - A patch that adds resources without changing code keeps their order. Before, the new resources were added by name, so their numbers differed from the mod's.
-- Texture pages stored in a texture group file are carried by a patch as external pages with their size and place in the group. Before, the patch held a 1 by 1 placeholder that failed the apply with "Unable to read beyond the end of the stream". Their hash uses these values instead of the picture, an export still writes the picture when the texture group file loads, and a patch made before this version leaves external pages of the target as they are. The data cache layout changed (schema 7), so caches written by older versions are rebuilt once.
+- Texture pages stored in a texture group file are carried by a patch as external pages with their size and place in the group. Before, the patch held a 1 by 1 placeholder that failed the apply with "Unable to read beyond the end of the stream". Their hash uses these values instead of the picture, an export still writes the picture when the texture group file loads, and a patch made before this version leaves external pages of the target as they are.
 - Changes a patch cannot apply because the target has no chunk for them (for example tags or sequences in an older file) are reported as warnings of the apply instead of being dropped silently.
 - A data file that fails to read after the object counting pass found damage reports the counting error, which points at the damaged chunk, instead of a later "Object reference not set to an instance of an object".
 - The progress of a patch create, apply or merge no longer goes back between phases, and an apply inside a merge reports within the merge's progress.
