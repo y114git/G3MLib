@@ -8,6 +8,7 @@ using G3MLib.Modding.Caching;
 using G3MLib.Modding.Logging;
 using G3MLib.Modding.Merging;
 using G3MLib.Modding.Patching;
+using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;
 
@@ -593,6 +594,62 @@ public sealed class MergeServiceTests
             using var result = Read(second);
             Assert.Equal(1, result.Backgrounds.ByName("bg_first").Texture!.SourceX);
             Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture!.SourceX);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyDropsAScriptOlderVersionsNamedAfterItsCode()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-bogusscript-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_kept", "return 1;");
+                Write(original, data);
+            }
+            var patch = (await CreateCodePatchesAsync(directory, original, "gml_Script_added"))[0];
+            var based = Path.Combine(directory, "based.win");
+            using (var data = Read(original))
+            {
+                data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("gml_Script_kept"), Code = data.Code.ByName("gml_Script_kept") });
+                Write(based, data);
+            }
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(based, patch, output, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Null(result.Scripts.ByName("gml_Script_kept"));
+            Assert.NotNull(result.Scripts.ByName("kept"));
+            Assert.NotNull(result.Scripts.ByName("added"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AssetOrderImportOutsideAPatchKeepsOnlyTheListedScripts()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-orderscripts-").FullName;
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            foreach (var name in new[] { "a", "b", "c" })
+                ImportCode(data, "gml_Script_" + name, "return 1;");
+            File.WriteAllLines(Path.Combine(directory, "asset_order.txt"), ["@@scripts@@", "b", "a"]);
+
+            ResourceImportService.ImportAssetOrder(data, directory);
+
+            Assert.Equal(["b", "a"], data.Scripts.Select(s => s.Name.Content));
         }
         finally
         {

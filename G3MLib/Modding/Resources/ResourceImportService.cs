@@ -142,6 +142,7 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<string?> SavingDataPathContext = new();
 	private static readonly AsyncLocal<AudioGroupStagingScope?> AudioGroupStagingContext = new();
 	private static readonly AsyncLocal<TextureSlots?> TextureSlotsContext = new();
+	private static readonly AsyncLocal<bool> PatchApplyContext = new();
 	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
@@ -876,6 +877,15 @@ public static partial class ResourceImportService
 								{
 									Log($"[ImportAssetOrder] Scripts: Created {createdScripts} new script entries");
 								}
+								var listedScripts = currentList.ToHashSet(StringComparer.Ordinal);
+								// Unlisted scripts belong to earlier patches, except outside a patch apply (the list is the whole target)
+								// and for the scripts older G3MLib named after top-level GMS1 code, which are never a target's own
+								var dropped = data.Scripts.Where(script => script?.Name?.Content is { } scriptName && !listedScripts.Contains(scriptName) &&
+									(!PatchApplyContext.Value || (scriptName.StartsWith("gml_Script_", StringComparison.Ordinal) && script.Code?.Name?.Content == scriptName))).ToList();
+								foreach (var script in dropped)
+								{
+									data.Scripts.Remove(script);
+								}
 								Reorganize(data.Scripts, currentList, "Scripts");
 								totalReorganized++;
 								break;
@@ -1333,6 +1343,7 @@ public static partial class ResourceImportService
 	internal static void SetTextureSlots(GameMakerData? data, PatchFileSystem? pfs)
 	{
 		TextureSlotsContext.Value = null;
+		PatchApplyContext.Value = pfs?.Manifest != null;
 		var assetOrderPath = pfs?.HelpersPrefix + "/asset_order.txt";
 		if (data == null || pfs == null || !pfs.FileExists(assetOrderPath))
 		{
