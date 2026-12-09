@@ -377,6 +377,34 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsTheCodeOrderOfAnEarlierPatch()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqcodeorder-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+                Write(original, data);
+            var patches = await CreateCodePatchesAsync(directory, original, "gml_Script_first", "gml_Script_second");
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var afterFirst = Read(first);
+            using var afterSecond = Read(second);
+            List<string> expected = [.. afterFirst.Code.Select(c => c.Name.Content), "gml_Script_second"];
+            Assert.Equal(expected, afterSecond.Code.Select(c => c.Name.Content));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

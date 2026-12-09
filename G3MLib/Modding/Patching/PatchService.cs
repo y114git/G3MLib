@@ -4431,21 +4431,50 @@ public partial class PatchService
 				reordered.Add(code);
 			}
 		}
+		// Code the list does not name (added by an earlier patch) stays after the entry that preceded it
+		var positions = new Dictionary<GameMakerCode, int>(ReferenceEqualityComparer.Instance);
+		for (var i = 0; i < reordered.Count; i++)
+		{
+			positions[reordered[i]] = i;
+		}
+		var unlistedAfter = new Dictionary<int, List<GameMakerCode>>();
+		var anchor = -1;
+		var total = reordered.Count;
 		foreach (var code2 in data.Code)
 		{
-			if (code2 != null && used.Add(code2))
+			if (code2 == null)
 			{
-				reordered.Add(code2);
+				continue;
+			}
+			if (positions.TryGetValue(code2, out var position))
+			{
+				anchor = position;
+			}
+			else if (used.Add(code2))
+			{
+				if (!unlistedAfter.TryGetValue(anchor, out var unlisted))
+				{
+					unlistedAfter[anchor] = unlisted = [];
+				}
+				unlisted.Add(code2);
+				total++;
 			}
 		}
-		if (reordered.Count != data.Code.Count)
+		if (total != data.Code.Count)
 		{
 			return;
 		}
 		data.Code.Clear();
-		foreach (var code3 in reordered)
+		for (var i = -1; i < reordered.Count; i++)
 		{
-			data.Code.Add(code3);
+			if (i >= 0)
+			{
+				data.Code.Add(reordered[i]);
+			}
+			foreach (var code3 in unlistedAfter.GetValueOrDefault(i) ?? [])
+			{
+				data.Code.Add(code3);
+			}
 		}
 	}
 
