@@ -141,6 +141,10 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<string?> LoadedDataPathContext = new();
 	private static readonly AsyncLocal<string?> SavingDataPathContext = new();
 	private static readonly AsyncLocal<AudioGroupStagingScope?> AudioGroupStagingContext = new();
+	private static readonly AsyncLocal<TextureSlots?> TextureSlotsContext = new();
+
+	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
+	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages);
 
 	private static PatchFileSystem? _pfs { get => PatchFileSystemContext.Value; set => PatchFileSystemContext.Value = value; }
 	private static (int Start, int End)? _progressRange { get => ProgressRangeContext.Value; set => ProgressRangeContext.Value = value; }
@@ -689,19 +693,8 @@ public static partial class ResourceImportService
 				Log($"[ImportAssetOrder] Event sync: removed {eventsRemoved} events from {objectsFixed} objects");
 			}
 		}
+		// Pages and items past the patch's own lists belong to earlier patches, so nothing is trimmed here
 		ImportEmbeddedTexturesForAssetOrder(data, inputDir);
-		if (targetCounts.TryGetValue("EmbeddedTextures", out var targetTexCount))
-		{
-			var cur = data.EmbeddedTextures.Count;
-			if (cur > targetTexCount)
-			{
-				for (var i2 = cur - 1; i2 >= targetTexCount; i2--)
-				{
-					data.EmbeddedTextures.RemoveAt(i2);
-				}
-				Log($"[ImportAssetOrder] EmbeddedTextures: trimmed from {cur} to {targetTexCount}");
-			}
-		}
 		var tpiPath = Path.Combine(inputDir, "texture_page_items.json");
 		var fmPath = Path.Combine(inputDir, "sprite_frame_map.json");
 		if (FExists(tpiPath) && FExists(fmPath))
@@ -713,21 +706,14 @@ public static partial class ResourceImportService
 				Log("[ImportAssetOrder] Skipping TexturePageItems relink because texture pages are not present in this patch");
 				return;
 			}
-			var newCount = tpiData.Count;
-			var upd = Math.Min(oldCount, newCount);
-			for (var k = 0; k < upd; k++)
+			for (var k = 0; k < tpiData.Count; k++)
 			{
-				ApplyTpi(data.TexturePageItems[k], tpiData[k]);
-			}
-			for (var l = oldCount; l < newCount; l++)
-			{
-				var tpi = new GameMakerTexturePageItem();
-				ApplyTpi(tpi, tpiData[l]);
-				data.TexturePageItems.Add(tpi);
-			}
-			for (var i3 = oldCount - 1; i3 >= newCount; i3--)
-			{
-				data.TexturePageItems.RemoveAt(i3);
+				var slot = TexturePageItemSlot(k);
+				while (data.TexturePageItems.Count <= slot)
+				{
+					data.TexturePageItems.Add(new GameMakerTexturePageItem());
+				}
+				ApplyTpi(data.TexturePageItems[slot], tpiData[k]);
 			}
 			Log($"[ImportAssetOrder] TexturePageItems: {oldCount} -> {data.TexturePageItems.Count}");
 			var fmRoot = JsonSerializer.Deserialize<JsonElement>(FReadText(fmPath));
@@ -749,8 +735,9 @@ public static partial class ResourceImportService
 									select e.GetInt32()];
 					spr.Textures.Clear();
 					var array4 = array3;
-					foreach (var tpiIdx in array4)
+					foreach (var patchTpiIdx in array4)
 					{
+						var tpiIdx = TexturePageItemSlot(patchTpiIdx);
 						var entry = new GameMakerSprite.TextureEntry();
 						if (tpiIdx >= 0 && tpiIdx < data.TexturePageItems.Count)
 						{
@@ -773,7 +760,7 @@ public static partial class ResourceImportService
 					var key2 = bg.Name?.Content ?? data.Backgrounds.IndexOf(bg).ToString(CultureInfo.InvariantCulture);
 					if (bgMap.TryGetProperty(key2, out var idx))
 					{
-						var ti = idx.GetInt32();
+						var ti = TexturePageItemSlot(idx.GetInt32());
 						if (ti >= 0 && ti < data.TexturePageItems.Count)
 						{
 							bg.Texture = data.TexturePageItems[ti];
@@ -794,7 +781,7 @@ public static partial class ResourceImportService
 					var key3 = font.Name?.Content ?? data.Fonts.IndexOf(font).ToString(CultureInfo.InvariantCulture);
 					if (fontMap.TryGetProperty(key3, out var idx2))
 					{
-						var ti2 = idx2.GetInt32();
+						var ti2 = TexturePageItemSlot(idx2.GetInt32());
 						if (ti2 >= 0 && ti2 < data.TexturePageItems.Count)
 						{
 							font.Texture = data.TexturePageItems[ti2];
@@ -805,25 +792,9 @@ public static partial class ResourceImportService
 			}
 			Log($"[ImportAssetOrder] Relinked: {sprRelinked} sprites, {bgRelinked} backgrounds, {fontRelinked} fonts");
 		}
-		else
-		{
-			if (!targetCounts.TryGetValue("TexturePageItems", out var targetTpiCount))
-			{
-				return;
-			}
-			var cur2 = data.TexturePageItems.Count;
-			if (cur2 > targetTpiCount)
-			{
-				for (var i4 = cur2 - 1; i4 >= targetTpiCount; i4--)
-				{
-					data.TexturePageItems.RemoveAt(i4);
-				}
-				Log($"[ImportAssetOrder] TexturePageItems: trimmed {cur2} to {targetTpiCount} (legacy)");
-			}
-		}
 		void ApplyTpi(GameMakerTexturePageItem gameMakerTexturePageItem, int[] arr)
 		{
-			var texIdx = arr[0];
+			var texIdx = TexturePageSlot(arr[0]);
 			gameMakerTexturePageItem.TexturePage = (texIdx >= 0 && texIdx < data.EmbeddedTextures.Count) ? data.EmbeddedTextures[texIdx] : ((data.EmbeddedTextures.Count > 0) ? data.EmbeddedTextures[0] : null);
 			gameMakerTexturePageItem.SourceX = (ushort)arr[1];
 			gameMakerTexturePageItem.SourceY = (ushort)arr[2];
@@ -1045,7 +1016,7 @@ public static partial class ResourceImportService
 				}
 				var folderIndex = ParseTrailingResourceIndex(folderName);
 				var jsonIndex = (root.TryGetProperty("index", out var idxElm) && idxElm.ValueKind == JsonValueKind.Number) ? idxElm.GetInt32() : data.EmbeddedTextures.Count;
-				var index = (folderIndex >= 0) ? folderIndex : jsonIndex;
+				var index = TexturePageSlot((folderIndex >= 0) ? folderIndex : jsonIndex);
 				var name = (root.TryGetProperty("name", out var nameElm) && nameElm.ValueKind == JsonValueKind.String) ? (nameElm.GetString() ?? "") : "";
 				var format = (root.TryGetProperty("format", out var formatElm) && formatElm.ValueKind == JsonValueKind.String) ? (formatElm.GetString() ?? "Png") : "Png";
 				while (data.EmbeddedTextures.Count <= index)
@@ -1305,6 +1276,118 @@ public static partial class ResourceImportService
 	public static void SetPatchFileSystem(PatchFileSystem? pfs)
 	{
 		_pfs = pfs;
+	}
+
+	private static int TexturePageItemSlot(int index) =>
+		TextureSlotsContext.Value?.Items.TryGetValue(index, out var slot) == true ? slot : index;
+
+	private static int TexturePageSlot(int index) =>
+		TextureSlotsContext.Value?.Pages.TryGetValue(index, out var slot) == true ? slot : index;
+
+	/// <summary>
+	/// Maps a patch's full texture page item and page lists onto the data before it is changed. An item or page
+	/// that a resource the patch does not know uses (one an earlier patch added) is not the patch's to overwrite,
+	/// so the patch's entry at that index, and every entry past the data's end, goes to a new slot at the end.
+	/// </summary>
+	internal static void SetTextureSlots(GameMakerData? data, PatchFileSystem? pfs)
+	{
+		TextureSlotsContext.Value = null;
+		var frameMapPath = pfs?.HelpersPrefix + "/sprite_frame_map.json";
+		if (data == null || pfs == null || !pfs.FileExists(frameMapPath))
+		{
+			return;
+		}
+		using var frameMap = JsonDocument.Parse(pfs.ReadAllText(frameMapPath));
+		var itemIndexes = new Dictionary<GameMakerTexturePageItem, int>(ReferenceEqualityComparer.Instance);
+		for (var i = 0; i < data.TexturePageItems.Count; i++)
+		{
+			if (data.TexturePageItems[i] is { } item)
+			{
+				itemIndexes.TryAdd(item, i);
+			}
+		}
+		var foreignItems = new HashSet<int>();
+		var ownItems = new HashSet<int>();
+		void Collect<T>(IList<T> resources, string section, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
+		{
+			var named = frameMap.RootElement.TryGetProperty(section, out var map) ? map : default;
+			foreach (var resource in resources)
+			{
+				var name = resource?.Name?.Content;
+				if (resource == null || name == null)
+				{
+					continue;
+				}
+				var target = named.ValueKind == JsonValueKind.Object && named.TryGetProperty(name, out _) ? ownItems : foreignItems;
+				foreach (var item in items(resource))
+				{
+					if (item != null && itemIndexes.TryGetValue(item, out var index))
+					{
+						target.Add(index);
+					}
+				}
+			}
+		}
+		Collect(data.Sprites, "sprites", sprite => sprite.Textures?.Select(t => t?.Texture) ?? []);
+		Collect(data.Backgrounds, "backgrounds", background => [background.Texture]);
+		Collect(data.Fonts, "fonts", font => [font.Texture]);
+		if (foreignItems.Count == 0)
+		{
+			return;
+		}
+		var pageIndexes = new Dictionary<GameMakerEmbeddedTexture, int>(ReferenceEqualityComparer.Instance);
+		for (var i = 0; i < data.EmbeddedTextures.Count; i++)
+		{
+			if (data.EmbeddedTextures[i] is { } page)
+			{
+				pageIndexes.TryAdd(page, i);
+			}
+		}
+		int PageOf(int item) => data.TexturePageItems[item]?.TexturePage is { } page && pageIndexes.TryGetValue(page, out var index) ? index : -1;
+		var ownPages = ownItems.Select(PageOf).ToHashSet();
+		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && !ownPages.Contains(page)).ToHashSet();
+		var patchItems = ReadPatchTexturePageItemPages(pfs);
+		var patchPageCount = patchItems.Count == 0 ? 0 : patchItems.Max() + 1;
+		foreach (var path in pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase)))
+		{
+			patchPageCount = Math.Max(patchPageCount, ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path)) + 1);
+		}
+		TextureSlotsContext.Value = new TextureSlots(
+			BuildSlots(patchItems.Count, data.TexturePageItems.Count, foreignItems),
+			BuildSlots(patchPageCount, data.EmbeddedTextures.Count, foreignPages));
+		Log($"[ImportAssetOrder] Texture slots: {foreignItems.Count} item(s) and {foreignPages.Count} page(s) belong to resources this patch does not know");
+	}
+
+	private static Dictionary<int, int> BuildSlots(int patchCount, int dataCount, HashSet<int> foreign)
+	{
+		var slots = new Dictionary<int, int>();
+		var next = dataCount;
+		for (var index = 0; index < patchCount; index++)
+		{
+			if (foreign.Contains(index) || index >= dataCount)
+			{
+				slots[index] = next++;
+			}
+		}
+		return slots;
+	}
+
+	// The page index of every item in the patch's full texture page item list, in list order
+	private static List<int> ReadPatchTexturePageItemPages(PatchFileSystem pfs)
+	{
+		var helperPath = pfs.HelpersPrefix + "/texture_page_items.json";
+		if (pfs.FileExists(helperPath))
+		{
+			return [.. (JsonSerializer.Deserialize<List<int[]>>(pfs.ReadAllText(helperPath)) ?? []).Select(item => item.Length > 0 ? item[0] : -1)];
+		}
+		const string resourcePath = "TexturePageItems/texture_page_items.json";
+		if (!pfs.FileExists(resourcePath))
+		{
+			return [];
+		}
+		using var items = JsonDocument.Parse(pfs.ReadAllText(resourcePath));
+		return items.RootElement.ValueKind != JsonValueKind.Array ? [] :
+			[.. items.RootElement.EnumerateArray().Select(item => item.TryGetProperty("texturePageIndex", out var page) ? page.GetInt32() : -1)];
 	}
 
 	public static void SetDataPaths(string? loadedDataPath, string? savingDataPath)
@@ -2788,7 +2871,7 @@ public static partial class ResourceImportService
 			{
 				if (!itemElm.TryGetProperty("isNull", out var nullElm) || !nullElm.GetBoolean())
 				{
-					var index = itemElm.TryGetProperty("index", out var idxElm) ? idxElm.GetInt32() : (-1);
+					var index = itemElm.TryGetProperty("index", out var idxElm) ? TexturePageItemSlot(idxElm.GetInt32()) : (-1);
 					var name = itemElm.TryGetProperty("name", out var nameElm) ? (nameElm.GetString() ?? "") : "";
 					var sourceX = (ushort)(itemElm.TryGetProperty("sourceX", out var sxElm) ? ((ushort)sxElm.GetInt32()) : 0);
 					var sourceY = (ushort)(itemElm.TryGetProperty("sourceY", out var syElm) ? ((ushort)syElm.GetInt32()) : 0);
@@ -2800,7 +2883,7 @@ public static partial class ResourceImportService
 					var targetHeight = (ushort)(itemElm.TryGetProperty("targetHeight", out var thElm) ? ((ushort)thElm.GetInt32()) : 0);
 					var boundingWidth = (ushort)(itemElm.TryGetProperty("boundingWidth", out var bwElm) ? ((ushort)bwElm.GetInt32()) : 0);
 					var boundingHeight = (ushort)(itemElm.TryGetProperty("boundingHeight", out var bhElm) ? ((ushort)bhElm.GetInt32()) : 0);
-					var texturePageIndex = itemElm.TryGetProperty("texturePageIndex", out var tpElm) ? tpElm.GetInt32() : (-1);
+					var texturePageIndex = itemElm.TryGetProperty("texturePageIndex", out var tpElm) ? TexturePageSlot(tpElm.GetInt32()) : (-1);
 					GameMakerTexturePageItem item;
 					if (index >= 0 && index < data.TexturePageItems.Count)
 					{
@@ -2843,10 +2926,7 @@ public static partial class ResourceImportService
 				BatchRun.Failed(itemLabel, ex);
 			}
 		}
-		for (var i = data.TexturePageItems.Count - 1; i >= items.Count; i--)
-		{
-			data.TexturePageItems.RemoveAt(i);
-		}
+		// Items past the patch's list belong to earlier patches, so they stay
 		Log($"[ImportTexturePageItems] Done. {updated} updated, {created} created.");
 	}
 
@@ -6464,7 +6544,7 @@ public static partial class ResourceImportService
 				{
 					targetIndex = indexElm.GetInt32();
 				}
-				var hasValidTextureIndex = frameData != null && frameData.Count == 0 || (frameData?.Any(f => f.ContainsKey("texturePageIndex") && Convert.ToInt32(f["texturePageIndex"], CultureInfo.InvariantCulture) >= 0 && Convert.ToInt32(f["texturePageIndex"], CultureInfo.InvariantCulture) < data.EmbeddedTextures.Count) ?? false);
+				var hasValidTextureIndex = frameData != null && frameData.Count == 0 || (frameData?.Any(f => f.ContainsKey("texturePageIndex") && TexturePageSlot(Convert.ToInt32(f["texturePageIndex"], CultureInfo.InvariantCulture)) is var page && page >= 0 && page < data.EmbeddedTextures.Count) ?? false);
 				importDataList.Add(new SpriteImportData
 				{
 					TargetIndex = targetIndex,
@@ -6535,7 +6615,7 @@ public static partial class ResourceImportService
 						});
 						continue;
 					}
-					var texturePageIndex = frame.TryGetValue("texturePageIndex", out var tpIdx) ? Convert.ToInt32(tpIdx, CultureInfo.InvariantCulture) : (-1);
+					var texturePageIndex = frame.TryGetValue("texturePageIndex", out var tpIdx) ? TexturePageSlot(Convert.ToInt32(tpIdx, CultureInfo.InvariantCulture)) : (-1);
 					if (texturePageIndex < 0 || texturePageIndex >= data.EmbeddedTextures.Count)
 					{
 						break;
@@ -6920,7 +7000,7 @@ public static partial class ResourceImportService
 				});
 				continue;
 			}
-			var texturePageIndex = frame.TryGetValue("texturePageIndex", out var tpIdx) ? Convert.ToInt32(tpIdx, CultureInfo.InvariantCulture) : (-1);
+			var texturePageIndex = frame.TryGetValue("texturePageIndex", out var tpIdx) ? TexturePageSlot(Convert.ToInt32(tpIdx, CultureInfo.InvariantCulture)) : (-1);
 			if (texturePageIndex < 0 || texturePageIndex >= data.EmbeddedTextures.Count)
 			{
 				return null;

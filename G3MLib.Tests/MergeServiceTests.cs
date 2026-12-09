@@ -405,6 +405,60 @@ public sealed class MergeServiceTests
         }
     }
 
+    private static void AddSpriteWithFrame(GameMakerData data, string name, ushort sourceX)
+    {
+        var item = new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = sourceX, SourceWidth = 1, SourceHeight = 1, TargetWidth = 1, TargetHeight = 1, BoundingWidth = 1, BoundingHeight = 1 };
+        data.TexturePageItems.Add(item);
+        var sprite = new GameMakerSprite { Name = data.Strings.MakeString(name), Width = 1, Height = 1 };
+        sprite.Textures.Add(new GameMakerSprite.TextureEntry { Texture = item });
+        data.Sprites.Add(sprite);
+    }
+
+    [Fact]
+    public async Task SequentialApplyKeepsTheFramesOfAnEarlierPatchsSprite()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqtpi-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                Write(original, data);
+            }
+            var patches = new List<string>();
+            foreach (var (name, sourceX) in new[] { ("spr_first", (ushort)1), ("spr_second", (ushort)2) })
+            {
+                var modified = Path.Combine(directory, name + ".win");
+                using (var data = Read(original))
+                {
+                    AddSpriteWithFrame(data, name, sourceX);
+                    Write(modified, data);
+                }
+                var patch = Path.Combine(directory, name + ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            Assert.Equal(0, result.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX);
+            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture!.SourceX);
+            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture!.SourceX);
+            Assert.Equal(3, result.TexturePageItems.Count);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

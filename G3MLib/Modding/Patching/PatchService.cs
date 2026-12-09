@@ -2439,6 +2439,7 @@ public partial class PatchService
 				LogService.Progress(5, 100);
 			}
 			preparation = PreparePatchApply(data, pfs, resourceTypesToProcess, applyPlan, hasCodeEntries, scriptOrderOnly);
+			ResourceImportService.SetTextureSlots(data, pfs);
 			(var appliedCount, var failedCount) = ImportPatchResources(data, pfs, manifest, resourceTypesToProcess, preparation, hasCodeEntries, dataPath, outputPath, nonCodeImportSw, codeImportSw, phaseSw, preCodeReorderSw, postSpriteReorderSw, logDetailedCodeImport, progress);
 			finalizeSw.Start();
 			var finalReorder = ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw);
@@ -2536,6 +2537,7 @@ public partial class PatchService
 		finally
 		{
 			ResourceImportService.SetPatchFileSystem(null);
+			ResourceImportService.SetTextureSlots(null, null);
 			if (preparation?.StagedEmbeddedTexturesDir != null && Directory.Exists(preparation.StagedEmbeddedTexturesDir))
 			{
 				try
