@@ -1333,7 +1333,7 @@ public static partial class ResourceImportService
 	private static int TexturePageItemSlot(int index) =>
 		TextureSlotsContext.Value?.Items.TryGetValue(index, out var slot) == true ? slot : index;
 
-	private static int TexturePageSlot(int index) =>
+	internal static int TexturePageSlot(int index) =>
 		TextureSlotsContext.Value?.Pages.TryGetValue(index, out var slot) == true ? slot : index;
 
 	// Trimming to the patch's count drops what this apply created past it, but never what was there before
@@ -1406,7 +1406,9 @@ public static partial class ResourceImportService
 		}
 		int PageOf(int item) => data.TexturePageItems[item]?.TexturePage is { } page && pageIndexes.TryGetValue(page, out var index) ? index : -1;
 		var patchItems = ReadPatchTexturePageItemPages(pfs);
-		var pageFolders = pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase))
+		// Only a folder with a picture redraws its page; an external page's folder holds just its metadata
+		var pageFolders = pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase) &&
+				(path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)))
 			.Select(path => ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path))).Distinct().ToList();
 		// A page the patch redraws that an item it does not know uses keeps its pixels; the patch's version goes to a new page
 		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && pageFolders.Contains(page)).ToHashSet();
