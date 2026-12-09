@@ -51,6 +51,9 @@ public partial class PatchService
 		/// <summary>The patch's own GML by archive key, with the logical names of keys that differ, to rebuild its code when its assets end up at other indices than in its target.</summary>
 		public required (Dictionary<string, string> Gml, Dictionary<string, string> LogicalNames) PatchGmlForCodeRemap { get; init; }
 
+		/// <summary>The code entries the data had before the apply, so cleanup can tell what the apply itself made.</summary>
+		public required HashSet<GameMakerCode> CodeBeforeApply { get; init; }
+
 		public required Dictionary<int, byte[]> UntouchedEmbeddedTextureSnapshot { get; init; }
 
 		public string? StagedEmbeddedTexturesDir { get; init; }
@@ -383,6 +386,7 @@ public partial class PatchService
 			VariablesFunctionsContent = variablesFunctionsContent,
 			OriginalGmlForCodeRemap = needsCodeRemapPreparation ? CaptureOriginalCodeGmlForAssetRemap(data, resourceTypes) : [],
 			PatchCodeEntryNames = needsCodeRemapPreparation ? CapturePatchCodeEntryNames(pfs) : [],
+			CodeBeforeApply = new HashSet<GameMakerCode>(data.Code.OfType<GameMakerCode>(), ReferenceEqualityComparer.Instance),
 			PatchGmlForCodeRemap = needsCodeRemapPreparation ? (new(pfs.GmlEntries, StringComparer.Ordinal), new(pfs.CodeEntryLogicalNames, StringComparer.Ordinal)) : ([], []),
 			UntouchedEmbeddedTextureSnapshot = needsTexturePreservation ? CaptureUntouchedEmbeddedTextures(data, pfs) : [],
 			StagedEmbeddedTexturesDir = needsTexturePreservation ? StageEmbeddedTexturesForAssetOrder(data, pfs) : null,
@@ -2461,13 +2465,13 @@ public partial class PatchService
 				// target; its code then refers to them by stale indices and is rebuilt from its GML, which names them
 				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
 				preparation.GmlCompilationRan |= RecompileCodeForAssetOrderShifts(data, ParseAssetOrderSections(preparation.Helpers.AssetOrderLines), preparation.PatchGmlForCodeRemap, preparation.VariablesFunctionsContent, capturedObjectEvents,
-					[.. manifest?.Resources?.Values.SelectMany(changes => changes.Deleted ?? []) ?? []]);
+					PendingDeletionsBySection(data, manifest));
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
 			if (!preparation.GmlCompilationRan)
 			{
-				PruneCodeEntriesOutsideTargetMetadata(data, preparation.CodeMetadataForFinalCleanup ?? ReadCodeMetadataContent(pfs, preparation.Helpers.HelpersDir), GetDeletedCodeNames(manifest));
+				PruneCodeEntriesOutsideTargetMetadata(data, preparation.CodeMetadataForFinalCleanup ?? ReadCodeMetadataContent(pfs, preparation.Helpers.HelpersDir), GetDeletedCodeNames(manifest), preparation.CodeBeforeApply);
 			}
 			PruneDeletedScriptOrphans(data, manifest);
 			PruneMissingScriptCodeOrphans(data);
@@ -4566,7 +4570,7 @@ public partial class PatchService
 		LogService.Log(ref handler);
 	}
 
-	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, string? variablesFunctionsJson, HashSet<string>? deletedCodeNames)
+	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, string? variablesFunctionsJson, HashSet<string>? deletedCodeNames, HashSet<GameMakerCode>? codeBeforeApply)
 	{
 		if (string.IsNullOrWhiteSpace(variablesFunctionsJson))
 		{
@@ -4578,8 +4582,8 @@ public partial class PatchService
 			if (HasCompleteCodeEntryMetadata(doc.RootElement))
 			{
 				Dictionary<string, (string, int, string)> targetCodeEntriesByKey = ParseTargetCodeEntryMetadata(doc.RootElement, null);
-				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, deletedCodeNames);
-				PruneExcessCodeAndScriptsByTargetNames(data, targetCodeEntriesByKey.Values.Select(((string LogicalName, int Occurrence, string ParentArchiveKey) x) => x.LogicalName), deletedCodeNames);
+				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, deletedCodeNames, codeBeforeApply);
+				PruneExcessCodeAndScriptsByTargetNames(data, targetCodeEntriesByKey.Values.Select(((string LogicalName, int Occurrence, string ParentArchiveKey) x) => x.LogicalName), deletedCodeNames, codeBeforeApply);
 			}
 		}
 		catch (Exception ex)
@@ -4594,7 +4598,7 @@ public partial class PatchService
 		}
 	}
 
-	private static void PruneExcessCodeAndScriptsByTargetNames(GameMakerData data, IEnumerable<string> targetCodeNames, HashSet<string>? deletedCodeNames)
+	private static void PruneExcessCodeAndScriptsByTargetNames(GameMakerData data, IEnumerable<string> targetCodeNames, HashSet<string>? deletedCodeNames, HashSet<GameMakerCode>? codeBeforeApply)
 	{
 		var remainingByName = new Dictionary<string, int>(StringComparer.Ordinal);
 		foreach (var name in targetCodeNames)
@@ -4620,8 +4624,8 @@ public partial class PatchService
 				{
 					remainingByName[name2] = remaining - 1;
 				}
-				// An occurrence past the target's count can be one an earlier patch added; only the patch's own deletions go
-				else if (IsDeletedByPatch(deletedCodeNames, name2))
+				// An occurrence past the target's count can be one an earlier patch added; only what this apply made and the patch's own deletions go
+				else if (codeBeforeApply?.Contains(code) == false || IsDeletedByPatch(deletedCodeNames, name2))
 				{
 					removeCodes.Add(code);
 					data.Code.RemoveAt(i);
@@ -5154,15 +5158,15 @@ public partial class PatchService
 	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null) =>
 		RecompileCodeForAssetOrderShifts(data, originalAssetNames, (originalGmlByCodeName.Where(entry => !patchCodeEntryNames.Contains(entry.Key)).ToDictionary(StringComparer.Ordinal), null), variablesFunctionsContent, objectEventsContent);
 
-	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, (Dictionary<string, string> Gml, Dictionary<string, string>? LogicalNames) code, string variablesFunctionsContent, string? objectEventsContent, HashSet<string>? pendingDeletions = null)
+	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, (Dictionary<string, string> Gml, Dictionary<string, string>? LogicalNames) code, string variablesFunctionsContent, string? objectEventsContent, Dictionary<string, HashSet<string>>? pendingDeletions = null)
 	{
 		var currentNames = CaptureAssetNamesForCodeRemap(data);
-		if (pendingDeletions is { Count: > 0 })
+		// Assets the patch deletes are still in the data here and only shift what follows them until they go
+		foreach (var (section, names) in currentNames)
 		{
-			// Assets the patch deletes are still in the data here and only shift what follows them until they go
-			foreach (var names in currentNames.Values)
+			if (pendingDeletions?.GetValueOrDefault(section) is { } deleted)
 			{
-				names.RemoveAll(pendingDeletions.Contains);
+				names.RemoveAll(deleted.Contains);
 			}
 		}
 		var shiftedNames = GetShiftedAssetNames(originalAssetNames, currentNames);
@@ -5195,6 +5199,27 @@ public partial class PatchService
 		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, code.LogicalNames, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true, DeletedCodeNames: []), out var gmlCompilationRan);
 		return gmlCompilationRan;
 	}
+
+	// The manifest's deletions per asset order section, of assets still in the data
+	private static Dictionary<string, HashSet<string>> PendingDeletionsBySection(GameMakerData data, G3MPatchManifest? manifest)
+	{
+		var current = CaptureAssetNamesForCodeRemap(data);
+		var result = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+		foreach (var (section, resourceType) in s_assetOrderSectionTypes)
+		{
+			if (manifest?.Resources?.GetValueOrDefault(resourceType)?.Deleted is { Count: > 0 } deleted && current.TryGetValue(section, out var names))
+			{
+				result[section] = [.. deleted.Where(names.Contains)];
+			}
+		}
+		return result;
+	}
+
+	private static readonly (string Section, string ResourceType)[] s_assetOrderSectionTypes =
+	[
+		("sprites", "Sprites"), ("objects", "GameObjects"), ("sounds", "Sounds"), ("backgrounds", "Backgrounds"), ("paths", "Paths"), ("scripts", "Scripts"),
+		("fonts", "Fonts"), ("rooms", "Rooms"), ("timelines", "Timelines"), ("shaders", "Shaders"), ("audiogroups", "AudioGroups")
+	];
 
 	private static HashSet<string> GetShiftedAssetNames(Dictionary<string, List<string>> before, Dictionary<string, List<string>> after)
 	{
