@@ -227,7 +227,7 @@ public sealed class ReferenceIndex
         List<TileUse> uses = [];
         foreach (var room in data.Rooms ?? [])
         {
-            if (room?.Layers is null)
+            if (room?.Layers is not { Count: > 0 })
             {
                 continue;
             }

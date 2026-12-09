@@ -102,4 +102,18 @@ public sealed class GameMakerRoomTests
 
         Assert.Throws<GameMakerSerializationException>(() => GameMakerIO.Read(stream));
     }
+    [Fact]
+    public void RoomOfAFileBeforeGameMakerStudio2ReadsWithEmptyLayersLikeInUndertaleModTool()
+    {
+        using var data = GameMakerData.CreateNew();
+        Assert.False(data.IsGameMaker2());
+        data.Rooms.Add(new GameMakerRoom { Name = data.Strings.MakeString("room_legacy") });
+
+        using MemoryStream stream = new();
+        GameMakerIO.Write(stream, data);
+        stream.Position = 0;
+        using var output = GameMakerIO.Read(stream);
+
+        Assert.All(output.Rooms, room => Assert.Empty(room.Layers));
+    }
 }

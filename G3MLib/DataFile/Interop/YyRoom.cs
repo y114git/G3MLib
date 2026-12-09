@@ -298,7 +298,8 @@ public static class YyRoom
     public static void Write(GameMakerRoom room, GameMakerData data, GlobalDecompileContext globalContext, string folder, YyFormat format, string parent = "Rooms")
     {
         ArgumentNullException.ThrowIfNull(room);
-        if (room.Layers is null)
+        ArgumentNullException.ThrowIfNull(data);
+        if (!data.IsGameMaker2())
             throw new NotSupportedException($"Room \"{room.Name.Content}\" has no layers (data file before GameMaker Studio 2).");
         var name = room.Name.Content;
         Directory.CreateDirectory(folder);

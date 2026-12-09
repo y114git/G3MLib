@@ -396,7 +396,8 @@ public class GameMakerRoom : GameMakerNamedResource, IProjectAsset, INotifyPrope
         }
         else
         {
-            Layers = null;
+            // Empty like in UndertaleModTool, so scripts can loop over the layers of any room
+            Layers = [];
             Sequences = [];
         }
         reader.ReadGameMakerObject(Backgrounds);
