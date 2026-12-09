@@ -1794,6 +1794,9 @@ public static partial class ResourceHashService
 	[GeneratedRegex("\"@\\d+$", RegexOptions.Multiline)]
 	internal static partial Regex StringIndexSuffixRegex();
 
+	private static string RootCountsLine(GameMakerCode entry) =>
+		string.Create(CultureInfo.InvariantCulture, $"; root locals={entry.LocalsCount} argc={entry.ArgumentsCount} weird={(entry.WeirdLocalFlag ? 1 : 0)}\n");
+
 	private static string HashCodeEntry(GameMakerCode entry, IList<GameMakerVariable> variables, Dictionary<string, GameMakerCodeLocals>? localsByName)
 	{
 		try
@@ -1801,7 +1804,8 @@ public static partial class ResourceHashService
 			using var stream = new MemoryStream();
 			GameMakerCodeLocals? entryLocals = null;
 			localsByName?.TryGetValue(entry.Name.Content, out entryLocals);
-			var bytes = Encoding.UTF8.GetBytes(StringIndexSuffixRegex().Replace(entry.Disassemble(variables, entryLocals), "\""));
+			// The disassembly carries the counts of child entries only, so the root entry's counts go first, as in patch assembly
+			var bytes = Encoding.UTF8.GetBytes(RootCountsLine(entry) + StringIndexSuffixRegex().Replace(entry.Disassemble(variables, entryLocals), "\""));
 			stream.Write(bytes, 0, bytes.Length);
 			foreach (var child in entry.ChildEntries)
 			{
@@ -1828,6 +1832,7 @@ public static partial class ResourceHashService
 		{
 			using var stream = new MemoryStream();
 			using var writer = new BinaryWriter(stream);
+			writer.Write(RootCountsLine(entry));
 			writer.Write(entry.Length);
 			writer.Write(entry.Instructions.Count);
 			foreach (var instruction in entry.Instructions)

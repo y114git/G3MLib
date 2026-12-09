@@ -97,6 +97,15 @@ public sealed class ResourceHashPositionTests
     private static string CodeHash(GameMakerData data) => ResourceHashService.HashAll(data)["CodeEntries"]["gml_Object_obj_a_Create_0"];
 
     [Fact]
+    public void CodeWhoseRootCountsChangedHashesDifferently()
+    {
+        using var first = CodeData(0, "text");
+        using var changed = CodeData(0, "text");
+        changed.Code.ByName("gml_Object_obj_a_Create_0").LocalsCount++;
+        Assert.NotEqual(CodeHash(first), CodeHash(changed));
+    }
+
+    [Fact]
     public void CodeThatOnlyMovedInTheStringTableKeepsItsHashButNewTextChangesIt()
     {
         using var first = CodeData(0, "hello");
