@@ -5407,7 +5407,7 @@ public partial class PatchService
 		{
 			if (hasFunctionVariableTables)
 			{
-				ApplyTargetFunctionVariableTables(data, root, "precompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), UsesSharedVariableNames(asmEntries));
+				ApplyTargetFunctionVariableTables(data, root, "precompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), isAssetShiftRecompileOnly || UsesSharedVariableNames(asmEntries));
 			}
 			ctx = new GlobalDecompileContext(data);
 			ctx.PrepareForCompilation();
@@ -6290,7 +6290,7 @@ public partial class PatchService
 		var functionReconcileSw = Stopwatch.StartNew();
 		if (hasFunctionVariableTables && !gmlCompilationRan)
 		{
-			ApplyTargetFunctionVariableTables(data, root, "postcompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), UsesSharedVariableNames(asmEntries));
+			ApplyTargetFunctionVariableTables(data, root, "postcompile", PatchedCodeNames(gmlEntries, asmEntries, codeEntryLogicalNames), isAssetShiftRecompileOnly || UsesSharedVariableNames(asmEntries));
 		}
 		else if (hasFunctionVariableTables)
 		{
@@ -6333,7 +6333,6 @@ public partial class PatchService
 		LogService.Log("[ImportCodeEntries] Reassembling from ASM for byte-perfect bytecode...");
 		var localVarLookupSw = Stopwatch.StartNew();
 		Dictionary<string, int> localVarLookup = [];
-		var currentAsmFormat = UsesSharedVariableNames(asmEntries);
 		for (var vi = 0; vi < data.Variables.Count; vi++)
 		{
 			var v = data.Variables[vi];
@@ -6429,6 +6428,8 @@ public partial class PatchService
 				asmEntry.Deconstruct(out itemValue2, out key);
 				var entryKey8 = itemValue2;
 				var asmText = key;
+				// Locals bind by their written index only in assembly that carries a root counts line (on the root entry for a child)
+				var currentAsmFormat = ResourceExportService.HasRootEntryCounts(asmEntries.GetValueOrDefault(entryKey8.Split('/')[0]) ?? asmText);
 				if (!archiveCodeLookup.TryGetValue(entryKey8, out var code5))
 				{
 					continue;
@@ -7012,9 +7013,9 @@ public partial class PatchService
 
 	// Patches whose assembly has no root counts line come from G3MLib 1.1.9 or older, which gave every variable its own name
 	// string and bound locals by name; the compiler then defines new variables instead of reusing listed ones, and those
-	// patches were made to match that
+	// patches were made to match that. Any such root entry, or no assembly at all, makes the whole patch one of them.
 	internal static bool UsesSharedVariableNames(Dictionary<string, string> asmEntries) =>
-		asmEntries.Count == 0 || asmEntries.Values.Any(ResourceExportService.HasRootEntryCounts);
+		asmEntries.Where(entry => !entry.Key.Contains('/')).Select(entry => entry.Value).ToList() is { Count: > 0 } roots && roots.All(ResourceExportService.HasRootEntryCounts);
 
 	// Code the patch replaces gets its references from the patch, so only the rest keeps unlisted table entries alive.
 	private static HashSet<string> PatchedCodeNames(Dictionary<string, string> gmlEntries, Dictionary<string, string> asmEntries, Dictionary<string, string>? codeEntryLogicalNames) =>
