@@ -24,23 +24,31 @@ public class ScriptGlobals : IScriptInterface
         FilePath = filePath ?? string.Empty;
         ScriptPath = scriptPath;
         ScriptRootPath = scriptPath is null ? null : Path.GetDirectoryName(Path.GetFullPath(scriptPath));
-        if (scriptPath is not null) ExePath = ExePathFor(scriptPath);
+        if (scriptPath is not null && ScriptsFolderOf(scriptPath) is { } scriptsFolder)
+        {
+            // Like in UndertaleModTool: ExePath holds the Scripts folder, and a script may run any other script in it
+            ExePath = Path.GetDirectoryName(scriptsFolder) ?? scriptsFolder;
+            ScriptRootPath = scriptsFolder;
+        }
+        else if (scriptPath is not null)
+        {
+            ExePath = ScriptRootPath ?? ExePath;
+        }
     }
 
     /// <summary>
-    /// The folder UndertaleModTool scripts expect as <see cref="ExePath"/>: the parent of the nearest "Scripts" folder above the script
-    /// (UndertaleModTool keeps its scripts in &lt;program folder&gt;/Scripts), else the script's own folder.
+    /// The "Scripts" folder that holds the script directly or through one category folder (UndertaleModTool keeps its scripts in
+    /// &lt;program folder&gt;/Scripts/&lt;category&gt;), or null.
     /// </summary>
-    public static string ExePathFor(string scriptPath)
+    private static string? ScriptsFolderOf(string scriptPath)
     {
-        ArgumentException.ThrowIfNullOrEmpty(scriptPath);
-        var scriptDirectory = Path.GetDirectoryName(Path.GetFullPath(scriptPath)) ?? Environment.CurrentDirectory;
-        for (var directory = new DirectoryInfo(scriptDirectory); directory.Parent is not null; directory = directory.Parent)
+        var directory = new FileInfo(Path.GetFullPath(scriptPath)).Directory;
+        for (var depth = 0; depth < 2 && directory is not null; depth++, directory = directory.Parent)
         {
-            if (directory.Name.Equals("Scripts", StringComparison.OrdinalIgnoreCase))
-                return directory.Parent.FullName;
+            if (directory.Name.Equals("Scripts", StringComparison.OrdinalIgnoreCase) && directory.Parent is not null)
+                return directory.FullName;
         }
-        return scriptDirectory;
+        return null;
     }
 
     public GameMakerData Data { get; set; }

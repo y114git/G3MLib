@@ -5,8 +5,8 @@
 ### Added
 
 - Scripts written for UndertaleModTool also work when they pull in helper files with `#load` or import the `UndertaleModTool` namespace: the loaded files are translated like the script itself. Scripts can use Newtonsoft.Json, as in UndertaleModTool.
-- `ScriptGlobals.ExePath` is the folder above the nearest `Scripts` folder of the script, as in UndertaleModTool, so scripts that run other scripts by their place in that folder find them. A script outside such a folder gets its own folder.
-- A script that builds its own window with the Windows-only UI of UndertaleModTool (Windows Forms, WPF or System.Drawing) fails with a short message that says so, followed by the compiler errors.
+- `ScriptGlobals.ExePath` is the folder above the `Scripts` folder that holds the script, directly or in one category folder, as in UndertaleModTool. Such a script may run any other script of that `Scripts` folder. A script outside such a folder gets its own folder.
+- A script that builds its own window with the Windows-only UI of UndertaleModTool (Windows Forms, WPF or System.Drawing) fails with a short message that says so, followed by the compiler errors. A compile error list longer than 20 lines says how many more errors there are.
 
 ### Changed
 

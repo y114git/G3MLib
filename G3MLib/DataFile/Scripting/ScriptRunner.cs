@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using System.IO;
 using System.Text;
 using G3MLib.DataFile.Legacy;
@@ -168,15 +167,20 @@ public static class ScriptRunner
         return true;
     }
 
-    // Names a missing-type error quotes when a script builds its own window the way UndertaleModTool scripts do on Windows
-    private static readonly string[] WindowToolkitNames = ["'System.Windows'", "'System.Drawing'", "'Form'", "'Bitmap'", "'Graphics'", "'MessageBox'"];
+    // Namespaces of the Windows-only UI that UndertaleModTool scripts use to build their own windows
+    private static readonly string[] WindowToolkitNamespaces = ["System.Windows", "System.Drawing"];
 
     /// <summary>The compiler errors, led by a plain reason when the script needs UndertaleModTool's Windows-only UI.</summary>
     internal static string DescribeCompilationError(ImmutableArray<Diagnostic> diagnostics)
     {
-        var details = string.Join(Environment.NewLine, diagnostics.Take(20));
+        const int shown = 20;
+        var details = string.Join(Environment.NewLine, diagnostics.Take(shown));
+        if (diagnostics.Length > shown)
+            details += Environment.NewLine + $"... and {diagnostics.Length - shown} more errors";
+        // A missing type counts as a UI need only when the script itself names one of those namespaces
         var needsWindows = diagnostics.Any(diagnostic => diagnostic.Id is "CS0234" or "CS0246" or "CS0103"
-            && WindowToolkitNames.Any(name => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(name, StringComparison.Ordinal)));
+            && diagnostic.Location.SourceTree?.GetText().ToString() is { } source
+            && WindowToolkitNamespaces.Any(name => source.Contains(name, StringComparison.Ordinal)));
         return (needsWindows
             ? "This script opens its own window with the Windows-only UI of UndertaleModTool (Windows Forms, WPF or System.Drawing). This tool does not have that UI, so the script cannot run here. Use a version of the script without its own window."
             : "Compilation error:") + Environment.NewLine + details;

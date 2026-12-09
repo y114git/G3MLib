@@ -254,7 +254,8 @@ public sealed class ScriptGlobalsTests : IDisposable
 
     [Theory]
     [InlineData("using System.Windows.Forms;\nForm f = new();", true)]
-    [InlineData("var b = new Bitmap(1, 1);", true)]
+    [InlineData("using System.Drawing;\nvar b = new Bitmap(1, 1);", true)]
+    [InlineData("var b = new Bitmap(1, 1);", false)]
     [InlineData("int x = \"no\";", false)]
     public async Task CompileErrorSaysPlainlyWhenAScriptNeedsUndertaleModToolWindows(string source, bool needsWindows)
     {
@@ -269,6 +270,26 @@ public sealed class ScriptGlobalsTests : IDisposable
     {
         var root = Path.GetFullPath(_dir);
         Assert.Equal(root, new ScriptGlobals(scriptPath: Path.Combine(root, "Scripts", "Technical Scripts", "a.csx")).ExePath);
+        Assert.Equal(root, new ScriptGlobals(scriptPath: Path.Combine(root, "Scripts", "a.csx")).ExePath);
         Assert.Equal(Path.Combine(root, "mine"), new ScriptGlobals(scriptPath: Path.Combine(root, "mine", "a.csx")).ExePath);
+        // a Scripts folder further up is someone else's folder, not UndertaleModTool's layout
+        Assert.Equal(Path.Combine(root, "Scripts", "a", "b"), new ScriptGlobals(scriptPath: Path.Combine(root, "Scripts", "a", "b", "c.csx")).ExePath);
+    }
+
+    [Fact]
+    public async Task ScriptInOneCategoryRunsAScriptOfAnotherCategoryByExePath()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "Scripts", "Technical Scripts"));
+        Directory.CreateDirectory(Path.Combine(_dir, "Scripts", "Other"));
+        File.WriteAllText(Path.Combine(_dir, "Scripts", "Other", "child.csx"), "ScriptMessage(\"child\");");
+        var parent = Path.Combine(_dir, "Scripts", "Technical Scripts", "parent.csx");
+        File.WriteAllText(parent, "RunUMTScript(Path.Join(ExePath, \"Scripts\", \"Other\", \"child.csx\"));");
+        List<string> messages = [];
+        ScriptGlobals globals = new(scriptPath: parent) { MessageHandler = messages.Add };
+
+        var result = await ScriptRunner.RunAsync(parent, globals, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("child", Assert.Single(messages));
     }
 }
