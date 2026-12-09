@@ -2459,7 +2459,8 @@ public partial class PatchService
 				// Assets an earlier patch added stay in place, so this patch's own assets can sit at other indices than in its
 				// target; its code then refers to them by stale indices and is rebuilt from its GML, which names them
 				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
-				preparation.GmlCompilationRan |= RecompileCodeForAssetOrderShifts(data, ParseAssetOrderSections(preparation.Helpers.AssetOrderLines), preparation.PatchGmlForCodeRemap, [], preparation.VariablesFunctionsContent, capturedObjectEvents);
+				preparation.GmlCompilationRan |= RecompileCodeForAssetOrderShifts(data, ParseAssetOrderSections(preparation.Helpers.AssetOrderLines), preparation.PatchGmlForCodeRemap, preparation.VariablesFunctionsContent, capturedObjectEvents,
+					[.. manifest?.Resources?.Values.SelectMany(changes => changes.Deleted ?? []) ?? []]);
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
@@ -5136,19 +5137,28 @@ public partial class PatchService
 	}
 
 	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null) =>
-		RecompileCodeForAssetOrderShifts(data, originalAssetNames, originalGmlByCodeName, patchCodeEntryNames, variablesFunctionsContent, objectEventsContent);
+		RecompileCodeForAssetOrderShifts(data, originalAssetNames, originalGmlByCodeName.Where(entry => !patchCodeEntryNames.Contains(entry.Key)).ToDictionary(StringComparer.Ordinal), variablesFunctionsContent, objectEventsContent);
 
-	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent)
+	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> gmlByCodeName, string variablesFunctionsContent, string? objectEventsContent, HashSet<string>? pendingDeletions = null)
 	{
-		var shiftedNames = GetShiftedAssetNames(originalAssetNames, CaptureAssetNamesForCodeRemap(data));
+		var currentNames = CaptureAssetNamesForCodeRemap(data);
+		if (pendingDeletions is { Count: > 0 })
+		{
+			// Assets the patch deletes are still in the data here and only shift what follows them until they go
+			foreach (var names in currentNames.Values)
+			{
+				names.RemoveAll(pendingDeletions.Contains);
+			}
+		}
+		var shiftedNames = GetShiftedAssetNames(originalAssetNames, currentNames);
 		if (shiftedNames.Count == 0)
 		{
 			return false;
 		}
 		var gmlToRecompile = new Dictionary<string, string>(StringComparer.Ordinal);
-		foreach (var (codeName, gml) in originalGmlByCodeName)
+		foreach (var (codeName, gml) in gmlByCodeName)
 		{
-			if (!patchCodeEntryNames.Contains(codeName) && ContainsAnyShiftedAssetName(gml, shiftedNames))
+			if (ContainsAnyShiftedAssetName(gml, shiftedNames))
 			{
 				gmlToRecompile[codeName] = gml;
 			}
