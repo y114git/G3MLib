@@ -1477,6 +1477,90 @@ public class PatchServiceTests
         }
     }
 
+    private static async Task<GameMakerData> ApplyTagPatchAsync(string directory, Action<GameMakerData> makeOriginal, Action<GameMakerData> modify)
+    {
+        var originalPath = Path.Combine(directory, "original.win");
+        var modifiedPath = Path.Combine(directory, "modified.win");
+        var patchPath = Path.Combine(directory, "tags.g3mpatch");
+        var outputPath = Path.Combine(directory, "output.win");
+        using (var original = GameMakerData.CreateNew2026LTS())
+        {
+            makeOriginal(original);
+            Write(originalPath, original);
+        }
+        using (var modified = Read(originalPath))
+        {
+            modify(modified);
+            Write(modifiedPath, modified);
+        }
+        Assert.True((await PatchService.CreatePatchAsync(originalPath, modifiedPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+        var applied = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        return Read(outputPath);
+    }
+
+    [Fact]
+    public async Task ApplyPatchPutsTheTagsOfANewSpriteOnThatSprite()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-newtag-").FullName;
+        try
+        {
+            const int spriteTagType = 1 << 24;
+            using var output = await ApplyTagPatchAsync(directory,
+                original =>
+                {
+                    original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_a"), Width = 1, Height = 1 });
+                    original.Tags.AssetTags[spriteTagType | 0] = [original.Strings.MakeString("old")];
+                },
+                modified =>
+                {
+                    modified.Sprites.Add(new GameMakerSprite { Name = modified.Strings.MakeString("spr_new"), Width = 1, Height = 1 });
+                    modified.Tags.AssetTags[spriteTagType | 1] = [modified.Strings.MakeString("new")];
+                });
+
+            Assert.Equal("old", Assert.Single(output.Tags.AssetTags[spriteTagType | output.Sprites.IndexOf(output.Sprites.ByName("spr_a"))]).Content);
+            Assert.Equal("new", Assert.Single(output.Tags.AssetTags[spriteTagType | output.Sprites.IndexOf(output.Sprites.ByName("spr_new"))]).Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchKeepsTheTagsOfTwoSpritesWithTheSameNameApart()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-duptag-").FullName;
+        try
+        {
+            const int spriteTagType = 1 << 24;
+            using var output = await ApplyTagPatchAsync(directory,
+                original =>
+                {
+                    original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_dup"), Width = 1, Height = 1 });
+                    original.Sprites.Add(new GameMakerSprite { Name = original.Strings.MakeString("spr_dup"), Width = 2, Height = 2 });
+                    original.Tags.AssetTags[spriteTagType | 0] = [original.Strings.MakeString("first")];
+                    original.Tags.AssetTags[spriteTagType | 1] = [original.Strings.MakeString("second")];
+                },
+                modified =>
+                {
+                    modified.Sprites.Insert(0, new GameMakerSprite { Name = modified.Strings.MakeString("spr_new"), Width = 1, Height = 1 });
+                    var first = modified.Tags.AssetTags[spriteTagType | 0];
+                    var second = modified.Tags.AssetTags[spriteTagType | 1];
+                    modified.Tags.AssetTags.Clear();
+                    modified.Tags.AssetTags[spriteTagType | 1] = first;
+                    modified.Tags.AssetTags[spriteTagType | 2] = second;
+                });
+
+            Assert.Equal("first", Assert.Single(output.Tags.AssetTags[spriteTagType | 1]).Content);
+            Assert.Equal("second", Assert.Single(output.Tags.AssetTags[spriteTagType | 2]).Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ApplyPatchKeepsAssetTagsOnTheirSpritesAfterSpriteInsertion()
     {

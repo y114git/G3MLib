@@ -142,6 +142,7 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<string?> SavingDataPathContext = new();
 	private static readonly AsyncLocal<AudioGroupStagingScope?> AudioGroupStagingContext = new();
 	private static readonly AsyncLocal<TextureSlots?> TextureSlotsContext = new();
+	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
 	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages, int InitialItems, int InitialPages);
@@ -2539,11 +2540,6 @@ public static partial class ResourceImportService
 		{
 			foreach (var assetTagElm in assetTagsElm.EnumerateArray())
 			{
-				if (!TryResolveAssetTagId(data, assetTagElm, out var assetId))
-				{
-					Log("[ImportTags] Skipped asset tag entry: unresolved asset identity.");
-					continue;
-				}
 				GameMakerSimpleListString list = [];
 				if (assetTagElm.TryGetProperty("tags", out var itemTagsElm) && itemTagsElm.ValueKind == JsonValueKind.Array)
 				{
@@ -2555,6 +2551,20 @@ public static partial class ResourceImportService
 							list.Add(data.Strings.MakeString(tag2));
 						}
 					}
+				}
+				var assetType = assetTagElm.TryGetProperty("assetType", out var typeElm) ? (typeElm.GetString() ?? "") : "";
+				var assetName = assetTagElm.TryGetProperty("assetName", out var nameElm) ? (nameElm.GetString() ?? "") : "";
+				if (PendingAssetTagsContext.Value is { } pending && assetType.Length > 0 && assetName.Length > 0)
+				{
+					// During a patch apply the assets are not all imported yet, so the owner is resolved after every import
+					var storedId = assetTagElm.TryGetProperty("assetId", out var storedIdElm) && storedIdElm.TryGetInt32(out var id) ? id : -1;
+					pending.Add((assetType, assetName, storedId, list));
+					continue;
+				}
+				if (!TryResolveAssetTagId(data, assetTagElm, out var assetId))
+				{
+					Log("[ImportTags] Skipped asset tag entry: unresolved asset identity.");
+					continue;
 				}
 				data.Tags.AssetTags[assetId] = list;
 			}
@@ -2599,6 +2609,12 @@ public static partial class ResourceImportService
 		assetId = 0;
 		var assetType = assetTagElm.TryGetProperty("assetType", out var typeElm) ? (typeElm.GetString() ?? "") : "";
 		var assetName = assetTagElm.TryGetProperty("assetName", out var nameElm) ? (nameElm.GetString() ?? "") : "";
+		// Of assets that share a name, the one at the stored id is the tagged one
+		if (assetName.Length > 0 && assetTagElm.TryGetProperty("assetId", out var storedIdElm) && storedIdElm.TryGetInt32(out var storedId) && GetAssetTagOwnerName(data, storedId) == assetName)
+		{
+			assetId = storedId;
+			return true;
+		}
 		if (!string.IsNullOrEmpty(assetType) && !string.IsNullOrEmpty(assetName) && TryEncodeAssetTagId(data, assetType, assetName, out assetId))
 		{
 			return true;
@@ -2642,26 +2658,78 @@ public static partial class ResourceImportService
 
 	private static bool IsAssetTagIdValid(GameMakerData data, int assetId) => GetAssetTagOwnerName(data, assetId) != null;
 
-	// Asset tag ids hold asset indices, so they are read as names before assets move and written back as ids after
-	internal static List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> CaptureAssetTagOwners(GameMakerData data) =>
-		[.. (data.Tags?.AssetTags ?? []).Select(kvp => (kvp.Key, GetAssetTagOwnerName(data, kvp.Key), kvp.Value))];
-
-	internal static void RestoreAssetTagOwners(GameMakerData data, List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> owners)
+	private static System.Collections.IList? GetAssetListByTagType(GameMakerData data, ResourceType type) => type switch
 	{
-		if (data.Tags?.AssetTags == null || owners.Count == 0)
+		ResourceType.Object => data.GameObjects as System.Collections.IList,
+		ResourceType.Sprite => data.Sprites as System.Collections.IList,
+		ResourceType.Sound => data.Sounds as System.Collections.IList,
+		ResourceType.Room => data.Rooms as System.Collections.IList,
+		ResourceType.Path => data.Paths as System.Collections.IList,
+		ResourceType.Script => data.Scripts as System.Collections.IList,
+		ResourceType.Font => data.Fonts as System.Collections.IList,
+		ResourceType.Timeline => data.Timelines as System.Collections.IList,
+		ResourceType.Background => data.Backgrounds as System.Collections.IList,
+		ResourceType.Shader => data.Shaders as System.Collections.IList,
+		ResourceType.Sequence => data.Sequences as System.Collections.IList,
+		ResourceType.AnimCurve => data.AnimationCurves as System.Collections.IList,
+		ResourceType.ParticleSystem => data.ParticleSystems as System.Collections.IList,
+		_ => null
+	};
+
+	private static int EncodeAssetTagId(ResourceType type, int index) =>
+		((int)type << 24) | (((type == ResourceType.Script) ? (index + 100000) : index) & 0xFFFFFF);
+
+	// Asset tag ids hold asset indices, so they are read as the assets themselves before assets move and written back as
+	// ids after; holding the asset, not its name, keeps the tags of two assets with the same name apart
+	internal static List<(int AssetId, object? Asset, GameMakerSimpleListString Tags)> CaptureAssetTagOwners(GameMakerData data, bool startApply = false)
+	{
+		if (startApply)
+		{
+			PendingAssetTagsContext.Value = [];
+		}
+		return [.. (data.Tags?.AssetTags ?? []).Select(kvp => (kvp.Key, GetAssetTagOwner(data, kvp.Key), kvp.Value))];
+	}
+
+	private static object? GetAssetTagOwner(GameMakerData data, int assetId)
+	{
+		var type = (ResourceType)(assetId >> 24);
+		var rawIndex = assetId & 0xFFFFFF;
+		var index = (type == ResourceType.Script) ? (rawIndex - 100000) : rawIndex;
+		var list = GetAssetListByTagType(data, type);
+		return list != null && index >= 0 && index < list.Count ? list[index] : null;
+	}
+
+	internal static void RestoreAssetTagOwners(GameMakerData data, List<(int AssetId, object? Asset, GameMakerSimpleListString Tags)> owners)
+	{
+		var pending = PendingAssetTagsContext.Value ?? [];
+		PendingAssetTagsContext.Value = null;
+		if (data.Tags?.AssetTags == null || (owners.Count == 0 && pending.Count == 0))
 		{
 			return;
 		}
 		data.Tags.AssetTags.Clear();
-		foreach (var (assetId, name, tags) in owners)
+		foreach (var (assetId, asset, tags) in owners)
 		{
-			if (name == null)
+			var type = (ResourceType)(assetId >> 24);
+			if (asset == null)
 			{
 				data.Tags.AssetTags[assetId] = tags;
 			}
-			else if (TryEncodeAssetTagId(data, ((ResourceType)(assetId >> 24)).ToString(), name, out var currentId))
+			else if (GetAssetListByTagType(data, type)?.IndexOf(asset) is >= 0 and var index)
 			{
-				data.Tags.AssetTags[currentId] = tags;
+				data.Tags.AssetTags[EncodeAssetTagId(type, index)] = tags;
+			}
+		}
+		// The patch's own tags: the asset at the stored id when it has the name (assets that share a name), else by name
+		foreach (var (assetType, assetName, storedId, tags) in pending)
+		{
+			if (storedId >= 0 && GetAssetTagOwnerName(data, storedId) == assetName)
+			{
+				data.Tags.AssetTags[storedId] = tags;
+			}
+			else if (TryEncodeAssetTagId(data, assetType, assetName, out var assetId))
+			{
+				data.Tags.AssetTags[assetId] = tags;
 			}
 		}
 	}

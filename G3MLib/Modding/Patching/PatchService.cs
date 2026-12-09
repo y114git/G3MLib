@@ -61,7 +61,7 @@ public partial class PatchService
 
 		public bool GmlCompilationRan { get; set; }
 
-		public List<(int AssetId, string? Name, GameMakerSimpleListString Tags)> AssetTagOwners { get; set; } = [];
+		public List<(int AssetId, object? Asset, GameMakerSimpleListString Tags)> AssetTagOwners { get; set; } = [];
 	}
 
 	internal static class ScriptCodeResolver
@@ -446,7 +446,7 @@ public partial class PatchService
 		nonCodeImportSw.Start();
 		var deferredDeletionsApplied = false;
 		HashSet<(string ResourceType, string Name)> deletedBeforeImport = [];
-		preparation.AssetTagOwners = ResourceImportService.CaptureAssetTagOwners(data);
+		preparation.AssetTagOwners = ResourceImportService.CaptureAssetTagOwners(data, startApply: true);
 		foreach (var resourceType in resourceTypes)
 		{
 			if (IsDeferredDeletionResourceType(resourceType))
@@ -2462,7 +2462,6 @@ public partial class PatchService
 				preparation.GmlCompilationRan |= RecompileCodeForAssetOrderShifts(data, ParseAssetOrderSections(preparation.Helpers.AssetOrderLines), preparation.PatchGmlForCodeRemap, [], preparation.VariablesFunctionsContent, capturedObjectEvents);
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
-			ResourceImportService.RestoreAssetTagOwners(data, preparation.AssetTagOwners);
 			ApplyCapturedObjectEvents(data, resourceTypesToProcess, manifest, preparation.Helpers.ObjectEventsBytes, applyEventsSw);
 			if (!preparation.GmlCompilationRan)
 			{
@@ -2470,6 +2469,8 @@ public partial class PatchService
 			}
 			PruneDeletedScriptOrphans(data, manifest);
 			PruneMissingScriptCodeOrphans(data);
+			// After the last import and the script prunes, which move assets that tags point at by index
+			ResourceImportService.RestoreAssetTagOwners(data, preparation.AssetTagOwners);
 			var integrity = RepairAndValidateImportedData(data, resourceTypesToProcess, preparation.NeedsHeavyFinalize, repairDanglingCodeSw, ensureScriptsSw, integritySw);
 			if (integrity != null && !integrity.Success)
 			{
