@@ -1588,14 +1588,14 @@ public partial class PatchService
 		if (CanUseCompactCodeMetadata(originalHashes, modifiedHashes, helperRelevantResourceTypes, helperForcedResourceTypes, originalCodeEntryCount, originalCodeEntryCountRecovered, modifiedCodeEntryCount, changedCodeNames, codeEntriesInMemory))
 		{
 			var includeAssetOrder = helperRelevantResourceTypes.Any(type => !type.Equals("CodeEntries", StringComparison.OrdinalIgnoreCase));
-			ResourceExportService.ExportAssetOrder(modifiedData, helpersExportDir, RequiresObjectEventsHelper(changedNamesPerType), includeVariablesFunctions: false, RequiresTextureMappingHelpers(helperRelevantResourceTypes), includeAssetOrder ? BuildRelevantAssetOrderSections(helperRelevantResourceTypes, includeScriptsForCodeEntries: true) : null, includeAssetOrder, changedCodeNames);
+			ResourceExportService.ExportAssetOrder(modifiedData, helpersExportDir, RequiresObjectEventsHelper(changedNamesPerType), includeVariablesFunctions: false, RequiresTextureMappingHelpers(helperRelevantResourceTypes), includeAssetOrder ? WithTextureOwnerSections(BuildRelevantAssetOrderSections(helperRelevantResourceTypes, includeScriptsForCodeEntries: true)) : null, includeAssetOrder, changedCodeNames);
 			LogService.Log("[PatchService] Using compact code metadata for index-stable ASM code changes.");
 		}
 		else
 		{
 			var includeVariablesFunctions = RequiresVariableFunctionsHelper(helperRelevantResourceTypes);
 			var includeTextureHelpers = RequiresTextureMappingHelpers(helperRelevantResourceTypes);
-			var assetOrderSections = BuildRelevantAssetOrderSections(helperRelevantResourceTypes, changedCodeNames.Count > 0);
+			var assetOrderSections = WithTextureOwnerSections(BuildRelevantAssetOrderSections(helperRelevantResourceTypes, changedCodeNames.Count > 0));
 			ResourceExportService.ExportAssetOrder(modifiedData, helpersExportDir, RequiresObjectEventsHelper(changedNamesPerType), includeVariablesFunctions, includeTextureHelpers, assetOrderSections);
 		}
 	}
@@ -7891,12 +7891,18 @@ public partial class PatchService
 					break;
 			}
 		}
-		// Apply tells the patch's texture items from those of resources it does not know by these lists, so all three go together
-		if (keep.Contains("sprites") || keep.Contains("backgrounds") || keep.Contains("fonts"))
-		{
-			keep.UnionWith(["sprites", "backgrounds", "fonts"]);
-		}
 		return keep;
+	}
+
+	// Apply tells the patch's texture items from those of resources it does not know by these lists, so a patch writes all
+	// three together; apply still reorders only the types the patch changes
+	private static HashSet<string> WithTextureOwnerSections(HashSet<string> sections)
+	{
+		if (sections.Contains("sprites") || sections.Contains("backgrounds") || sections.Contains("fonts"))
+		{
+			sections.UnionWith(["sprites", "backgrounds", "fonts"]);
+		}
+		return sections;
 	}
 
 	private static bool RequiresHeavyFinalize(IEnumerable<string> resourceTypesToProcess)
