@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Compiler;
@@ -495,6 +496,52 @@ public sealed class MergeServiceTests
             Assert.Null(result.Sprites.ByName("spr_gone"));
             Assert.Equal(2, result.Sprites.ByName("spr_new").Textures[0].Texture!.SourceX);
             Assert.Equal(expectedItems, result.TexturePageItems.Count);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SequentialApplyPointsALaterPatchsCodeAtItsOwnSpriteWhenTheSpriteLandsAtAnotherIndex()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqcodeidx-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                Write(original, data);
+            }
+            var patches = new List<string>();
+            foreach (var (name, sourceX) in new[] { ("first", (ushort)1), ("second", (ushort)2) })
+            {
+                var modified = Path.Combine(directory, name + ".win");
+                using (var data = Read(original))
+                {
+                    AddSpriteWithFrame(data, "spr_" + name, sourceX);
+                    ImportCode(data, "gml_Script_draw_" + name, $"draw_sprite(spr_{name}, 0, 0, 0);");
+                    Write(modified, data);
+                }
+                var patch = Path.Combine(directory, name + ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            // pushref.i carries the asset type in the high byte and the asset index in the low 24 bits
+            int DrawnSprite(string code) => int.Parse(result.Code.ByName(code).Instructions.Select(i => i.ToString()).Single(i => i.StartsWith("pushref.i ", StringComparison.Ordinal))["pushref.i ".Length..], CultureInfo.InvariantCulture) & 0xFFFFFF;
+            Assert.Equal(result.Sprites.IndexOf(result.Sprites.ByName("spr_first")), DrawnSprite("gml_Script_draw_first"));
+            Assert.Equal(result.Sprites.IndexOf(result.Sprites.ByName("spr_second")), DrawnSprite("gml_Script_draw_second"));
         }
         finally
         {

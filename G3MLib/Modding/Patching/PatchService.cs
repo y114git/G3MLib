@@ -48,6 +48,9 @@ public partial class PatchService
 
 		public required HashSet<string> PatchCodeEntryNames { get; init; }
 
+		/// <summary>The patch's own GML by code name, to rebuild its code when its assets end up at other indices than in its target.</summary>
+		public required Dictionary<string, string> PatchGmlForCodeRemap { get; init; }
+
 		public required Dictionary<int, byte[]> UntouchedEmbeddedTextureSnapshot { get; init; }
 
 		public string? StagedEmbeddedTexturesDir { get; init; }
@@ -380,6 +383,7 @@ public partial class PatchService
 			VariablesFunctionsContent = variablesFunctionsContent,
 			OriginalGmlForCodeRemap = needsCodeRemapPreparation ? CaptureOriginalCodeGmlForAssetRemap(data, resourceTypes) : [],
 			PatchCodeEntryNames = needsCodeRemapPreparation ? CapturePatchCodeEntryNames(pfs) : [],
+			PatchGmlForCodeRemap = needsCodeRemapPreparation ? pfs.GmlEntries.ToDictionary(e => pfs.CodeEntryLogicalNames.GetValueOrDefault(e.Key) ?? e.Key, e => e.Value, StringComparer.Ordinal) : [],
 			UntouchedEmbeddedTextureSnapshot = needsTexturePreservation ? CaptureUntouchedEmbeddedTextures(data, pfs) : [],
 			StagedEmbeddedTexturesDir = needsTexturePreservation ? StageEmbeddedTexturesForAssetOrder(data, pfs) : null,
 			CodeMetadataForFinalCleanup = codeMetadataContent
@@ -2449,6 +2453,13 @@ public partial class PatchService
 			{
 				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
 				preparation.GmlCompilationRan |= RecompileUntouchedCodeForAssetOrderShifts(data, preparation.AssetNamesAtCodeImportStart, preparation.OriginalGmlForCodeRemap, preparation.PatchCodeEntryNames, preparation.VariablesFunctionsContent, capturedObjectEvents);
+			}
+			if (preparation.VariablesFunctionsContent != null && preparation.PatchGmlForCodeRemap.Count > 0 && preparation.Helpers.AssetOrderLines != null)
+			{
+				// Assets an earlier patch added stay in place, so this patch's own assets can sit at other indices than in its
+				// target; its code then refers to them by stale indices and is rebuilt from its GML, which names them
+				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
+				preparation.GmlCompilationRan |= RecompileCodeForAssetOrderShifts(data, ParseAssetOrderSections(preparation.Helpers.AssetOrderLines), preparation.PatchGmlForCodeRemap, [], preparation.VariablesFunctionsContent, capturedObjectEvents);
 			}
 			RepairImportedResourceStructures(data, preparation.UntouchedEmbeddedTextureSnapshot, resourceTypesToProcess, manifest, repairDuplicatesSw);
 			ResourceImportService.RestoreAssetTagOwners(data, preparation.AssetTagOwners);
@@ -5123,7 +5134,10 @@ public partial class PatchService
 		return names;
 	}
 
-	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null)
+	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null) =>
+		RecompileCodeForAssetOrderShifts(data, originalAssetNames, originalGmlByCodeName, patchCodeEntryNames, variablesFunctionsContent, objectEventsContent);
+
+	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent)
 	{
 		var shiftedNames = GetShiftedAssetNames(originalAssetNames, CaptureAssetNamesForCodeRemap(data));
 		if (shiftedNames.Count == 0)
@@ -5658,8 +5672,8 @@ public partial class PatchService
 					scriptByCode.TryAdd(s.Code, s);
 				}
 			}
-			var codeLocalsByName = new Dictionary<GameMakerString, GameMakerCodeLocals>(data.CodeLocals.Count);
-			foreach (var cl in data.CodeLocals)
+			var codeLocalsByName = new Dictionary<GameMakerString, GameMakerCodeLocals>(data.CodeLocals?.Count ?? 0);
+			foreach (var cl in data.CodeLocals ?? [])
 			{
 				if (cl.Name != null)
 				{
