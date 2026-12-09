@@ -287,7 +287,8 @@ public class GameMakerChunkFORM : GameMakerChunk
             }
         }
 
-        if (reader.gameMakerData.IsVersionAtLeast(2023, 1) &&
+        // An audio group file has no GEN8, so there is no version to check.
+        if (reader.gameMakerData.GeneralInfo is not null && reader.gameMakerData.IsVersionAtLeast(2023, 1) &&
             reader.gameMakerData.GeneralInfo.Branch == GameMakerGeneralInfo.BranchType.Pre2022_0)
         {
             reader.gameMakerData.SetLTS(true, "GEN8");

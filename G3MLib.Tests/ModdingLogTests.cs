@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using G3MLib.DataFile;
 using G3MLib.Modding.Logging;
 
 namespace G3MLib.Tests;
@@ -43,6 +44,26 @@ public sealed class ModdingLogTests
         }
 
         Assert.Contains(messages, message => message is { Level: ModdingLogLevel.Trace, Message: "test message" });
+    }
+
+    [Fact]
+    public void ReadingADataFileOrAnAudioGroupLogsNoLookupNoise()
+    {
+        using var original = GameMakerData.CreateNew2026LTS();
+        using MemoryStream dataStream = new();
+        GameMakerIO.Write(dataStream, original);
+        // An audio group file holds FORM and AUDO only, without GEN8.
+        byte[] audioGroup = [.. "FORM"u8, 12, 0, 0, 0, .. "AUDO"u8, 4, 0, 0, 0, 0, 0, 0, 0];
+        List<ModdingLogMessage> messages = [];
+        using (LogService.BeginScope(messages.Add, null, verbose: true))
+        {
+            dataStream.Position = 0;
+            using var data = GameMakerIO.Read(dataStream);
+            using var group = GameMakerIO.Read(new MemoryStream(audioGroup));
+            Assert.Empty(group.EmbeddedAudio);
+        }
+        Assert.Contains(messages, message => message.Message.StartsWith("Reading chunk", StringComparison.Ordinal));
+        Assert.DoesNotContain(messages, message => message.Message.Contains("staticObjSizeDict", StringComparison.Ordinal) || message.Message.Contains("is null", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -416,7 +416,7 @@ public abstract class GameMakerSimpleListChunk<T> : GameMakerChunk, IGameMakerSi
         var count = reader.ReadUInt32();
         var type = typeof(T);
         var minimumObjectSize = type.IsAssignableTo(typeof(IStaticChildObjectsSize))
-            ? reader.GetStaticChildObjectsSize(type)
+            ? reader.GetStaticChildObjectsSizeOrZero(type)
             : sizeof(uint);
         if ((ulong)count * minimumObjectSize > (ulong)(reader.Length - reader.Position))
             throw new IOException("Simple list data exceeds the available input.");

@@ -648,6 +648,11 @@ public class GameMakerReader : AdaptiveBinaryReader
 
         return res;
     }
+    /// <summary>
+    /// The registered size of one object, or 0 while no chunk has set it. Bounds checks use it before the size is known,
+    /// so a missing size there is expected and not logged.
+    /// </summary>
+    internal uint GetStaticChildObjectsSizeOrZero(Type objType) => staticObjSizeDict.GetValueOrDefault(objType);
     public void SetStaticChildCount(Type objType, uint count)
     {
         staticObjCountDict[objType] = count;

@@ -210,7 +210,7 @@ public class GameMakerSimpleList<T> : GameMakerObservableList<T>, GameMakerObjec
         var t = typeof(T);
         if (count > reader.Length - reader.Position ||
             t.IsAssignableTo(typeof(IStaticChildObjectsSize)) &&
-            (long)count * reader.GetStaticChildObjectsSize(t) > reader.Length - reader.Position)
+            (long)count * reader.GetStaticChildObjectsSizeOrZero(t) > reader.Length - reader.Position)
             throw new IOException("Simple list data exceeds the available input.");
         Clear();
         SetCapacity(count);
@@ -375,7 +375,7 @@ public class GameMakerSimpleListShort<T> : GameMakerObservableList<T>, GameMaker
         var count = reader.ReadUInt16();
         var t = typeof(T);
         if (t.IsAssignableTo(typeof(IStaticChildObjectsSize)) &&
-            (long)count * reader.GetStaticChildObjectsSize(t) > reader.Length - reader.Position)
+            (long)count * reader.GetStaticChildObjectsSizeOrZero(t) > reader.Length - reader.Position)
             throw new IOException("Short simple list data exceeds the available input.");
         Clear();
         SetCapacity(count);
