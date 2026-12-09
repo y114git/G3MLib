@@ -3634,7 +3634,7 @@ public partial class PatchService
 		{
 			return;
 		}
-		for (var i = data.CodeLocals.Count - 1; i >= 0; i--)
+		for (var i = (data.CodeLocals?.Count ?? 0) - 1; i >= 0; i--)
 		{
 			if (data.CodeLocals[i]?.Name is { } localsName && (localsName == codeName || string.Equals(localsName.Content, codeName.Content, StringComparison.Ordinal)))
 			{
@@ -4547,7 +4547,7 @@ public partial class PatchService
 					data.Scripts.RemoveAt(i2);
 				}
 			}
-			for (var i3 = data.CodeLocals.Count - 1; i3 >= 0; i3--)
+			for (var i3 = (data.CodeLocals?.Count ?? 0) - 1; i3 >= 0; i3--)
 			{
 				if (data.CodeLocals[i3].Name == code2.Name || string.Equals(data.CodeLocals[i3].Name?.Content, code2.Name?.Content, StringComparison.Ordinal))
 				{
@@ -5998,7 +5998,7 @@ public partial class PatchService
 					foreach (var child2 in spuriousChildren)
 					{
 						data.Code.Remove(child2);
-						for (var i6 = data.CodeLocals.Count - 1; i6 >= 0; i6--)
+						for (var i6 = (data.CodeLocals?.Count ?? 0) - 1; i6 >= 0; i6--)
 						{
 							if (data.CodeLocals[i6].Name == child2.Name)
 							{
@@ -6014,7 +6014,7 @@ public partial class PatchService
 							data.Scripts.RemoveAt(i7);
 						}
 					}
-					for (var i8 = data.CodeLocals.Count - 1; i8 >= 0; i8--)
+					for (var i8 = (data.CodeLocals?.Count ?? 0) - 1; i8 >= 0; i8--)
 					{
 						if (data.CodeLocals[i8].Name == code2.Name)
 						{
@@ -6477,7 +6477,7 @@ public partial class PatchService
 								}
 								data.Code.Remove(existingChild);
 								currentCodeSet.Remove(existingChild);
-								for (var i10 = data.CodeLocals.Count - 1; i10 >= 0; i10--)
+								for (var i10 = (data.CodeLocals?.Count ?? 0) - 1; i10 >= 0; i10--)
 								{
 									if (data.CodeLocals[i10].Name == existingChild.Name)
 									{
@@ -6533,7 +6533,7 @@ public partial class PatchService
 							}
 							data.Code.Remove(compiledChild);
 							currentCodeSet.Remove(compiledChild);
-							for (var i11 = data.CodeLocals.Count - 1; i11 >= 0; i11--)
+							for (var i11 = (data.CodeLocals?.Count ?? 0) - 1; i11 >= 0; i11--)
 							{
 								if (data.CodeLocals[i11].Name == compiledChild.Name)
 								{
