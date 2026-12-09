@@ -48,8 +48,8 @@ public partial class PatchService
 
 		public required HashSet<string> PatchCodeEntryNames { get; init; }
 
-		/// <summary>The patch's own GML by code name, to rebuild its code when its assets end up at other indices than in its target.</summary>
-		public required Dictionary<string, string> PatchGmlForCodeRemap { get; init; }
+		/// <summary>The patch's own GML by archive key, with the logical names of keys that differ, to rebuild its code when its assets end up at other indices than in its target.</summary>
+		public required (Dictionary<string, string> Gml, Dictionary<string, string> LogicalNames) PatchGmlForCodeRemap { get; init; }
 
 		public required Dictionary<int, byte[]> UntouchedEmbeddedTextureSnapshot { get; init; }
 
@@ -383,7 +383,7 @@ public partial class PatchService
 			VariablesFunctionsContent = variablesFunctionsContent,
 			OriginalGmlForCodeRemap = needsCodeRemapPreparation ? CaptureOriginalCodeGmlForAssetRemap(data, resourceTypes) : [],
 			PatchCodeEntryNames = needsCodeRemapPreparation ? CapturePatchCodeEntryNames(pfs) : [],
-			PatchGmlForCodeRemap = needsCodeRemapPreparation ? pfs.GmlEntries.ToDictionary(e => pfs.CodeEntryLogicalNames.GetValueOrDefault(e.Key) ?? e.Key, e => e.Value, StringComparer.Ordinal) : [],
+			PatchGmlForCodeRemap = needsCodeRemapPreparation ? (new(pfs.GmlEntries, StringComparer.Ordinal), new(pfs.CodeEntryLogicalNames, StringComparer.Ordinal)) : ([], []),
 			UntouchedEmbeddedTextureSnapshot = needsTexturePreservation ? CaptureUntouchedEmbeddedTextures(data, pfs) : [],
 			StagedEmbeddedTexturesDir = needsTexturePreservation ? StageEmbeddedTexturesForAssetOrder(data, pfs) : null,
 			CodeMetadataForFinalCleanup = codeMetadataContent
@@ -2454,7 +2454,7 @@ public partial class PatchService
 				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
 				preparation.GmlCompilationRan |= RecompileUntouchedCodeForAssetOrderShifts(data, preparation.AssetNamesAtCodeImportStart, preparation.OriginalGmlForCodeRemap, preparation.PatchCodeEntryNames, preparation.VariablesFunctionsContent, capturedObjectEvents);
 			}
-			if (preparation.VariablesFunctionsContent != null && preparation.PatchGmlForCodeRemap.Count > 0 && preparation.Helpers.AssetOrderLines != null)
+			if (preparation.VariablesFunctionsContent != null && preparation.PatchGmlForCodeRemap.Gml.Count > 0 && preparation.Helpers.AssetOrderLines != null)
 			{
 				// Assets an earlier patch added stay in place, so this patch's own assets can sit at other indices than in its
 				// target; its code then refers to them by stale indices and is rebuilt from its GML, which names them
@@ -5138,9 +5138,9 @@ public partial class PatchService
 	}
 
 	private static bool RecompileUntouchedCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> originalGmlByCodeName, HashSet<string> patchCodeEntryNames, string variablesFunctionsContent, string? objectEventsContent = null) =>
-		RecompileCodeForAssetOrderShifts(data, originalAssetNames, originalGmlByCodeName.Where(entry => !patchCodeEntryNames.Contains(entry.Key)).ToDictionary(StringComparer.Ordinal), variablesFunctionsContent, objectEventsContent);
+		RecompileCodeForAssetOrderShifts(data, originalAssetNames, (originalGmlByCodeName.Where(entry => !patchCodeEntryNames.Contains(entry.Key)).ToDictionary(StringComparer.Ordinal), null), variablesFunctionsContent, objectEventsContent);
 
-	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, Dictionary<string, string> gmlByCodeName, string variablesFunctionsContent, string? objectEventsContent, HashSet<string>? pendingDeletions = null)
+	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, (Dictionary<string, string> Gml, Dictionary<string, string>? LogicalNames) code, string variablesFunctionsContent, string? objectEventsContent, HashSet<string>? pendingDeletions = null)
 	{
 		var currentNames = CaptureAssetNamesForCodeRemap(data);
 		if (pendingDeletions is { Count: > 0 })
@@ -5157,7 +5157,7 @@ public partial class PatchService
 			return false;
 		}
 		var gmlToRecompile = new Dictionary<string, string>(StringComparer.Ordinal);
-		foreach (var (codeName, gml) in gmlByCodeName)
+		foreach (var (codeName, gml) in code.Gml)
 		{
 			if (ContainsAnyShiftedAssetName(gml, shiftedNames))
 			{
@@ -5178,7 +5178,7 @@ public partial class PatchService
 			handler.AppendLiteral(" shifted asset name(s))");
 		}
 		LogService.Log(ref handler);
-		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, null, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true, DeletedCodeNames: []), out var gmlCompilationRan);
+		ImportCodeEntriesDirect(data, new CodeImportSources(gmlToRecompile, [], null, code.LogicalNames, variablesFunctionsContent, objectEventsContent, AssetShiftRecompileOnly: true, DeletedCodeNames: []), out var gmlCompilationRan);
 		return gmlCompilationRan;
 	}
 

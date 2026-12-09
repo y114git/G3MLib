@@ -845,6 +845,46 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-dupsprite-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                ImportCode(data, "gml_Script_twice", "return 1;");
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Script_twice", "return spr_base;");
+                ImportCode(data, "gml_Script_copy", "return 2;");
+                data.Scripts.Remove(data.Scripts.ByName("copy"));
+                data.Code.ByName("gml_Script_copy").Name = data.Code.ByName("gml_Script_twice").Name;
+                AddSpriteWithFrame(data, "spr_new", 1);
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Equal(2, result.Code.Count(c => c.Name.Content == "gml_Script_twice"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact(Timeout = 20000)]
     public async Task TextureSlotsIgnoreABogusPageIndex()
     {
