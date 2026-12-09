@@ -28,4 +28,9 @@ the MPL-2.0 text is in `licenses/MPL-2.0.txt`.
 - Version: `5.12.0`
 - License: MIT
 
+### Newtonsoft.Json
+
+- Version: `13.0.4`
+- License: MIT
+
 License texts are in `licenses/Apache-2.0.txt` and `licenses/MIT.txt`.
