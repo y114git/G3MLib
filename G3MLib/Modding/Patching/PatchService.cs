@@ -7790,7 +7790,7 @@ public partial class PatchService
 				var dataHash = text;
 				if (manifest.Original?.Md5 != null && manifest.Original.Md5 != dataHash)
 				{
-					LogService.Warning(" Data file hash doesn't match original - patch may not apply correctly");
+					LogService.Warning("This data file is not the original the patch was made from, so the patch may not apply.");
 				}
 			}
 			cancellationToken.ThrowIfCancellationRequested();

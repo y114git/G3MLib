@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using G3MLib.DataFile;
 
 namespace G3MLib.Modding.Hashing;
 
@@ -33,14 +34,13 @@ public static class ChunkDigests
 		Span<byte> header = stackalloc byte[HeaderSize];
 		var formStart = dataFile.Position;
 		if (dataFile.Length - formStart < HeaderSize)
-			throw new IOException("The data file is too short to hold a FORM chunk.");
+			throw new IOException(DataFileErrors.NotADataFile([]));
 		dataFile.ReadExactly(header);
-		var rootName = Encoding.Latin1.GetString(header[..4]);
-		if (rootName != "FORM")
-			throw new IOException($"Root chunk is \"{rootName}\", not FORM");
+		if (!header[..4].SequenceEqual("FORM"u8))
+			throw new IOException(DataFileErrors.NotADataFile(header));
 		var rootLength = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
 		if (rootLength > dataFile.Length - dataFile.Position)
-			throw new IOException("Root chunk exceeds the available input.");
+			throw new IOException(DataFileErrors.Truncated);
 
 		var formEnd = dataFile.Position + rootLength;
 		List<ChunkDigest> digests = [];

@@ -294,6 +294,15 @@ public class GameMakerReader : AdaptiveBinaryReader
         }
     }
 
+    private void ThrowIfNotFormHeader()
+    {
+        var available = (int)Math.Clamp(Length - Position, 0, 8);
+        var head = ReadBytes(available);
+        Position -= available;
+        if (available < 8 || !head.AsSpan(0, 4).SequenceEqual("FORM"u8))
+            throw new IOException(DataFileErrors.NotADataFile(head));
+    }
+
     private GameMakerData ReadGameMakerDataCore()
     {
         // Create new data context
@@ -302,12 +311,11 @@ public class GameMakerReader : AdaptiveBinaryReader
 
         // Ensure root chunk is called "FORM"
         var formOffset = AbsPosition;
+        ThrowIfNotFormHeader();
         var name = ReadChars(4);
-        if (name != "FORM")
-            throw new IOException($"Root chunk is \"{name}\", not FORM");
         var length = ReadUInt32();
         if (length > Length - Position)
-            throw new IOException("Root chunk exceeds the available input.");
+            throw new IOException(DataFileErrors.Truncated);
         data.FORM = new GameMakerChunkFORM
         {
             Length = length,
@@ -421,12 +429,11 @@ public class GameMakerReader : AdaptiveBinaryReader
         gameMakerData.SetGMS2Version(2024, 11);
 
         var formOffset = AbsPosition;
+        ThrowIfNotFormHeader();
         var name = ReadChars(4);
-        if (name != "FORM")
-            throw new IOException($"Root chunk is \"{name}\", not FORM");
         var length = ReadUInt32();
         if (length > Length - Position)
-            throw new IOException("Root chunk exceeds the available input.");
+            throw new IOException(DataFileErrors.Truncated);
 
         GameMakerDebugData data = new()
         {

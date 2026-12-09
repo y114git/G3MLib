@@ -2072,6 +2072,59 @@ public class PatchServiceTests
         }
     }
 
+    [Fact]
+    public async Task ValidateWithAnotherDataFileWarnsInPlainWords()
+    {
+        var directory = Directory.CreateTempSubdirectory("G3MLibTests-").FullName;
+        try
+        {
+            var originalPath = Path.Combine(directory, "original.win");
+            var otherPath = Path.Combine(directory, "other.win");
+            var patchPath = Path.Combine(directory, "change.g3mpatch");
+            using (var original = GameMakerData.CreateNew2026LTS())
+                Write(originalPath, original);
+            using (var other = GameMakerData.CreateNew2026LTS())
+            {
+                other.GeneralInfo.LastObj = 123;
+                Write(otherPath, other);
+            }
+            Assert.True((await PatchService.CreatePatchAsync(originalPath, otherPath, patchPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            List<ModdingLogMessage> messages = [];
+            using (LogService.BeginScope(messages.Add, null))
+                Assert.True((await PatchService.ValidatePatchAsync(patchPath, otherPath, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var warning = Assert.Single(messages, message => message.Level == ModdingLogLevel.Warning);
+            Assert.Equal("This data file is not the original the patch was made from, so the patch may not apply.", warning.Message);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(new byte[0], "empty or too short")]
+    [InlineData(new byte[] { 0x50, 0x4B, 3, 4, 0, 0, 0, 0, 0, 0 }, "zip archive")]
+    [InlineData(new byte[] { 0xD6, 0xC3, 0xC4, 0, 0, 0, 0, 0, 0, 0 }, "xdelta patch")]
+    [InlineData(new byte[] { 0x4D, 0x5A, 0x90, 0, 0, 0, 0, 0, 0, 0 }, "is a program")]
+    [InlineData(new byte[] { 0x3F, 0x3F, 0x3F, 0x3F, 0, 0, 0, 0, 0, 0 }, "does not start with a FORM chunk")]
+    public void ReadingAFileWithoutFormSaysWhatTheFileIs(byte[] bytes, string expected)
+    {
+        using MemoryStream stream = new(bytes);
+        var exception = Assert.Throws<IOException>(() => GameMakerIO.Read(stream));
+        Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
+        Assert.Contains("data.win", exception.Message, StringComparison.Ordinal);
+        stream.Position = 0;
+        exception = Assert.Throws<IOException>(() => ChunkDigests.Compute(stream));
+        Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReadingACutShortDataFileSaysItIsDamaged()
+    {
+        using MemoryStream stream = new([0x46, 0x4F, 0x52, 0x4D, 0xFF, 0, 0, 0, 0, 0]);
+        Assert.Equal(DataFileErrors.Truncated, Assert.Throws<IOException>(() => GameMakerIO.Read(stream)).Message);
+    }
+
     private static void Write(string path, GameMakerData data)
     {
         using var stream = File.Create(path);
