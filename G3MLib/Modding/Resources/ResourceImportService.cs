@@ -144,7 +144,7 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<TextureSlots?> TextureSlotsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
-	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages);
+	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages, int InitialItems, int InitialPages);
 
 	private static PatchFileSystem? _pfs { get => PatchFileSystemContext.Value; set => PatchFileSystemContext.Value = value; }
 	private static (int Start, int End)? _progressRange { get => ProgressRangeContext.Value; set => ProgressRangeContext.Value = value; }
@@ -693,8 +693,20 @@ public static partial class ResourceImportService
 				Log($"[ImportAssetOrder] Event sync: removed {eventsRemoved} events from {objectsFixed} objects");
 			}
 		}
-		// Pages and items past the patch's own lists belong to earlier patches, so nothing is trimmed here
 		ImportEmbeddedTexturesForAssetOrder(data, inputDir);
+		if (targetCounts.TryGetValue("EmbeddedTextures", out var targetTexCount))
+		{
+			var cur = data.EmbeddedTextures.Count;
+			var limit = TexturePageLimit(targetTexCount);
+			if (cur > limit)
+			{
+				for (var i2 = cur - 1; i2 >= limit; i2--)
+				{
+					data.EmbeddedTextures.RemoveAt(i2);
+				}
+				Log($"[ImportAssetOrder] EmbeddedTextures: trimmed from {cur} to {limit}");
+			}
+		}
 		var tpiPath = Path.Combine(inputDir, "texture_page_items.json");
 		var fmPath = Path.Combine(inputDir, "sprite_frame_map.json");
 		if (FExists(tpiPath) && FExists(fmPath))
@@ -714,6 +726,10 @@ public static partial class ResourceImportService
 					data.TexturePageItems.Add(new GameMakerTexturePageItem());
 				}
 				ApplyTpi(data.TexturePageItems[slot], tpiData[k]);
+			}
+			for (var i3 = data.TexturePageItems.Count - 1; i3 >= TexturePageItemLimit(tpiData.Count); i3--)
+			{
+				data.TexturePageItems.RemoveAt(i3);
 			}
 			Log($"[ImportAssetOrder] TexturePageItems: {oldCount} -> {data.TexturePageItems.Count}");
 			var fmRoot = JsonSerializer.Deserialize<JsonElement>(FReadText(fmPath));
@@ -791,6 +807,23 @@ public static partial class ResourceImportService
 				}
 			}
 			Log($"[ImportAssetOrder] Relinked: {sprRelinked} sprites, {bgRelinked} backgrounds, {fontRelinked} fonts");
+		}
+		else
+		{
+			if (!targetCounts.TryGetValue("TexturePageItems", out var targetTpiCount))
+			{
+				return;
+			}
+			var cur2 = data.TexturePageItems.Count;
+			var limit2 = TexturePageItemLimit(targetTpiCount);
+			if (cur2 > limit2)
+			{
+				for (var i4 = cur2 - 1; i4 >= limit2; i4--)
+				{
+					data.TexturePageItems.RemoveAt(i4);
+				}
+				Log($"[ImportAssetOrder] TexturePageItems: trimmed {cur2} to {limit2} (legacy)");
+			}
 		}
 		void ApplyTpi(GameMakerTexturePageItem gameMakerTexturePageItem, int[] arr)
 		{
@@ -1284,20 +1317,27 @@ public static partial class ResourceImportService
 	private static int TexturePageSlot(int index) =>
 		TextureSlotsContext.Value?.Pages.TryGetValue(index, out var slot) == true ? slot : index;
 
+	// Trimming to the patch's count drops what this apply created past it, but never what was there before
+	private static int TexturePageItemLimit(int patchCount) =>
+		TextureSlotsContext.Value is { } slots ? Math.Max(Math.Max(patchCount, slots.Items.Values.DefaultIfEmpty(-1).Max() + 1), slots.InitialItems) : patchCount;
+
+	private static int TexturePageLimit(int patchCount) =>
+		TextureSlotsContext.Value is { } slots ? Math.Max(Math.Max(patchCount, slots.Pages.Values.DefaultIfEmpty(-1).Max() + 1), slots.InitialPages) : patchCount;
+
 	/// <summary>
 	/// Maps a patch's full texture page item and page lists onto the data before it is changed. An item or page
-	/// that a resource the patch does not know uses (one an earlier patch added) is not the patch's to overwrite,
-	/// so the patch's entry at that index, and every entry past the data's end, goes to a new slot at the end.
+	/// that a resource missing from the patch's target uses (one an earlier patch added) is not the patch's to
+	/// overwrite, so the patch's entry at that index, and every entry past the data's end, goes to a new slot.
 	/// </summary>
 	internal static void SetTextureSlots(GameMakerData? data, PatchFileSystem? pfs)
 	{
 		TextureSlotsContext.Value = null;
-		var frameMapPath = pfs?.HelpersPrefix + "/sprite_frame_map.json";
-		if (data == null || pfs == null || !pfs.FileExists(frameMapPath))
+		var assetOrderPath = pfs?.HelpersPrefix + "/asset_order.txt";
+		if (data == null || pfs == null || !pfs.FileExists(assetOrderPath))
 		{
 			return;
 		}
-		using var frameMap = JsonDocument.Parse(pfs.ReadAllText(frameMapPath));
+		var targetNames = ReadAssetOrderSections(pfs.ReadAllLines(assetOrderPath));
 		var itemIndexes = new Dictionary<GameMakerTexturePageItem, int>(ReferenceEqualityComparer.Instance);
 		for (var i = 0; i < data.TexturePageItems.Count; i++)
 		{
@@ -1308,9 +1348,12 @@ public static partial class ResourceImportService
 		}
 		var foreignItems = new HashSet<int>();
 		var ownItems = new HashSet<int>();
-		void Collect<T>(IList<T> resources, string section, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
+		void Collect<T>(IList<T> resources, string section, string resourceType, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
 		{
-			var named = frameMap.RootElement.TryGetProperty(section, out var map) ? map : default;
+			// A patch without this section keeps every resource of the type, so none of them is foreign;
+			// a resource the patch deletes was in its original, so its items are the patch's too
+			var named = targetNames.GetValueOrDefault(section);
+			named?.UnionWith(pfs.Manifest?.Resources?.GetValueOrDefault(resourceType)?.Deleted ?? []);
 			foreach (var resource in resources)
 			{
 				var name = resource?.Name?.Content;
@@ -1318,7 +1361,7 @@ public static partial class ResourceImportService
 				{
 					continue;
 				}
-				var target = named.ValueKind == JsonValueKind.Object && named.TryGetProperty(name, out _) ? ownItems : foreignItems;
+				var target = named == null || named.Contains(name) ? ownItems : foreignItems;
 				foreach (var item in items(resource))
 				{
 					if (item != null && itemIndexes.TryGetValue(item, out var index))
@@ -1328,9 +1371,9 @@ public static partial class ResourceImportService
 				}
 			}
 		}
-		Collect(data.Sprites, "sprites", sprite => sprite.Textures?.Select(t => t?.Texture) ?? []);
-		Collect(data.Backgrounds, "backgrounds", background => [background.Texture]);
-		Collect(data.Fonts, "fonts", font => [font.Texture]);
+		Collect(data.Sprites, "sprites", "Sprites", sprite => sprite.Textures?.Select(t => t?.Texture) ?? []);
+		Collect(data.Backgrounds, "backgrounds", "Backgrounds", background => [background.Texture]);
+		Collect(data.Fonts, "fonts", "Fonts", font => [font.Texture]);
 		if (foreignItems.Count == 0)
 		{
 			return;
@@ -1354,8 +1397,29 @@ public static partial class ResourceImportService
 		}
 		TextureSlotsContext.Value = new TextureSlots(
 			BuildSlots(patchItems.Count, data.TexturePageItems.Count, foreignItems),
-			BuildSlots(patchPageCount, data.EmbeddedTextures.Count, foreignPages));
+			BuildSlots(patchPageCount, data.EmbeddedTextures.Count, foreignPages),
+			data.TexturePageItems.Count,
+			data.EmbeddedTextures.Count);
 		Log($"[ImportAssetOrder] Texture slots: {foreignItems.Count} item(s) and {foreignPages.Count} page(s) belong to resources this patch does not know");
+	}
+
+	private static Dictionary<string, HashSet<string>> ReadAssetOrderSections(string[] lines)
+	{
+		var sections = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+		HashSet<string>? current = null;
+		foreach (var line in lines)
+		{
+			var trimmed = line.Trim();
+			if (trimmed.StartsWith("@@", StringComparison.Ordinal) && trimmed.EndsWith("@@", StringComparison.Ordinal))
+			{
+				current = sections[trimmed[2..^2]] = new HashSet<string>(StringComparer.Ordinal);
+			}
+			else if (trimmed.Length > 0)
+			{
+				current?.Add(trimmed);
+			}
+		}
+		return sections;
 	}
 
 	private static Dictionary<int, int> BuildSlots(int patchCount, int dataCount, HashSet<int> foreign)
@@ -2926,7 +2990,10 @@ public static partial class ResourceImportService
 				BatchRun.Failed(itemLabel, ex);
 			}
 		}
-		// Items past the patch's list belong to earlier patches, so they stay
+		for (var i = data.TexturePageItems.Count - 1; i >= TexturePageItemLimit(items.Count); i--)
+		{
+			data.TexturePageItems.RemoveAt(i);
+		}
 		Log($"[ImportTexturePageItems] Done. {updated} updated, {created} created.");
 	}
 

@@ -459,6 +459,49 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyOfAPatchThatDeletesASpriteKeepsTheTargetTexturePageItems()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-deltpi-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                AddSpriteWithFrame(data, "spr_gone", 1);
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            int expectedItems;
+            using (var data = Read(original))
+            {
+                var gone = data.Sprites.ByName("spr_gone");
+                data.TexturePageItems.Remove(gone.Textures[0].Texture!);
+                data.Sprites.Remove(gone);
+                AddSpriteWithFrame(data, "spr_new", 2);
+                expectedItems = data.TexturePageItems.Count;
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Null(result.Sprites.ByName("spr_gone"));
+            Assert.Equal(2, result.Sprites.ByName("spr_new").Textures[0].Texture!.SourceX);
+            Assert.Equal(expectedItems, result.TexturePageItems.Count);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
