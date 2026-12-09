@@ -908,6 +908,63 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task SequentialApplyKeepsAnEarlierPatchsEventWhenALaterPatchRebuildsShiftedCode()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqshiftevent-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_a", 0);
+                AddSpriteWithFrame(data, "spr_b", 1);
+                ImportCode(data, "gml_Object_obj_user_Create_0", "sprite_index = spr_b;");
+                Write(original, data);
+            }
+            var firstMod = Path.Combine(directory, "first.win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Object_obj_user_Step_0", "x += 1;");
+                Write(firstMod, data);
+            }
+            var secondMod = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                var item = new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = 2, SourceWidth = 1, SourceHeight = 1, TargetWidth = 1, TargetHeight = 1, BoundingWidth = 1, BoundingHeight = 1 };
+                data.TexturePageItems.Add(item);
+                var sprite = new GameMakerSprite { Name = data.Strings.MakeString("spr_new"), Width = 1, Height = 1 };
+                sprite.Textures.Add(new GameMakerSprite.TextureEntry { Texture = item });
+                data.Sprites.Insert(0, sprite);
+                ImportCode(data, "gml_Object_obj_user_Create_0", "sprite_index = spr_b;");
+                ImportCode(data, "gml_Script_second", "return 1;");
+                Write(secondMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { firstMod, secondMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            var step = Assert.Single(result.GameObjects.ByName("obj_user").Events[3]);
+            Assert.Same(result.Code.ByName("gml_Object_obj_user_Step_0"), Assert.Single(step.Actions).CodeId);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact(Timeout = 20000)]
     public async Task TextureSlotsIgnoreABogusPageIndex()
     {

@@ -2444,6 +2444,7 @@ public partial class PatchService
 			}
 			preparation = PreparePatchApply(data, pfs, resourceTypesToProcess, applyPlan, hasCodeEntries, scriptOrderOnly);
 			ResourceImportService.SetTextureSlots(data, pfs);
+			ResourceImportService.SetTargetCodeNames(CompleteTargetCodeNames(preparation.VariablesFunctionsContent));
 			(var appliedCount, var failedCount) = ImportPatchResources(data, pfs, manifest, resourceTypesToProcess, preparation, hasCodeEntries, dataPath, outputPath, nonCodeImportSw, codeImportSw, phaseSw, preCodeReorderSw, postSpriteReorderSw, logDetailedCodeImport, progress);
 			finalizeSw.Start();
 			var finalReorder = ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw);
@@ -2551,6 +2552,7 @@ public partial class PatchService
 		{
 			ResourceImportService.SetPatchFileSystem(null);
 			ResourceImportService.SetTextureSlots(null, null);
+			ResourceImportService.SetTargetCodeNames(null);
 			if (preparation?.StagedEmbeddedTexturesDir != null && Directory.Exists(preparation.StagedEmbeddedTexturesDir))
 			{
 				try
@@ -4381,6 +4383,18 @@ public partial class PatchService
 			}
 		}
 		return lookup;
+	}
+
+	private static HashSet<string>? CompleteTargetCodeNames(string? variablesFunctionsContent)
+	{
+		if (variablesFunctionsContent == null)
+		{
+			return null;
+		}
+		using var doc = JsonDocument.Parse(variablesFunctionsContent);
+		return HasCompleteCodeEntryMetadata(doc.RootElement)
+			? [.. ParseTargetCodeEntryMetadata(doc.RootElement, null).Values.Select(entry => entry.LogicalName)]
+			: null;
 	}
 
 	private static Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> ParseTargetCodeEntryMetadata(JsonElement root, Dictionary<string, string>? fallbackLogicalNames)
@@ -7382,10 +7396,7 @@ public partial class PatchService
 			{
 				continue;
 			}
-			foreach (var gameEvent in obj.Events)
-			{
-				gameEvent.Clear();
-			}
+			ClearEventsKeepingForeign(obj, ResourceImportService.TargetCodeNames);
 			foreach (var evt2 in desired)
 			{
 				if (evt2.Item1 < 0 || evt2.Item1 >= obj.Events.Count)
@@ -7430,6 +7441,22 @@ public partial class PatchService
 					obj.Events[evt2.Item1].Add(targetEvent);
 				}
 			}
+		}
+	}
+
+	// Events whose code the patch's complete code list does not name were added by an earlier patch and stay
+	private static void ClearEventsKeepingForeign(GameMakerGameObject obj, HashSet<string>? targetCodeNames)
+	{
+		var foreignEvents = targetCodeNames == null ? [] : obj.Events.SelectMany((events, type) => events
+			.Where(evt => evt.Actions.Any(action => action?.CodeId?.Name?.Content is { } codeName && !targetCodeNames.Contains(codeName)))
+			.Select(evt => (Type: type, Event: evt))).ToList();
+		foreach (var gameEvent in obj.Events)
+		{
+			gameEvent.Clear();
+		}
+		foreach (var (type, evt) in foreignEvents)
+		{
+			obj.Events[type].Add(evt);
 		}
 	}
 

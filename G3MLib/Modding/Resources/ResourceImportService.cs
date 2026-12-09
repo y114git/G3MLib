@@ -143,6 +143,12 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<AudioGroupStagingScope?> AudioGroupStagingContext = new();
 	private static readonly AsyncLocal<TextureSlots?> TextureSlotsContext = new();
 	private static readonly AsyncLocal<bool> PatchApplyContext = new();
+	private static readonly AsyncLocal<HashSet<string>?> TargetCodeNamesContext = new();
+
+	/// <summary>The patch's complete target code list, or null when the patch names only the code it changes.</summary>
+	internal static void SetTargetCodeNames(HashSet<string>? names) => TargetCodeNamesContext.Value = names;
+
+	internal static HashSet<string>? TargetCodeNames => TargetCodeNamesContext.Value;
 	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
@@ -674,6 +680,8 @@ public static partial class ResourceImportService
 						{
 							shouldKeep = keys.Contains($"{et}_{obj.Events[et][j].EventSubtype}");
 						}
+						// An event whose code the patch's complete code list does not name was added by an earlier patch
+						shouldKeep |= TargetCodeNamesContext.Value is { } targetCode && obj.Events[et][j].Actions.Any(action => action?.CodeId?.Name?.Content is { } codeName && !targetCode.Contains(codeName));
 						if (!shouldKeep)
 						{
 							var removedEvt = obj.Events[et][j];
