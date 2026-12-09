@@ -336,6 +336,47 @@ public sealed class MergeServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyRemovesTheCodeOfAFunctionScriptThePatchDeleted()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-delfunc-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_GlobalScript_holder", "function g3m_gone() { return 1; }");
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                Assert.NotNull(data.Code.ByName("gml_Script_g3m_gone")?.ParentEntry);
+                var group = new CodeImportGroup(data);
+                group.QueueReplace("gml_GlobalScript_holder", "return 0;");
+                group.QueueReplace("gml_Script_added", "return 2;");
+                group.Import();
+                data.Code.Remove(data.Code.ByName("gml_Script_g3m_gone"));
+                data.Scripts.Remove(data.Scripts.ByName("g3m_gone"));
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.Null(result.Code.ByName("gml_Script_g3m_gone"));
+            Assert.Null(result.Scripts.ByName("g3m_gone"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

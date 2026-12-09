@@ -4449,7 +4449,7 @@ public partial class PatchService
 		}
 	}
 
-	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> targetCodeEntriesByKey, HashSet<string>? deletedCodeNames)
+	private static void PruneCodeEntriesOutsideTargetMetadata(GameMakerData data, Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> targetCodeEntriesByKey, HashSet<string>? deletedCodeNames, HashSet<GameMakerCode>? codeBeforeImport = null)
 	{
 		if (targetCodeEntriesByKey.Count == 0)
 		{
@@ -4460,7 +4460,7 @@ public partial class PatchService
 		List<GameMakerCode> toRemove = [];
 		foreach (var (entryKey, code) in dictionary)
 		{
-			if (!targetCodeEntriesByKey.ContainsKey(entryKey) && IsDeletedByPatch(deletedCodeNames, code.Name?.Content, entryKey) && seen.Add(code))
+			if (!targetCodeEntriesByKey.ContainsKey(entryKey) && (codeBeforeImport?.Contains(code) == false || IsDeletedByPatch(deletedCodeNames, code.Name?.Content, entryKey)) && seen.Add(code))
 			{
 				toRemove.Add(code);
 			}
@@ -5234,8 +5234,9 @@ public partial class PatchService
 		(name != null && deletedCodeNames.Contains(name)) ||
 		(entryKey != null && deletedCodeNames.Contains(entryKey));
 
+	// A deleted script names its code too: function code nested in another entry has no CodeEntries record of its own.
 	private static HashSet<string>? GetDeletedCodeNames(G3MPatchManifest? manifest) =>
-		manifest == null ? null : [.. manifest.Resources?.GetValueOrDefault("CodeEntries")?.Deleted ?? []];
+		manifest == null ? null : [.. manifest.Resources?.GetValueOrDefault("CodeEntries")?.Deleted ?? [], .. manifest.Resources?.GetValueOrDefault("Scripts")?.Deleted ?? []];
 
 	private static void ImportCodeEntriesDirect(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
@@ -5248,6 +5249,8 @@ public partial class PatchService
 	private static void ImportCodeEntriesDirectCore(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
 		var (gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, vfContentOverride, objectEventsContentOverride, isAssetShiftRecompileOnly, _) = sources;
+		// Code this import creates outside the target list (compiler leftovers) is always removed
+		var codeBeforeImport = new HashSet<GameMakerCode>(data.Code.OfType<GameMakerCode>(), ReferenceEqualityComparer.Instance);
 		gmlCompilationRan = false;
 		var sw = Stopwatch.StartNew();
 		var phaseSw = new Stopwatch();
@@ -5480,7 +5483,7 @@ public partial class PatchService
 				}
 				if (!targetEntryNames.Contains(c2.Name.Content))
 				{
-					if (IsDeletedByPatch(sources.DeletedCodeNames, c2.Name.Content))
+					if (!codeBeforeImport.Contains(c2) || IsDeletedByPatch(sources.DeletedCodeNames, c2.Name.Content))
 					{
 						entriesToDelete.Add(c2);
 					}
@@ -6732,7 +6735,7 @@ public partial class PatchService
 			ReorderCodeEntriesFromTargetMetadata(data, targetCodeEntriesByKey);
 			if (!gmlCompilationRan)
 			{
-				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, sources.DeletedCodeNames);
+				PruneCodeEntriesOutsideTargetMetadata(data, targetCodeEntriesByKey, sources.DeletedCodeNames, codeBeforeImport);
 			}
 		}
 		archiveCodeLookup = BuildArchiveCodeLookup(data);
