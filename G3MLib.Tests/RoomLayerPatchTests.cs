@@ -274,4 +274,78 @@ public sealed class RoomLayerPatchTests
         using var writer = new Utf8JsonWriter(output);
         room.WriteTo(writer);
     }
+
+    // Two patches made from the same file give their new instances the same ids.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InstancesThatTwoPatchesAddToDifferentRoomsGetDistinctIds(bool merge)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-roomids-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = NewData(lts: false))
+            {
+                data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_probe") });
+                data.Rooms.Add(new GameMakerRoom { Name = data.Strings.MakeString("rm_b"), Caption = data.Strings.MakeString("") });
+                Write(original, data);
+            }
+            var patches = new List<string>();
+            foreach (var roomName in new[] { "room0", "rm_b" })
+            {
+                var modified = Path.Combine(directory, roomName + ".win");
+                using (var data = Read(original))
+                {
+                    var room = data.Rooms.ByName(roomName);
+                    var instance = new GameMakerRoom.GameObject { InstanceID = 100500, ObjectDefinition = data.GameObjects.ByName("obj_probe"), ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF };
+                    room.GameObjects.Add(instance);
+                    room.InstanceCreationOrderIDs ??= new GameMakerRoom.InstanceIDList();
+                    room.InstanceCreationOrderIDs.InstanceIDs.Add(100500);
+                    var instances = new GameMakerRoom.Layer.LayerInstancesData();
+                    instances.Instances.Add(instance);
+                    room.Layers.Add(new GameMakerRoom.Layer { LayerName = data.Strings.MakeString("Instances"), LayerId = 10, LayerType = GameMakerRoom.LayerType.Instances, Data = instances });
+                    var assets = EmptyAssets(data);
+                    assets.ParticleSystems!.Add(new GameMakerRoom.ParticleSystemInstance { Name = data.Strings.MakeString("particle_1"), InstanceID = 8388700, ParticleSystem = data.ParticleSystems[0], ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF });
+                    room.Layers.Add(AssetLayer(data, 11, "Assets_1", assets));
+                    data.GeneralInfo.LastObj = 100501;
+                    data.LastParticleSystemInstanceID = 8388700;
+                    Write(modified, data);
+                }
+                var patch = Path.Combine(directory, roomName + ".g3mpatch");
+                var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(created.Success, created.Error);
+                patches.Add(patch);
+            }
+
+            var output = Path.Combine(directory, "out.win");
+            if (merge)
+            {
+                var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken);
+                Assert.True(merged.Success, merged.Error);
+            }
+            else
+            {
+                var first = Path.Combine(directory, "first.win");
+                Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                var applied = await PatchService.ApplyPatchAsync(first, patches[1], output, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(applied.Success, applied.Error);
+            }
+
+            using var result = Read(output);
+            var objects = result.Rooms.SelectMany(r => r.GameObjects).ToList();
+            Assert.Equal(2, objects.Count);
+            Assert.Equal(2, objects.Select(o => o.InstanceID).Distinct().Count());
+            Assert.True(result.GeneralInfo.LastObj > objects.Max(o => o.InstanceID));
+            var other = result.Rooms.ByName("rm_b");
+            Assert.Equal(other.GameObjects[0].InstanceID, Assert.Single(other.InstanceCreationOrderIDs.InstanceIDs));
+            Assert.Same(other.GameObjects[0], Assert.Single(other.Layers.Single(l => l.LayerType == GameMakerRoom.LayerType.Instances).InstancesData.Instances));
+            var particles = result.Rooms.SelectMany(r => r.Layers).Where(l => l.LayerType == GameMakerRoom.LayerType.Assets).SelectMany(l => l.AssetsData.ParticleSystems).ToList();
+            Assert.Equal(2, particles.Select(p => p.InstanceID).Distinct().Count());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

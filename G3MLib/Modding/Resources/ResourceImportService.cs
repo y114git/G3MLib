@@ -5521,6 +5521,7 @@ public static partial class ResourceImportService
 			return (secondNum < 0) ? int.MaxValue : secondNum;
 		})];
 		var lookup = RoomImportLookup.Build(data);
+		var importedRooms = new List<GameMakerRoom>();
 		Log($"[ImportRooms] Found {sorted.Length} room folder(s) to import.");
 		BatchRun.Expect(sorted.Length);
 		var array = sorted;
@@ -5547,6 +5548,7 @@ public static partial class ResourceImportService
 					lookup.Rooms[roomName] = room;
 				}
 				UpdateRoomFromJson(data, room, root, lookup);
+				importedRooms.Add(room);
 				BatchRun.Item(roomName);
 			}
 			catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
@@ -5573,11 +5575,80 @@ public static partial class ResourceImportService
 				}
 			}
 		}
+		ReassignCollidingInstanceIds(data, importedRooms, lookup.ParticlesWithoutId);
 		foreach (var particle in lookup.ParticlesWithoutId)
 		{
 			particle.InstanceID = ++data.LastParticleSystemInstanceID;
 		}
 		Log("[ImportRooms] Done.");
+	}
+
+	// Patches made from the same file give the instances they add the same ids. An id that a room this import
+	// leaves alone, or a room imported before, already uses goes to a new id above every id in use.
+	private static void ReassignCollidingInstanceIds(GameMakerData data, List<GameMakerRoom> importedRooms, List<GameMakerRoom.ParticleSystemInstance> particlesWithoutId)
+	{
+		var imported = importedRooms.ToHashSet(ReferenceEqualityComparer.Instance);
+		static IEnumerable<GameMakerRoom.Tile> TilesOf(GameMakerRoom room) =>
+			(room.Tiles ?? []).Concat((room.Layers ?? []).SelectMany(layer => layer?.AssetsData?.LegacyTiles ?? []));
+		var waiting = particlesWithoutId.ToHashSet(ReferenceEqualityComparer.Instance);
+		IEnumerable<GameMakerRoom.ParticleSystemInstance> ParticlesOf(GameMakerRoom room) =>
+			(room.Layers ?? []).SelectMany(layer => layer?.AssetsData?.ParticleSystems ?? []).Where(particle => particle != null && !waiting.Contains(particle));
+		var rooms = (data.Rooms ?? []).Where(room => room != null && !imported.Contains(room)).ToList();
+		var objectIds = rooms.SelectMany(room => room.GameObjects ?? []).Where(o => o != null).Select(o => o.InstanceID).ToHashSet();
+		var tileIds = rooms.SelectMany(TilesOf).Where(t => t != null).Select(t => t.InstanceID).ToHashSet();
+		var particleIds = rooms.SelectMany(ParticlesOf).Select(p => p.InstanceID).ToHashSet();
+		var everyRoom = (data.Rooms ?? []).Where(room => room != null).ToList();
+		var nextObject = Math.Max(data.GeneralInfo?.LastObj ?? 0, everyRoom.SelectMany(room => room.GameObjects ?? []).Where(o => o != null).Select(o => o.InstanceID + 1).DefaultIfEmpty(0u).Max());
+		var nextTile = Math.Max(data.GeneralInfo?.LastTile ?? 0, everyRoom.SelectMany(TilesOf).Where(t => t != null).Select(t => t.InstanceID + 1).DefaultIfEmpty(0u).Max());
+		var lastParticle = Math.Max(data.LastParticleSystemInstanceID, everyRoom.SelectMany(ParticlesOf).Select(p => p.InstanceID).DefaultIfEmpty(0).Max());
+		var reassigned = 0;
+		foreach (var room in importedRooms.Distinct(ReferenceEqualityComparer.Instance).Cast<GameMakerRoom>())
+		{
+			foreach (var instance in room.GameObjects ?? [])
+			{
+				if (instance != null && !objectIds.Add(instance.InstanceID))
+				{
+					var old = instance.InstanceID;
+					instance.InstanceID = nextObject++;
+					objectIds.Add(instance.InstanceID);
+					var order = room.InstanceCreationOrderIDs?.InstanceIDs;
+					if (order?.IndexOf(old) is >= 0 and var position)
+					{
+						order[position] = instance.InstanceID;
+					}
+					reassigned++;
+				}
+			}
+			foreach (var tile in TilesOf(room))
+			{
+				if (tile != null && !tileIds.Add(tile.InstanceID))
+				{
+					tile.InstanceID = nextTile++;
+					tileIds.Add(tile.InstanceID);
+					reassigned++;
+				}
+			}
+			foreach (var particle in ParticlesOf(room))
+			{
+				if (!particleIds.Add(particle.InstanceID))
+				{
+					particle.InstanceID = ++lastParticle;
+					particleIds.Add(particle.InstanceID);
+					reassigned++;
+				}
+			}
+		}
+		if (reassigned == 0)
+		{
+			return;
+		}
+		if (data.GeneralInfo != null)
+		{
+			data.GeneralInfo.LastObj = Math.Max(data.GeneralInfo.LastObj, nextObject);
+			data.GeneralInfo.LastTile = Math.Max(data.GeneralInfo.LastTile, nextTile);
+		}
+		data.LastParticleSystemInstanceID = Math.Max(data.LastParticleSystemInstanceID, lastParticle);
+		Log($"[ImportRooms] Gave {reassigned} instance(s) new ids because another room already used theirs.");
 	}
 
 	private static void UpdateRoomFromJson(GameMakerData data, GameMakerRoom room, JsonElement d, RoomImportLookup lookup)
