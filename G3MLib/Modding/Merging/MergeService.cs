@@ -3240,7 +3240,8 @@ public static partial class MergeService
 	{
 		var prefix = $"{resourceRoot}/{ResourceExportService.SafeName(resourceName)}/";
 		var legacyPrefix = $"{resourceRoot}/{ResourceExportService.LegacySafeName(resourceName)}/";
-		return pfs.GetAllFilePaths().Any(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase));
+		return pfs.GetAllFilePaths().Any(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) ||
+			path.StartsWith(prefix[..^1] + "__idx", StringComparison.OrdinalIgnoreCase));
 	}
 
 	private static bool PatchHasAnyResourcePayload(PatchFileSystem pfs, string resourceName, params string[] resourceRoots)

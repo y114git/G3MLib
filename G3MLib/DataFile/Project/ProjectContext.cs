@@ -93,6 +93,11 @@ public sealed partial class ProjectContext
     /// <summary>
     /// Lookup of asset paths that existed when loading on disk, by data name and asset type.
     /// </summary>
+    /// <summary>
+    /// Set while several files of one import may stand for sequences that share a name: the sequences already taken by a file.
+    /// </summary>
+    internal HashSet<GameMakerSequence>? TakenSequences { get; set; }
+
     internal IReadOnlyDictionary<AssetNameTypePair, string> AssetDataNamesToPaths => _assetDataNamesToPaths;
 
     internal void RegisterAssetPath(ISerializableProjectAsset asset, string sourceFile)

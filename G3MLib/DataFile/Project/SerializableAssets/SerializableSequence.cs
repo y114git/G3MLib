@@ -509,7 +509,11 @@ internal sealed class SerializableSequence : ISerializableProjectAsset
     /// <inheritdoc/>
     public void PreImport(ProjectContext projectContext)
     {
-        if (projectContext.Data.Sequences.ByName(DataName) is GameMakerSequence existing)
+        var taken = projectContext.TakenSequences;
+        var found = taken is null
+            ? projectContext.Data.Sequences.ByName(DataName)
+            : projectContext.Data.Sequences.FirstOrDefault(sequence => sequence?.Name?.Content == DataName && !taken.Contains(sequence));
+        if (found is GameMakerSequence existing)
         {
             // Sequence found
             _dataAsset = existing;
@@ -523,6 +527,7 @@ internal sealed class SerializableSequence : ISerializableProjectAsset
             };
             projectContext.Data.Sequences.Add(_dataAsset);
         }
+        taken?.Add(_dataAsset);
     }
 
     /// <inheritdoc/>

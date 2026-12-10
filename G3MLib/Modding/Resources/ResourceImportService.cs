@@ -752,8 +752,8 @@ public static partial class ResourceImportService
 					{
 						continue;
 					}
-					var key = spr.Name?.Content ?? data.Sprites.IndexOf(spr).ToString(CultureInfo.InvariantCulture);
-					if (!sprMap.TryGetProperty(key, out var indices))
+					var key = ResourceExportService.FrameMapKey(data.Sprites, spr);
+					if (!TryGetFrames(sprMap, key, spr.Name?.Content, out var indices))
 					{
 						continue;
 					}
@@ -783,8 +783,8 @@ public static partial class ResourceImportService
 					{
 						continue;
 					}
-					var key2 = bg.Name?.Content ?? data.Backgrounds.IndexOf(bg).ToString(CultureInfo.InvariantCulture);
-					if (bgMap.TryGetProperty(key2, out var idx))
+					var key2 = ResourceExportService.FrameMapKey(data.Backgrounds, bg);
+					if (TryGetFrames(bgMap, key2, bg.Name?.Content, out var idx))
 					{
 						var ti = TexturePageItemSlot(idx.GetInt32());
 						if (ti >= 0 && ti < data.TexturePageItems.Count)
@@ -804,8 +804,8 @@ public static partial class ResourceImportService
 					{
 						continue;
 					}
-					var key3 = font.Name?.Content ?? data.Fonts.IndexOf(font).ToString(CultureInfo.InvariantCulture);
-					if (fontMap.TryGetProperty(key3, out var idx2))
+					var key3 = ResourceExportService.FrameMapKey(data.Fonts, font);
+					if (TryGetFrames(fontMap, key3, font.Name?.Content, out var idx2))
 					{
 						var ti2 = TexturePageItemSlot(idx2.GetInt32());
 						if (ti2 >= 0 && ti2 < data.TexturePageItems.Count)
@@ -834,6 +834,11 @@ public static partial class ResourceImportService
 				}
 				Log($"[ImportAssetOrder] TexturePageItems: trimmed {cur2} to {limit2} (legacy)");
 			}
+		}
+		// A map that lists a name once, as for a target where the patch has only one resource of the name, holds for all of them
+		static bool TryGetFrames(JsonElement map, string key, string? name, out JsonElement frames)
+		{
+			return map.TryGetProperty(key, out frames) || (name != null && map.TryGetProperty(name, out frames));
 		}
 		void ApplyTpi(GameMakerTexturePageItem gameMakerTexturePageItem, int[] arr)
 		{
@@ -1682,6 +1687,15 @@ public static partial class ResourceImportService
 		return _pfs.DirectoryExists(path);
 	}
 
+	// "name__idxNNNN" is the folder of one of several resources that share a name, numbered in list order
+	private static T? FindByFolder<T>(IList<T>? list, string name, string folder) where T : class, GameMakerNamedResource
+	{
+		var prefix = SafeName(name) + "__idx";
+		return folder.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(folder.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var place)
+			? list?.Where(item => item?.Name?.Content == name).Skip(place).FirstOrDefault()
+			: list?.ByName(name);
+	}
+
 	private static string SafeName(string name)
 	{
 		return ResourceExportService.SafeName(name);
@@ -1999,7 +2013,7 @@ public static partial class ResourceImportService
 		LogService.Log(msg);
 	}
 
-	private static void ImportNamedJsonResources(string inputDir, string operation, Action<string, JsonElement> import)
+	private static void ImportNamedJsonResources(string inputDir, string operation, Action<string, string, JsonElement> import)
 	{
 		var dirs = GetTopLevelDirs(inputDir);
 		var files = GetFilesIn(inputDir, "*.json");
@@ -2043,7 +2057,7 @@ public static partial class ResourceImportService
 				{
 					continue;
 				}
-				import(name, root);
+				import(name, entry.Name, root);
 				BatchRun.Item(name);
 			}
 			catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
@@ -2378,7 +2392,7 @@ public static partial class ResourceImportService
 				var name = root.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? folderName) : folderName;
 				var tpiIndex = root.TryGetProperty("texturePageItemIndex", out var indexEl) ? indexEl.GetInt32() : (-1);
 				var tpiName = root.TryGetProperty("texturePageItemName", out var tpiNameEl) ? (tpiNameEl.GetString() ?? "") : "";
-				var image = data.EmbeddedImages.ByName(name);
+				var image = FindByFolder(data.EmbeddedImages, name, folderName);
 				if (image == null)
 				{
 					image = new GameMakerEmbeddedImage
@@ -2615,9 +2629,9 @@ public static partial class ResourceImportService
 		}
 		var created = 0;
 		var updated = 0;
-		ImportNamedJsonResources(inputDir, "ImportFilterEffects", delegate (string name, JsonElement root)
+		ImportNamedJsonResources(inputDir, "ImportFilterEffects", delegate (string name, string folder, JsonElement root)
 		{
-			var gameMakerFilterEffect = data.FilterEffects.ByName(name);
+			var gameMakerFilterEffect = FindByFolder(data.FilterEffects, name, folder);
 			if (gameMakerFilterEffect == null)
 			{
 				gameMakerFilterEffect = new GameMakerFilterEffect
@@ -2921,7 +2935,7 @@ public static partial class ResourceImportService
 				using var jsonDoc = JsonDocument.Parse(FReadText(jsonFile));
 				var root = jsonDoc.RootElement;
 				name = ResourceName(root, name);
-				var ag = data.AudioGroups?.ByName(name);
+				var ag = FindByFolder(data.AudioGroups, name, Path.GetFileName(obj));
 				var num = ag == null;
 				if (num)
 				{
@@ -2981,7 +2995,7 @@ public static partial class ResourceImportService
 				using var jsonDoc = JsonDocument.Parse(FReadText(jsonFile));
 				var root = jsonDoc.RootElement;
 				name = ResourceName(root, name);
-				var path = data.Paths?.ByName(name);
+				var path = FindByFolder(data.Paths, name, Path.GetFileName(obj));
 				var isNew = path == null;
 				if (isNew)
 				{
@@ -3188,7 +3202,7 @@ public static partial class ResourceImportService
 				try
 				{
 					name = ReadMetaName(jsonPath, name);
-					var bg = data.Backgrounds.ByName(name);
+					var bg = FindByFolder(data.Backgrounds, name, Path.GetFileName(obj));
 					var isNew = bg == null;
 					if (isNew)
 					{
@@ -3249,9 +3263,9 @@ public static partial class ResourceImportService
 	{
 		var created = 0;
 		var updated = 0;
-		ImportNamedJsonResources(inputDir, "ImportTimelines", delegate (string name, JsonElement root)
+		ImportNamedJsonResources(inputDir, "ImportTimelines", delegate (string name, string folder, JsonElement root)
 		{
-			var tl = data.Timelines?.ByName(name);
+			var tl = FindByFolder(data.Timelines, name, folder);
 			var isNew = tl == null;
 			if (isNew)
 			{
@@ -3342,9 +3356,9 @@ public static partial class ResourceImportService
 		}
 		var created = 0;
 		var updated = 0;
-		ImportNamedJsonResources(inputDir, "ImportAnimationCurves", delegate (string name, JsonElement root)
+		ImportNamedJsonResources(inputDir, "ImportAnimationCurves", delegate (string name, string folder, JsonElement root)
 		{
-			var gameMakerAnimationCurve = data.AnimationCurves.ByName(name);
+			var gameMakerAnimationCurve = FindByFolder(data.AnimationCurves, name, folder);
 			if (gameMakerAnimationCurve == null)
 			{
 				gameMakerAnimationCurve = new GameMakerAnimationCurve
@@ -3449,7 +3463,12 @@ public static partial class ResourceImportService
 				File.WriteAllText(local, FReadText(source), Encoding.UTF8);
 				localFiles.Add(local);
 			}
-			SerializableProjectAssetBridge.ImportMany(ResourceAssetUtil.CreateProjectContext(data, Path.Combine(tempRoot, ".project_context")), localFiles);
+			var context = ResourceAssetUtil.CreateProjectContext(data, Path.Combine(tempRoot, ".project_context"));
+			if (localFiles.Any(file => Path.GetFileName(file).Contains("__idx", StringComparison.Ordinal)))
+			{
+				context.TakenSequences = new HashSet<GameMakerSequence>(ReferenceEqualityComparer.Instance);
+			}
+			SerializableProjectAssetBridge.ImportMany(context, localFiles);
 			Log($"[ImportSequences] Done. Imported: {localFiles.Count}");
 			foreach (var file in files)
 			{
@@ -3504,7 +3523,7 @@ public static partial class ResourceImportService
 				{
 					name = nameElm.GetString() ?? name;
 				}
-				var ps = data.ParticleSystems.ByName(name);
+				var ps = FindByFolder(data.ParticleSystems, name, Path.GetFileName(obj));
 				if (ps == null)
 				{
 					ps = new GameMakerParticleSystem
@@ -3745,7 +3764,7 @@ public static partial class ResourceImportService
 			var name = Path.GetFileName(dir);
 			try
 			{
-				var num = data.Shaders.ByName(ReadMetaName(Path.Combine(dir, name + ".json"), name)) != null;
+				var num = FindByFolder(data.Shaders, ReadMetaName(Path.Combine(dir, name + ".json"), name), name) != null;
 				ImportShaderSingle(data, dir);
 				if (num)
 				{
@@ -3774,7 +3793,7 @@ public static partial class ResourceImportService
 			return;
 		}
 		name = ReadMetaName(Path.Combine(shaderDir, name + ".json"), name);
-		var shader = data.Shaders.ByName(name);
+		var shader = FindByFolder(data.Shaders, name, Path.GetFileName(shaderDir));
 		if (shader == null)
 		{
 			shader = new GameMakerShader
@@ -4191,7 +4210,7 @@ public static partial class ResourceImportService
 				using var jsonDoc = JsonDocument.Parse(FReadText(jsonFile));
 				var root = jsonDoc.RootElement;
 				name = ResourceName(root, name);
-				var tg = data.TextureGroupInfo.FirstOrDefault(t => t.Name?.Content == name);
+				var tg = FindByFolder(data.TextureGroupInfo, name, Path.GetFileName(dir));
 				if (tg == null)
 				{
 					tg = new GameMakerTextureGroupInfo
@@ -4348,7 +4367,7 @@ public static partial class ResourceImportService
 				{
 					fontName = nmElm.GetString() ?? safeName;
 				}
-				var font = data.Fonts.ByName(fontName);
+				var font = FindByFolder(data.Fonts, fontName, safeName);
 				var isNew = font == null;
 				if (isNew)
 				{
@@ -4580,7 +4599,7 @@ public static partial class ResourceImportService
 			}
 			if (audioFile == null && FExists(metaFile))
 			{
-				var existing = data.Sounds.ByName(soundName);
+				var existing = FindByFolder(data.Sounds, soundName, soundFolder);
 				if (existing == null)
 				{
 					var tuple = ReadSoundAudioPlacement(data, metaFile);
@@ -4651,7 +4670,7 @@ public static partial class ResourceImportService
 				(var AudioId, var GroupId) = ReadSoundAudioPlacement(data, metaFile);
 				var metadataAudioId2 = AudioId;
 				var metadataGroupId = GroupId;
-				var sound = data.Sounds.ByName(soundName);
+				var sound = FindByFolder(data.Sounds, soundName, soundFolder);
 				var isNew = sound == null;
 				if (isNew)
 				{
@@ -4864,7 +4883,8 @@ public static partial class ResourceImportService
 		return owner != null
 			&& !DirExists(Path.Combine(soundsDir, owner.Name.Content))
 			&& !DirExists(Path.Combine(soundsDir, SafeName(owner.Name.Content)))
-			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.LegacySafeName(owner.Name.Content)));
+			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.LegacySafeName(owner.Name.Content)))
+			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.FolderNames(data.Sounds)(owner)));
 	}
 
 	// The group name wins over the number, as in ApplySoundMetadata: group numbers can differ between the patch's file and the target.
@@ -5198,7 +5218,7 @@ public static partial class ResourceImportService
 				try
 				{
 					var tsName = ReadMetaName(jsonPath, tsFile);
-					var ts = data.Backgrounds.ByName(tsName);
+					var ts = FindByFolder(data.Backgrounds, tsName, tsFile);
 					var isNew = ts == null;
 					if (isNew)
 					{
@@ -5291,9 +5311,9 @@ public static partial class ResourceImportService
 	{
 		var created = 0;
 		var updated = 0;
-		ImportNamedJsonResources(inputDir, "ImportExtensions", delegate (string name, JsonElement root)
+		ImportNamedJsonResources(inputDir, "ImportExtensions", delegate (string name, string folder, JsonElement root)
 		{
-			var ext = data.Extensions?.ByName(name);
+			var ext = FindByFolder(data.Extensions, name, folder);
 			var isNew = ext == null;
 			if (isNew)
 			{
@@ -5549,7 +5569,7 @@ public static partial class ResourceImportService
 		string[] sorted = [.. roomDirs.OrderBy(delegate (string d)
 		{
 			var folder = Path.GetFileName(d);
-			var secondNum = patchRoomOrder.FindIndex(n => n == folder || SafeName(n) == folder || ResourceExportService.LegacySafeName(n) == folder);
+			var secondNum = patchRoomOrder.FindIndex(n => n == folder || SafeName(n) == folder || ResourceExportService.LegacySafeName(n) == folder || folder.StartsWith(SafeName(n) + "__idx", StringComparison.Ordinal));
 			return (secondNum < 0) ? int.MaxValue : secondNum;
 		})];
 		var lookup = RoomImportLookup.Build(data);
@@ -5570,14 +5590,15 @@ public static partial class ResourceImportService
 				using var jsonDoc = JsonDocument.Parse(FReadText(roomFile));
 				var root = jsonDoc.RootElement;
 				var roomName = ResourceName(root, Path.GetFileName(roomDir));
-				if (!lookup.Rooms.TryGetValue(roomName, out var room))
+				var room = FindByFolder(data.Rooms, roomName, Path.GetFileName(roomDir));
+				if (room == null)
 				{
 					room = new GameMakerRoom
 					{
 						Name = MakeRoomString(data, lookup, roomName)
 					};
 					data.Rooms.Add(room);
-					lookup.Rooms[roomName] = room;
+					lookup.Rooms.TryAdd(roomName, room);
 				}
 				UpdateRoomFromJson(data, room, root, lookup);
 				importedRooms.Add(room);
@@ -5595,10 +5616,12 @@ public static partial class ResourceImportService
 			if (generalInfo != null)
 			{
 				generalInfo.RoomOrder.Clear();
+				var roomsByName = data.Rooms.Where(room => room?.Name?.Content != null).GroupBy(room => room.Name.Content, StringComparer.Ordinal).ToDictionary(group => group.Key, group => new Queue<GameMakerRoom>(group), StringComparer.Ordinal);
 				foreach (var roomName2 in patchRoomOrder)
 				{
-					if (lookup.Rooms.TryGetValue(roomName2, out var room2))
+					if (roomsByName.TryGetValue(roomName2, out var sameNamed))
 					{
+						var room2 = sameNamed.Count > 1 ? sameNamed.Dequeue() : sameNamed.Peek();
 						generalInfo.RoomOrder.Add(new GameMakerResourceById<GameMakerRoom, GameMakerChunkROOM>
 						{
 							Resource = room2
@@ -6797,6 +6820,7 @@ public static partial class ResourceImportService
 	{
 		Log("[ImportSprites] Importing from: " + inputDir);
 		Dictionary<string, JsonElement?> spriteMetadataCache = [];
+		Dictionary<string, GameMakerSprite> spritesByFolder = [];
 		Dictionary<string, List<Dictionary<string, object>>?> textureFrameCache = [];
 		Dictionary<GameMakerEmbeddedTexture, MagickImage> atlasImageCache = [];
 		var lookup = DataLookup.Build(data);
@@ -6818,7 +6842,12 @@ public static partial class ResourceImportService
 					spriteName = nameElm.GetString() ?? folderName;
 				}
 				var frameData = LoadFrameData(folderName);
-				var isNew = FindSprite(spriteName) == null;
+				var existing = FindByFolder(data.Sprites, spriteName, folderName);
+				var isNew = existing == null;
+				if (existing != null)
+				{
+					spritesByFolder[folderName] = existing;
+				}
 				var targetIndex = -1;
 				if (meta.Value.TryGetProperty("index", out var indexElm))
 				{
@@ -6844,13 +6873,6 @@ public static partial class ResourceImportService
 		}
 		Log($"[ImportSprites] Collected {importDataList.Count} sprites. New: {importDataList.Count(d => d.IsNew)}, Existing: {importDataList.Count(d => !d.IsNew)}");
 		ReportProgress(5, 100);
-		foreach (var importData in importDataList)
-		{
-			if (importData.Name != importData.FolderName && spriteMetadataCache.TryGetValue(importData.FolderName, out var cachedMeta))
-			{
-				spriteMetadataCache[importData.Name] = cachedMeta;
-			}
-		}
 		var created = 0;
 		foreach (var importData2 in importDataList.Where(d => d.IsNew && d.HasValidTextureIndex))
 		{
@@ -6858,6 +6880,7 @@ public static partial class ResourceImportService
 			if (sprite2 != null)
 			{
 				lookup.Add(sprite2);
+				spritesByFolder[importData2.FolderName] = sprite2;
 				handledFolders.Add(importData2.FolderPath);
 				created++;
 			}
@@ -6867,7 +6890,7 @@ public static partial class ResourceImportService
 		var updated = 0;
 		foreach (var importData3 in importDataList.Where(d => !d.IsNew))
 		{
-			var sprite3 = FindSprite(importData3.Name);
+			var sprite3 = FindSprite(importData3.FolderName);
 			if (sprite3 == null || !importData3.Meta.HasValue)
 			{
 				continue;
@@ -6949,7 +6972,7 @@ public static partial class ResourceImportService
 		{
 			foldersWithPngs = [.. from d in importDataList
 							   where GetFilesIn(d.FolderPath, "*.png").Length != 0
-							   where SpriteFolderRequiresRepack(d.FolderPath, d.Name)
+							   where SpriteFolderRequiresRepack(d.FolderPath, d.Name, d.FolderName)
 							   select d.FolderPath];
 		}
 		finally
@@ -6972,7 +6995,7 @@ public static partial class ResourceImportService
 		var logicalNamesByFolder = importDataList.ToDictionary(spriteImportData => Path.GetFullPath(spriteImportData.FolderPath), spriteImportData => spriteImportData.Name, StringComparer.OrdinalIgnoreCase);
 		try
 		{
-			DoTextureRepack(data, foldersWithPngs, logicalNamesByFolder, LoadMeta, LoadFrameData, ApplyFrameProps, FindSprite, MakeSpriteString, lookup);
+			DoTextureRepack(data, foldersWithPngs, logicalNamesByFolder, LoadMeta, LoadFrameData, ApplyFrameProps, spritesByFolder, MakeSpriteString, lookup);
 		}
 		catch (Exception repackEx) when (BatchRun.Active && !ModdingCancellation.IsCancellation(repackEx))
 		{
@@ -7057,9 +7080,9 @@ public static partial class ResourceImportService
 			}
 			return null;
 		}
-		GameMakerSprite? FindSprite(string name)
+		GameMakerSprite? FindSprite(string folder)
 		{
-			return lookup.TryGet(name, out GameMakerSprite sprite4, out _) ? sprite4 : null;
+			return spritesByFolder.GetValueOrDefault(folder);
 		}
 		List<Dictionary<string, object>>? LoadFrameData(string text)
 		{
@@ -7186,7 +7209,7 @@ public static partial class ResourceImportService
 				}
 			}
 		}
-		bool SpriteFolderRequiresRepack(string folderPath, string text)
+		bool SpriteFolderRequiresRepack(string folderPath, string text, string folder)
 		{
 			string[] pngFiles = [.. GetFilesIn(folderPath, "*.png").OrderBy(path => path, StringComparer.OrdinalIgnoreCase)];
 			if (pngFiles.Length == 0)
@@ -7198,7 +7221,7 @@ public static partial class ResourceImportService
 				Log("[ImportSprites] Repack required for " + text + ": locale art PNG payload must not be relinked to a shared texture page");
 				return true;
 			}
-			var existingSprite = FindSprite(text);
+			var existingSprite = FindSprite(folder);
 			if (existingSprite == null)
 			{
 				Log("[ImportSprites] Repack required for " + text + ": sprite does not exist yet");
@@ -7489,7 +7512,7 @@ public static partial class ResourceImportService
 	[GeneratedRegex("^(.+?)(?:_(\\d+))$", RegexOptions.Compiled)]
 	private static partial Regex SprFrameRegex();
 
-	private static void DoTextureRepack(GameMakerData data, List<string> newSpriteFolders, Dictionary<string, string> logicalNamesByFolder, Func<string, JsonElement?> loadMeta, Func<string, List<Dictionary<string, object>>?> loadFrameData, Action<GameMakerTexturePageItem, List<Dictionary<string, object>>, int> applyFrameProps, Func<string, GameMakerSprite?> findSprite, Func<string, GameMakerString> makeString, DataLookup lookup)
+	private static void DoTextureRepack(GameMakerData data, List<string> newSpriteFolders, Dictionary<string, string> logicalNamesByFolder, Func<string, JsonElement?> loadMeta, Func<string, List<Dictionary<string, object>>?> loadFrameData, Action<GameMakerTexturePageItem, List<Dictionary<string, object>>, int> applyFrameProps, Dictionary<string, GameMakerSprite> spritesByFolder, Func<string, GameMakerString> makeString, DataLookup lookup)
 	{
 		var noMasksForBasicRectangles = data.IsVersionAtLeast(2022u, 9u);
 		const int atlasSize = 2048;
@@ -7614,13 +7637,14 @@ public static partial class ResourceImportService
 					}
 					continue;
 				IL_02c6:
-					var existingSprite = findSprite(spriteName);
+					var folder = Path.GetFileName(sourceFolder) ?? "";
+					var existingSprite = spritesByFolder.GetValueOrDefault(folder);
 					var tpi = n.Item;
 					var texEntry = new GameMakerSprite.TextureEntry
 					{
 						Texture = tpi
 					};
-					var frameData = loadFrameData(spriteName);
+					var frameData = loadFrameData(folder);
 					if (frameData != null)
 					{
 						applyFrameProps(tpi, frameData, frame);
@@ -7640,7 +7664,7 @@ public static partial class ResourceImportService
 							OriginX = 0,
 							OriginY = 0
 						};
-						var meta = loadMeta(spriteName);
+						var meta = loadMeta(folder);
 						if (meta.HasValue)
 						{
 							ApplySpriteMetadata(data, sprite, meta.Value);
@@ -7670,6 +7694,7 @@ public static partial class ResourceImportService
 						}
 						sprite.Textures.Add(texEntry);
 						lookup.Add(sprite);
+						spritesByFolder[folder] = sprite;
 						newCreated++;
 					}
 					else
@@ -7703,14 +7728,14 @@ public static partial class ResourceImportService
 						{
 							applyFrameProps(tpi, frameData, frame);
 						}
-						var existMeta = loadMeta(spriteName);
+						var existMeta = loadMeta(folder);
 						if (existMeta.HasValue)
 						{
 							ApplySpriteMetadata(data, sprite, existMeta.Value);
 						}
 						sprite.Textures[frame] = texEntry;
 					}
-					if (ShouldAutoGenerateCollisionMask(loadMeta(spriteName)) && sprite.SepMasks == GameMakerSprite.SepMaskType.Precise && sprite.CollisionMasks.Count == 0)
+					if (ShouldAutoGenerateCollisionMask(loadMeta(folder)) && sprite.SepMasks == GameMakerSprite.SepMaskType.Precise && sprite.CollisionMasks.Count == 0)
 					{
 						maskNodes[sprite] = n;
 					}

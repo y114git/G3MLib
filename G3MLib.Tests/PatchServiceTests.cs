@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +10,7 @@ using G3MLib.Modding.Resources;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
+using G3MLib.DataFile.Util;
 using G3MLib.Modding.Diffing;
 using G3MLib.Modding.Logging;
 using G3MLib.Modding.Merging;
@@ -1566,6 +1569,229 @@ public class PatchServiceTests
 
             Assert.Equal("first", Assert.Single(output.Tags.AssetTags[spriteTagType | 1]).Content);
             Assert.Equal("second", Assert.Single(output.Tags.AssetTags[spriteTagType | 2]).Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    public static TheoryData<string> TypesNamedByFolder => ["Backgrounds", "Fonts", "Paths", "Rooms", "Sounds", "Timelines", "Shaders", "AnimationCurves", "Sequences", "ParticleSystems", "Extensions", "AudioGroups", "FilterEffects", "Tilesets"];
+
+    private static void AddPage(GameMakerData data)
+    {
+        data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(16, 16).ConvertToPng() }, TextureWidth = 16, TextureHeight = 16 });
+        data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceWidth = 1, SourceHeight = 1, TargetWidth = 1, TargetHeight = 1, BoundingWidth = 1, BoundingHeight = 1 });
+    }
+
+    private static GameMakerNamedResource NewResource(GameMakerData data, string type)
+    {
+        GameMakerString text = data.Strings.MakeString("x");
+        if (type == "Sounds" && data.AudioGroups.Count == 0)
+            data.AudioGroups.Add(new GameMakerAudioGroup { Name = data.Strings.MakeString("audiogroup_default") });
+        if (type == "Fonts" && data.TexturePageItems.Count == 0)
+            AddPage(data);
+        return type switch
+        {
+            "Backgrounds" => new GameMakerBackground { GMS2TileWidth = 0, GMS2TileHeight = 0, GMS2TileCount = 1, GMS2ItemsPerTileCount = 1, GMS2TileIds = [new GameMakerBackground.TileID()] },
+            "Tilesets" => new GameMakerBackground { GMS2TileWidth = 8, GMS2TileHeight = 8, GMS2TileCount = 1, GMS2ItemsPerTileCount = 1, GMS2TileIds = [new GameMakerBackground.TileID()] },
+            "Fonts" => new GameMakerFont { DisplayName = text, Texture = data.TexturePageItems[0], Glyphs = [new GameMakerFont.Glyph()] },
+            "Paths" => new GameMakerPath(),
+            "Rooms" => new GameMakerRoom { Caption = text },
+            "Sounds" => new GameMakerSound { Type = text, File = text, AudioID = -1, Flags = GameMakerSound.AudioEntryFlags.Regular, AudioGroup = data.AudioGroups[0] },
+            "Timelines" => new GameMakerTimeline(),
+            "Shaders" => new GameMakerShader { GLSL_ES_Fragment = text, GLSL_ES_Vertex = text, GLSL_Fragment = text, GLSL_Vertex = text, HLSL9_Fragment = text, HLSL9_Vertex = text },
+            "AnimationCurves" => new GameMakerAnimationCurve { Channels = [] },
+            "Sequences" => new GameMakerSequence { BroadcastMessages = [], Moments = [], Tracks = [], FunctionIDs = [] },
+            "ParticleSystems" => new GameMakerParticleSystem(),
+            "Extensions" => new GameMakerExtension { FolderName = text, ClassName = text },
+            "AudioGroups" => new GameMakerAudioGroup { Path = text },
+            _ => new GameMakerFilterEffect { Value = text }
+        };
+    }
+
+    private static void SetMark(GameMakerData data, GameMakerNamedResource resource, int mark)
+    {
+        var text = data.Strings.MakeString(mark.ToString(CultureInfo.InvariantCulture));
+        switch (resource)
+        {
+            case GameMakerBackground background: (background.GMS2OutputBorderX, background.Transparent, background.Smooth) = ((uint)mark, (mark & 1) != 0, (mark & 2) != 0); break;
+            case GameMakerFont font: font.DisplayName = text; break;
+            case GameMakerPath path: path.Precision = (uint)mark; break;
+            case GameMakerRoom room: room.Width = (uint)mark; break;
+            case GameMakerSound sound: sound.Volume = mark; break;
+            case GameMakerTimeline timeline:
+                timeline.Moments.Clear();
+                for (var i = 0; i < mark; i++)
+                    timeline.Moments.Add(new GameMakerTimeline.GameMakerTimelineMoment { Step = (uint)i, Event = [] });
+                break;
+            case GameMakerShader shader: shader.GLSL_ES_Vertex = text; break;
+            case GameMakerAnimationCurve curve: curve.GraphType = (GameMakerAnimationCurve.GraphTypeEnum)mark; break;
+            case GameMakerSequence sequence: sequence.Length = mark; break;
+            case GameMakerParticleSystem system: system.OriginX = mark; break;
+            case GameMakerExtension extension: extension.ClassName = text; break;
+            case GameMakerAudioGroup group: group.Path = text; break;
+            case GameMakerFilterEffect effect: effect.Value = text; break;
+        }
+    }
+
+    private static int MarkOf(GameMakerNamedResource resource) => resource switch
+    {
+        GameMakerBackground { GMS2TileWidth: > 0 } tileset => (int)tileset.GMS2OutputBorderX,
+        GameMakerBackground background => (background.Transparent ? 1 : 0) + (background.Smooth ? 2 : 0),
+        GameMakerFont font => int.Parse(font.DisplayName.Content, CultureInfo.InvariantCulture),
+        GameMakerPath path => (int)path.Precision,
+        GameMakerRoom room => (int)room.Width,
+        GameMakerSound sound => (int)sound.Volume,
+        GameMakerTimeline timeline => timeline.Moments.Count,
+        GameMakerShader shader => int.Parse(shader.GLSL_ES_Vertex.Content, CultureInfo.InvariantCulture),
+        GameMakerAnimationCurve curve => (int)curve.GraphType,
+        GameMakerSequence sequence => (int)sequence.Length,
+        GameMakerParticleSystem system => system.OriginX,
+        GameMakerExtension extension => int.Parse(extension.ClassName.Content, CultureInfo.InvariantCulture),
+        GameMakerAudioGroup group => int.Parse(group.Path.Content, CultureInfo.InvariantCulture),
+        _ => int.Parse(((GameMakerFilterEffect)resource).Value.Content, CultureInfo.InvariantCulture)
+    };
+
+    private static IList ListOf(GameMakerData data, string type) => type switch
+    {
+        "Tilesets" or "Backgrounds" => (IList)data.Backgrounds,
+        _ => (IList)typeof(GameMakerData).GetProperty(type)!.GetValue(data)!
+    };
+
+    [Theory]
+    [MemberData(nameof(TypesNamedByFolder))]
+    public async Task TwoResourcesOfOneNameStayApartThroughExportAndApply(string type)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-dupname-").FullName;
+        try
+        {
+            List<int> Marks(GameMakerData data) => [.. ListOf(data, type).OfType<GameMakerNamedResource>().Where(r => r.Name?.Content == "res_dup").Select(MarkOf)];
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                foreach (var mark in new[] { 1, 2 })
+                {
+                    var resource = NewResource(data, type);
+                    resource.Name = data.Strings.MakeString("res_dup");
+                    SetMark(data, resource, mark);
+                    ListOf(data, type).Add(resource);
+                }
+                Write(original, data);
+            }
+            // Only the first of the two changes
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                SetMark(data, ListOf(data, type).OfType<GameMakerNamedResource>().First(r => r.Name?.Content == "res_dup"), 3);
+                Assert.Equal([3, 2], Marks(data));
+                Write(modified, data);
+            }
+
+            var exported = Path.Combine(directory, "export");
+            using (var data = Read(modified))
+                ResourceExportService.ExportTypes(data, exported, modified, [type], TestContext.Current.CancellationToken);
+            using (var data = Read(original))
+            {
+                Assert.True(ResourceImportService.Import(type, data, Path.Combine(exported, type), TestContext.Current.CancellationToken));
+                Assert.Equal([3, 2], Marks(data));
+            }
+
+            var patch = Path.Combine(directory, "dup.g3mpatch");
+            var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var result = Read(output);
+            Assert.Equal([3, 2], Marks(result));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // The patch adds a second sprite of a name the target has once; both have frames of their own size
+    [Fact]
+    public async Task APatchThatAddsASecondSpriteOfANameKeepsBothFrames()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-dupframe-").FullName;
+        try
+        {
+            static void AddSprite(GameMakerData data, ushort sourceX, ushort size)
+            {
+                var item = new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = sourceX, SourceWidth = size, SourceHeight = size, TargetWidth = size, TargetHeight = size, BoundingWidth = size, BoundingHeight = size };
+                data.TexturePageItems.Add(item);
+                var sprite = new GameMakerSprite { Name = data.Strings.MakeString("spr_dup"), Width = size, Height = size };
+                sprite.Textures.Add(new GameMakerSprite.TextureEntry { Texture = item });
+                data.Sprites.Add(sprite);
+            }
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(16, 16).ConvertToPng() }, TextureWidth = 16, TextureHeight = 16 });
+                AddSprite(data, 0, 2);
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                AddSprite(data, 4, 5);
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "dup.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var result = Read(output);
+            Assert.Equal([(2u, 2), (5u, 5)], result.Sprites.Where(s => s.Name.Content == "spr_dup").Select(s => (s.Width, (int)Assert.Single(s.Textures).Texture.SourceWidth)));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TwoSameNamedSpritesKeepTheirOwnSizesThroughExportAndApply()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-dupsprite-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_dup"), Width = 1, Height = 1 });
+                data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_dup"), Width = 2, Height = 2 });
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                var duplicates = data.Sprites.Where(s => s.Name.Content == "spr_dup").ToList();
+                duplicates[0].Width = 5;
+                duplicates[1].Width = 7;
+                Write(modified, data);
+            }
+
+            var exported = Path.Combine(directory, "export");
+            using (var data = Read(modified))
+                ResourceExportService.ExportSprites(data, exported);
+            using (var data = Read(original))
+            {
+                Assert.True(ResourceImportService.Import("Sprites", data, Path.Combine(exported, "Sprites"), TestContext.Current.CancellationToken));
+                Assert.Equal([5u, 7u], data.Sprites.Where(s => s.Name.Content == "spr_dup").Select(s => s.Width));
+            }
+
+            var patch = Path.Combine(directory, "dup.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var result = Read(output);
+            Assert.Equal([5u, 7u], result.Sprites.Where(s => s.Name.Content == "spr_dup").Select(s => s.Width));
         }
         finally
         {

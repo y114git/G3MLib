@@ -84,6 +84,43 @@ public static partial class ResourceExportService
 		return safe[..prefixLength] + "__" + hash;
 	}
 
+	// The key of a resource in sprite_frame_map.json: its name, with the place among the resources that share it
+	internal static string FrameMapKey<T>(IList<T> list, T item) where T : class, GameMakerNamedResource
+	{
+		if (item.Name?.Content is not { } name)
+		{
+			return list.IndexOf(item).ToString(CultureInfo.InvariantCulture);
+		}
+		var place = -1;
+		var count = 0;
+		foreach (var other in list)
+		{
+			if (other?.Name?.Content == name)
+			{
+				place = ReferenceEquals(other, item) ? count : place;
+				count++;
+			}
+		}
+		return count > 1 ? $"{name}__idx{place:D4}" : name;
+	}
+
+	/// <summary>
+	/// The folder name of each resource of one list: <see cref="SafeName"/>, and for a name that several of them share also
+	/// the place among them (<c>name__idx0000</c>, <c>name__idx0001</c>), so no two use one folder.
+	/// </summary>
+	internal static Func<T, string> FolderNames<T>(IEnumerable<T?> items) where T : class, GameMakerNamedResource
+	{
+		var shared = new Dictionary<T, string>(ReferenceEqualityComparer.Instance);
+		foreach (var group in items.Where(item => item?.Name?.Content != null).GroupBy(item => item!.Name.Content, StringComparer.Ordinal).Where(group => group.Skip(1).Any()))
+		{
+			foreach (var (place, item) in group.Index())
+			{
+				shared.TryAdd(item!, $"{SafeName(group.Key)}__idx{place:D4}");
+			}
+		}
+		return item => shared.GetValueOrDefault(item) ?? SafeName(item.Name.Content);
+	}
+
 	/// <summary>
 	/// The folder name 1.1.3 and older wrote: the same as <see cref="SafeName"/> but without the hash suffix for a replaced character or a long name.
 	/// Used to find resources in exports and patch archives made before the suffix existed.
@@ -589,6 +626,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "EmbeddedImages");
+		var folderOf = FolderNames(data.EmbeddedImages);
 		var texturePageItemIndices = (data.TexturePageItems == null) ? null : BuildReferenceIndex(data.TexturePageItems);
 		CancellableParallel.ForEach([.. data.EmbeddedImages], delegate (GameMakerEmbeddedImage image)
 		{
@@ -598,7 +636,7 @@ public static partial class ResourceExportService
 			}
 			BatchRun.Guard(image.Name.Content, () =>
 			{
-				var text = SafeName(image.Name.Content);
+				var text = folderOf(image);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				var obj = new Dictionary<string, object> { ["name"] = image.Name.Content };
@@ -709,6 +747,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "FilterEffects");
+		var folderOf = FolderNames(data.FilterEffects);
 		CancellableParallel.ForEach(items, delegate (GameMakerFilterEffect effect)
 		{
 			if (effect == null || effect.Name?.Content == null || filter != null && !filter.Contains(effect.Name.Content))
@@ -717,7 +756,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(effect.Name.Content);
+				var text = folderOf(effect);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				ExportText.WriteAllText(contents: JsonSerializer.Serialize(new Dictionary<string, object>
@@ -761,6 +800,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "AudioGroups");
+		var folderOf = FolderNames(data.AudioGroups);
 		CancellableParallel.ForEach(items, delegate (GameMakerAudioGroup ag)
 		{
 			if (ag == null || ag.Name?.Content == null || filter != null && !filter.Contains(ag.Name.Content))
@@ -769,7 +809,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(ag.Name.Content);
+				var text = folderOf(ag);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);
@@ -801,6 +841,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "TextureGroupInfo");
+		var folderOf = FolderNames(data.TextureGroupInfo);
 		CancellableParallel.ForEach([.. data.TextureGroupInfo], delegate (GameMakerTextureGroupInfo tg)
 		{
 			if (tg == null || tg.Name?.Content == null)
@@ -809,7 +850,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(tg.Name.Content);
+				var text = folderOf(tg);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);
@@ -1050,6 +1091,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Sprites");
+		var folderOf = FolderNames(data.Sprites);
 		(GameMakerSprite, int)[] sprites = [.. from item in data.Sprites.Select((sprite, index) => (Sprite: sprite, Index: index))
 											where item.Sprite?.Name?.Content != null && (filter == null || filter.Contains(item.Sprite.Name.Content))
 											select item];
@@ -1076,7 +1118,7 @@ public static partial class ResourceExportService
 				{
 					var listItem2 = item.Index;
 					var text = SafeName(gameMakerSprite.Name?.Content ?? string.Empty);
-					var text2 = string.IsNullOrEmpty(text) ? $"__unnamed_sprite__idx{listItem2}" : text;
+					var text2 = folderOf(gameMakerSprite);
 					var text3 = Path.Combine(dir, text2);
 					Directory.CreateDirectory(text3);
 					var dictionary = new Dictionary<string, object>
@@ -1229,6 +1271,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Backgrounds");
+		var folderOf = FolderNames(data.Backgrounds);
 		var worker = new TextureWorker();
 		try
 		{
@@ -1240,7 +1283,7 @@ public static partial class ResourceExportService
 				}
 				try
 				{
-					var text = SafeName(bg.Name.Content);
+					var text = folderOf(bg);
 					var text2 = Path.Combine(dir, text);
 					Directory.CreateDirectory(text2);
 					if (bg.Texture != null)
@@ -1284,6 +1327,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Fonts");
+		var folderOf = FolderNames(data.Fonts);
 		var worker = new TextureWorker();
 		try
 		{
@@ -1295,7 +1339,7 @@ public static partial class ResourceExportService
 				}
 				try
 				{
-					var path = SafeName(font.Name.Content);
+					var path = folderOf(font);
 					var text = Path.Combine(dir, path);
 					Directory.CreateDirectory(text);
 					if (font.Texture != null)
@@ -1392,6 +1436,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Sounds");
+		var folderOf = FolderNames(data.Sounds);
 		var dataDir = Path.GetDirectoryName(dataFilePath) ?? "";
 		using var audioReader = new AudioGroupReader(data, dataFilePath);
 		var missingAudio = new ConcurrentBag<string>();
@@ -1403,7 +1448,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(gameMakerSound.Name.Content);
+				var text = folderOf(gameMakerSound);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				string? audioWarning = null;
@@ -1510,6 +1555,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Paths");
+		var folderOf = FolderNames(data.Paths);
 		CancellableParallel.ForEach(items, delegate (GameMakerPath path)
 		{
 			if (path == null || path.Name?.Content == null || filter != null && !filter.Contains(path.Name.Content))
@@ -1518,7 +1564,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(path.Name.Content);
+				var text = folderOf(path);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);
@@ -1564,6 +1610,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Tilesets");
+		var folderOf = FolderNames(data.Backgrounds);
 		var exportAllTilesets = filter == null || filter.Contains("Tilesets");
 		List<GameMakerBackground> selectedItems = [.. items.Where(ts => ts != null && ts.Name?.Content != null && (exportAllTilesets || filter.Contains(ts.Name.Content)))];
 		if (selectedItems.Count == 0)
@@ -1589,7 +1636,7 @@ public static partial class ResourceExportService
 						if (current != null && current.Name?.Content != null && current.Texture != null)
 						{
 							failedName = current.Name.Content;
-							var text = SafeName(current.Name.Content);
+							var text = folderOf(current);
 							using var image = ExportTexturePageItemFromCachedImage(embeddedTexture, current.Texture, text);
 							TextureWorker.SaveImageToFile(image, Path.Combine(dir, text + ".png"));
 							WriteTilesetMetadata(data, dir, current, text);
@@ -1610,7 +1657,7 @@ public static partial class ResourceExportService
 				}
 				try
 				{
-					var name = SafeName(ts.Name.Content);
+					var name = folderOf(ts);
 					WriteTilesetMetadata(data, dir, ts, name);
 					BatchRun.Item(ts.Name.Content);
 				}
@@ -1700,6 +1747,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Shaders");
+		var folderOf = FolderNames(data.Shaders);
 		CancellableParallel.ForEach([.. data.Shaders], delegate (GameMakerShader shader)
 		{
 			if (shader == null || shader.Name?.Content == null || filter != null && !filter.Contains(shader.Name.Content))
@@ -1708,7 +1756,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(shader.Name.Content);
+				var text = folderOf(shader);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				ExportText.WriteAllText(Path.Combine(text2, "Type.txt"), shader.Type.ToString(), Encoding.UTF8);
@@ -1813,6 +1861,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Timelines");
+		var folderOf = FolderNames(data.Timelines);
 		CancellableParallel.ForEach(items, delegate (GameMakerTimeline tl)
 		{
 			if (tl == null || tl.Name?.Content == null || filter != null && !filter.Contains(tl.Name.Content))
@@ -1821,7 +1870,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(tl.Name.Content);
+				var text = folderOf(tl);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);
@@ -1889,6 +1938,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "AnimationCurves");
+		var folderOf = FolderNames(data.AnimationCurves);
 		CancellableParallel.ForEach(items, delegate (GameMakerAnimationCurve curve)
 		{
 			if (curve == null || curve.Name?.Content == null || filter != null && !filter.Contains(curve.Name.Content))
@@ -1897,7 +1947,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(curve.Name.Content);
+				var text = folderOf(curve);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				ExportText.WriteAllText(Path.Combine(text2, text + ".json"), JsonSerializer.Serialize(ToAnimationCurvePayload(data, curve), s_jsonOpts), Encoding.UTF8);
@@ -1928,6 +1978,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Sequences");
+		var folderOf = FolderNames(data.Sequences);
 		var context = ResourceAssetUtil.CreateProjectContext(data, Path.Combine(dir, ".project_context"));
 		foreach (var sequence in items)
 		{
@@ -1937,7 +1988,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var name = SafeName(sequence.Name.Content);
+				var name = folderOf(sequence);
 				var seqDir = Path.Combine(dir, name);
 				Directory.CreateDirectory(seqDir);
 				SerializableProjectAssetBridge.Export(context, sequence, Path.Combine(seqDir, name + ".json"));
@@ -1976,6 +2027,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "ParticleSystems");
+		var folderOf = FolderNames(data.ParticleSystems);
 		var emitterKeys = EmitterKeys(data);
 		CancellableParallel.ForEach(items, delegate (GameMakerParticleSystem ps)
 		{
@@ -1983,7 +2035,7 @@ public static partial class ResourceExportService
 			{
 				BatchRun.Guard(ps.Name.Content, () =>
 				{
-					var text = SafeName(ps.Name.Content);
+					var text = folderOf(ps);
 					var text2 = Path.Combine(dir, text);
 					Directory.CreateDirectory(text2);
 					ExportText.WriteAllText(Path.Combine(text2, text + ".json"), JsonSerializer.Serialize(ToParticleSystemPayload(ps, emitterKeys), s_jsonOpts), Encoding.UTF8);
@@ -2264,6 +2316,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Rooms");
+		var folderOf = FolderNames(data.Rooms);
 		CancellableParallel.ForEach([.. data.Rooms], delegate (GameMakerRoom room)
 		{
 			if (room == null || room.Name?.Content == null || filter != null && !filter.Contains(room.Name.Content))
@@ -2272,7 +2325,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				ExportSingleRoom(data, room, dir);
+				ExportSingleRoom(data, room, Path.Combine(dir, folderOf(room)));
 				BatchRun.Item(room.Name.Content);
 			}
 			catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
@@ -2291,10 +2344,8 @@ public static partial class ResourceExportService
 		});
 	}
 
-	private static void ExportSingleRoom(GameMakerData data, GameMakerRoom room, string dir)
+	private static void ExportSingleRoom(GameMakerData data, GameMakerRoom room, string text)
 	{
-		var name = SafeName(room.Name?.Content ?? string.Empty);
-		var text = Path.Combine(dir, name);
 		Directory.CreateDirectory(text);
 		using var s = new FileStream(Path.Combine(text, "room.json"), FileMode.Create);
 		using var w = new Utf8JsonWriter(s, new JsonWriterOptions
@@ -3173,7 +3224,7 @@ public static partial class ResourceExportService
 		{
 			if (sprite?.Textures != null && sprite.Textures.Count != 0)
 			{
-				var key2 = sprite.Name?.Content ?? data.Sprites.IndexOf(sprite).ToString(CultureInfo.InvariantCulture);
+				var key2 = FrameMapKey(data.Sprites, sprite);
 				var indices = new int[sprite.Textures.Count];
 				foreach (var i in Enumerable.Range(0, sprite.Textures.Count))
 				{
@@ -3188,7 +3239,7 @@ public static partial class ResourceExportService
 		{
 			if (bg?.Texture != null)
 			{
-				bgFrameMap[bg.Name?.Content ?? data.Backgrounds.IndexOf(bg).ToString(CultureInfo.InvariantCulture)] = texturePageItemIndices.TryGetValue(bg.Texture, out var tpiIndex2) ? tpiIndex2 : (-1);
+				bgFrameMap[FrameMapKey(data.Backgrounds, bg)] = texturePageItemIndices.TryGetValue(bg.Texture, out var tpiIndex2) ? tpiIndex2 : (-1);
 			}
 		}
 		Dictionary<string, int> fontFrameMap = [];
@@ -3196,7 +3247,7 @@ public static partial class ResourceExportService
 		{
 			if (font?.Texture != null)
 			{
-				fontFrameMap[font.Name?.Content ?? data.Fonts.IndexOf(font).ToString(CultureInfo.InvariantCulture)] = texturePageItemIndices.TryGetValue(font.Texture, out var tpiIndex3) ? tpiIndex3 : (-1);
+				fontFrameMap[FrameMapKey(data.Fonts, font)] = texturePageItemIndices.TryGetValue(font.Texture, out var tpiIndex3) ? tpiIndex3 : (-1);
 			}
 		}
 		ExportText.WriteAllText(Path.Combine(outputDir, "sprite_frame_map.json"), JsonSerializer.Serialize(new Dictionary<string, object>
@@ -3256,6 +3307,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Extensions");
+		var folderOf = FolderNames(data.Extensions);
 		CancellableParallel.ForEach(items, delegate (GameMakerExtension ext)
 		{
 			if (ext == null || ext.Name?.Content == null || filter != null && !filter.Contains(ext.Name.Content))
@@ -3264,7 +3316,7 @@ public static partial class ResourceExportService
 			}
 			try
 			{
-				var text = SafeName(ext.Name.Content);
+				var text = folderOf(ext);
 				var text2 = Path.Combine(dir, text);
 				Directory.CreateDirectory(text2);
 				using var utf8Json = new FileStream(Path.Combine(text2, text + ".json"), FileMode.Create);

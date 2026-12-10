@@ -221,13 +221,20 @@ public static partial class ResourceHashService
 		return new Dictionary<string, string> { ["GeneralInfo"] = hash };
 	}
 
+	// The hash of a name that several resources share covers each of them, in list order
+	private static Dictionary<string, string> HashesByName<T>(IList<T> items, IReadOnlyDictionary<T, string> hashes) where T : class, GameMakerNamedResource
+	{
+		return items.Where(item => item != null && hashes.ContainsKey(item)).GroupBy(item => item.Name.Content, StringComparer.Ordinal)
+			.ToDictionary(group => group.Key, group => group.Skip(1).Any() ? HexHash(Encoding.UTF8.GetBytes(string.Join('\n', group.Select(item => hashes[item])))) : hashes[group.First()], StringComparer.Ordinal);
+	}
+
 	private static Dictionary<string, string> HashAudioGroups(GameMakerData data)
 	{
 		if (data.AudioGroups == null)
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerAudioGroup, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.AudioGroups, delegate (GameMakerAudioGroup ag)
 		{
 			if (ag?.Name?.Content != null)
@@ -242,10 +249,10 @@ public static partial class ResourceHashService
 					}
 					w.WriteEndObject();
 				});
-				result[ag.Name.Content] = value;
+				result[ag] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.AudioGroups, result);
 	}
 
 	private static Dictionary<string, string> HashTextureGroupInfo(GameMakerData data)
@@ -254,7 +261,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerTextureGroupInfo, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.TextureGroupInfo, delegate (GameMakerTextureGroupInfo tg)
 		{
 			if (tg?.Name?.Content != null)
@@ -325,10 +332,10 @@ public static partial class ResourceHashService
 					w.WriteEndArray();
 					w.WriteEndObject();
 				});
-				result[tg.Name.Content] = value;
+				result[tg] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.TextureGroupInfo, result);
 	}
 
 	private static Dictionary<string, string> HashFeatureFlags(GameMakerData data)
@@ -442,7 +449,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerFilterEffect, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.FilterEffects, delegate (GameMakerFilterEffect effect)
 		{
 			if (effect?.Name?.Content != null)
@@ -454,10 +461,10 @@ public static partial class ResourceHashService
 					w.WriteString("value", effect.Value?.Content ?? "");
 					w.WriteEndObject();
 				});
-				result[effect.Name.Content] = value;
+				result[effect] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.FilterEffects, result);
 	}
 
 	private static (string Type, string Name) DecodeAssetTagId(GameMakerData data, int assetId)
@@ -596,7 +603,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerSprite, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Sprites, delegate (GameMakerSprite gameMakerSprite)
 		{
 			if (gameMakerSprite?.Name?.Content != null)
@@ -638,10 +645,10 @@ public static partial class ResourceHashService
 					WriteSpriteCollisionMasksHash(w, gameMakerSprite);
 					w.WriteEndObject();
 				});
-				result[gameMakerSprite.Name.Content] = value;
+				result[gameMakerSprite] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Sprites, result);
 	}
 
 	private static Dictionary<GameMakerEmbeddedTexture, int> BuildPageIndexMap(GameMakerData data)
@@ -890,7 +897,7 @@ public static partial class ResourceHashService
 				pageIndexMap[data.EmbeddedTextures[i]] = i;
 			}
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerBackground, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Backgrounds, delegate (GameMakerBackground bg)
 		{
 			if (bg?.Name?.Content != null)
@@ -920,10 +927,10 @@ public static partial class ResourceHashService
 					}
 					w.WriteEndObject();
 				});
-				result[bg.Name.Content] = value;
+				result[bg] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Backgrounds, result);
 	}
 
 	private static Dictionary<string, string> HashFonts(GameMakerData data, ConcurrentDictionary<GameMakerTexturePageItem, string> textureHashes)
@@ -932,7 +939,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerFont, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Fonts, delegate (GameMakerFont font)
 		{
 			if (font?.Name?.Content != null)
@@ -1005,10 +1012,10 @@ public static partial class ResourceHashService
 					w.WriteEndArray();
 					w.WriteEndObject();
 				});
-				result[font.Name.Content] = value;
+				result[font] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Fonts, result);
 	}
 
 	private static Dictionary<string, string> HashSounds(GameMakerData data, string? dataFilePath = null)
@@ -1018,7 +1025,7 @@ public static partial class ResourceHashService
 			return [];
 		}
 		var externalAudioHashes = LoadExternalAudioHashes(data, dataFilePath);
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerSound, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Sounds, delegate (GameMakerSound snd)
 		{
 			if (snd?.Name?.Content != null)
@@ -1047,10 +1054,10 @@ public static partial class ResourceHashService
 					w.WriteString("audioHash", audioHash);
 					w.WriteEndObject();
 				});
-				result[snd.Name.Content] = value;
+				result[snd] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Sounds, result);
 	}
 
 	private static string GetSoundAudioHash(GameMakerSound sound, Dictionary<int, Dictionary<int, string>> externalAudioHashes)
@@ -1214,12 +1221,12 @@ public static partial class ResourceHashService
 				}
 			}
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerEmbeddedImage, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.EmbeddedImages, delegate (GameMakerEmbeddedImage image)
 		{
 			if (image?.Name?.Content != null)
 			{
-				result[image.Name.Content] = JsonHash(delegate (Utf8JsonWriter w)
+				result[image] = JsonHash(delegate (Utf8JsonWriter w)
 				{
 					w.WriteStartObject();
 					w.WriteString("name", image.Name.Content);
@@ -1228,7 +1235,7 @@ public static partial class ResourceHashService
 				});
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.EmbeddedImages, result);
 	}
 
 	private static void WriteTexturePageItemRef(Utf8JsonWriter w, Dictionary<GameMakerTexturePageItem, int> texturePageItemIndices, GameMakerTexturePageItem? tpi)
@@ -1313,7 +1320,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerAnimationCurve, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.AnimationCurves, delegate (GameMakerAnimationCurve curve)
 		{
 			if (curve?.Name?.Content != null)
@@ -1324,10 +1331,10 @@ public static partial class ResourceHashService
 					WriteAnimationCurveJson(w, data, curve);
 					w.WriteEndObject();
 				});
-				result[curve.Name.Content] = value;
+				result[curve] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.AnimationCurves, result);
 	}
 
 	private static Dictionary<string, string> HashSequences(GameMakerData data)
@@ -1336,7 +1343,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new Dictionary<string, string>(StringComparer.Ordinal);
+		var result = new Dictionary<GameMakerSequence, string>(ReferenceEqualityComparer.Instance);
 		var tempRoot = Path.Combine(TempRoot.Path, "g3mlib_seq_hash", Guid.NewGuid().ToString("N"));
 		try
 		{
@@ -1346,7 +1353,7 @@ public static partial class ResourceHashService
 				if (sequence?.Name?.Content != null)
 				{
 					var serializable = sequence.GenerateSerializableProjectAsset(context);
-					result[sequence.Name.Content] = CanonicalJsonHash(serializable);
+					result[sequence] = CanonicalJsonHash(serializable);
 				}
 			}
 		}
@@ -1361,7 +1368,7 @@ public static partial class ResourceHashService
 				LogService.Warning("Could not delete temporary sequence hash directory '" + tempRoot + "': " + ex.Message);
 			}
 		}
-		return result;
+		return HashesByName(data.Sequences, result);
 	}
 
 	private static Dictionary<string, string> HashParticleSystems(GameMakerData data)
@@ -1370,12 +1377,12 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerParticleSystem, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.ParticleSystems, delegate (GameMakerParticleSystem ps)
 		{
 			if (ps?.Name?.Content != null)
 			{
-				result[ps.Name.Content] = JsonHash(delegate (Utf8JsonWriter w)
+				result[ps] = JsonHash(delegate (Utf8JsonWriter w)
 				{
 					w.WriteStartObject();
 					w.WriteString("name", ps.Name.Content);
@@ -1393,7 +1400,7 @@ public static partial class ResourceHashService
 				});
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.ParticleSystems, result);
 	}
 
 	private static Dictionary<string, string> HashParticleSystemEmitters(GameMakerData data)
@@ -1402,12 +1409,12 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerParticleSystemEmitter, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.ParticleSystemEmitters, delegate (GameMakerParticleSystemEmitter e)
 		{
 			if (e?.Name?.Content != null)
 			{
-				result[e.Name.Content] = JsonHash(delegate (Utf8JsonWriter w)
+				result[e] = JsonHash(delegate (Utf8JsonWriter w)
 				{
 					w.WriteStartObject();
 					w.WriteString("name", e.Name.Content);
@@ -1453,7 +1460,7 @@ public static partial class ResourceHashService
 				});
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.ParticleSystemEmitters, result);
 	}
 
 	private static void WriteAnimationCurveJson(Utf8JsonWriter w, GameMakerData data, GameMakerAnimationCurve curve)
@@ -1507,7 +1514,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerPath, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Paths, delegate (GameMakerPath path)
 		{
 			if (path?.Name?.Content != null)
@@ -1535,10 +1542,10 @@ public static partial class ResourceHashService
 					w.WriteEndArray();
 					w.WriteEndObject();
 				});
-				result[path.Name.Content] = value;
+				result[path] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Paths, result);
 	}
 
 	private static Dictionary<string, string> HashTilesets(GameMakerData data)
@@ -1596,7 +1603,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerShader, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Shaders, delegate (GameMakerShader shader)
 		{
 			if (shader?.Name?.Content != null)
@@ -1614,10 +1621,10 @@ public static partial class ResourceHashService
 					w.WriteString("hlsl9_Fragment", shader.HLSL9_Fragment?.Content ?? "");
 					w.WriteEndObject();
 				});
-				result[shader.Name.Content] = value;
+				result[shader] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Shaders, result);
 	}
 
 	private static Dictionary<string, string> HashTimelines(GameMakerData data)
@@ -1626,7 +1633,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerTimeline, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Timelines, delegate (GameMakerTimeline tl)
 		{
 			if (tl?.Name?.Content != null)
@@ -1657,10 +1664,10 @@ public static partial class ResourceHashService
 					w.WriteEndArray();
 					w.WriteEndObject();
 				});
-				result[tl.Name.Content] = value;
+				result[tl] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Timelines, result);
 	}
 
 	private static Dictionary<string, string> HashGameObjects(GameMakerData data)
@@ -1733,17 +1740,17 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerRoom, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Rooms, delegate (GameMakerRoom room)
 		{
 			if (room?.Name?.Content != null)
 			{
 				// Hash the exported room JSON so every field a patch carries also counts as a change.
 				var value = JsonHash(w => ResourceExportService.WriteRoomJson(data, room, w));
-				result[room.Name.Content] = value;
+				result[room] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Rooms, result);
 	}
 
 	private static Dictionary<string, string> HashCodeEntries(GameMakerData data)
@@ -1852,7 +1859,7 @@ public static partial class ResourceHashService
 		{
 			return [];
 		}
-		var result = new ConcurrentDictionary<string, string>();
+		var result = new ConcurrentDictionary<GameMakerExtension, string>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Extensions, delegate (GameMakerExtension ext)
 		{
 			if (ext?.Name?.Content != null)
@@ -1919,9 +1926,9 @@ public static partial class ResourceHashService
 					w.WriteEndArray();
 					w.WriteEndObject();
 				});
-				result[ext.Name.Content] = value;
+				result[ext] = value;
 			}
 		});
-		return new Dictionary<string, string>(result);
+		return HashesByName(data.Extensions, result);
 	}
 }
