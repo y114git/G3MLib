@@ -84,41 +84,30 @@ public static partial class ResourceExportService
 		return safe[..prefixLength] + "__" + hash;
 	}
 
-	// The key of a resource in sprite_frame_map.json: its name, with the place among the resources that share it
-	internal static string FrameMapKey<T>(IList<T> list, T item) where T : class, GameMakerNamedResource
+	// The keys of one list in sprite_frame_map.json: the name, with the place among the resources that share it
+	internal static Func<T, string> FrameMapKeys<T>(IList<T> list) where T : class, GameMakerNamedResource
 	{
-		if (item.Name?.Content is not { } name)
-		{
-			return list.IndexOf(item).ToString(CultureInfo.InvariantCulture);
-		}
-		var place = -1;
-		var count = 0;
-		foreach (var other in list)
-		{
-			if (other?.Name?.Content == name)
-			{
-				place = ReferenceEquals(other, item) ? count : place;
-				count++;
-			}
-		}
-		return count > 1 ? $"{name}__idx{place:D4}" : name;
+		var keyOf = NameKeys(list, name => name);
+		return item => item.Name?.Content == null ? list.IndexOf(item).ToString(CultureInfo.InvariantCulture) : keyOf(item);
 	}
 
 	/// <summary>
 	/// The folder name of each resource of one list: <see cref="SafeName"/>, and for a name that several of them share also
 	/// the place among them (<c>name__idx0000</c>, <c>name__idx0001</c>), so no two use one folder.
 	/// </summary>
-	internal static Func<T, string> FolderNames<T>(IEnumerable<T?> items) where T : class, GameMakerNamedResource
+	internal static Func<T, string> FolderNames<T>(IEnumerable<T?> items) where T : class, GameMakerNamedResource => NameKeys(items, SafeName);
+
+	private static Func<T, string> NameKeys<T>(IEnumerable<T?> items, Func<string, string> baseOf) where T : class, GameMakerNamedResource
 	{
 		var shared = new Dictionary<T, string>(ReferenceEqualityComparer.Instance);
-		foreach (var group in items.Where(item => item?.Name?.Content != null).GroupBy(item => item!.Name.Content, StringComparer.Ordinal).Where(group => group.Skip(1).Any()))
+		foreach (var group in items.OfType<T>().Where(item => item.Name?.Content != null).GroupBy(item => item.Name.Content, StringComparer.Ordinal).Where(group => group.Skip(1).Any()))
 		{
 			foreach (var (place, item) in group.Index())
 			{
-				shared.TryAdd(item!, $"{SafeName(group.Key)}__idx{place:D4}");
+				shared.TryAdd(item, $"{baseOf(group.Key)}__idx{place:D4}");
 			}
 		}
-		return item => shared.GetValueOrDefault(item) ?? SafeName(item.Name.Content);
+		return item => shared.GetValueOrDefault(item) ?? baseOf(item.Name.Content);
 	}
 
 	/// <summary>
@@ -3220,11 +3209,12 @@ public static partial class ResourceExportService
 		}
 		ExportText.WriteAllText(Path.Combine(outputDir, "texture_page_items.json"), JsonSerializer.Serialize(tpiList));
 		Dictionary<string, int[]> spriteFrameMap = [];
+		var spriteKeyOf = FrameMapKeys(data.Sprites);
 		foreach (var sprite in data.Sprites)
 		{
 			if (sprite?.Textures != null && sprite.Textures.Count != 0)
 			{
-				var key2 = FrameMapKey(data.Sprites, sprite);
+				var key2 = spriteKeyOf(sprite);
 				var indices = new int[sprite.Textures.Count];
 				foreach (var i in Enumerable.Range(0, sprite.Textures.Count))
 				{
@@ -3235,19 +3225,21 @@ public static partial class ResourceExportService
 			}
 		}
 		Dictionary<string, int> bgFrameMap = [];
+		var bgKeyOf = FrameMapKeys(data.Backgrounds);
 		foreach (var bg in data.Backgrounds)
 		{
 			if (bg?.Texture != null)
 			{
-				bgFrameMap[FrameMapKey(data.Backgrounds, bg)] = texturePageItemIndices.TryGetValue(bg.Texture, out var tpiIndex2) ? tpiIndex2 : (-1);
+				bgFrameMap[bgKeyOf(bg)] = texturePageItemIndices.TryGetValue(bg.Texture, out var tpiIndex2) ? tpiIndex2 : (-1);
 			}
 		}
 		Dictionary<string, int> fontFrameMap = [];
+		var fontKeyOf = FrameMapKeys(data.Fonts);
 		foreach (var font in data.Fonts)
 		{
 			if (font?.Texture != null)
 			{
-				fontFrameMap[FrameMapKey(data.Fonts, font)] = texturePageItemIndices.TryGetValue(font.Texture, out var tpiIndex3) ? tpiIndex3 : (-1);
+				fontFrameMap[fontKeyOf(font)] = texturePageItemIndices.TryGetValue(font.Texture, out var tpiIndex3) ? tpiIndex3 : (-1);
 			}
 		}
 		ExportText.WriteAllText(Path.Combine(outputDir, "sprite_frame_map.json"), JsonSerializer.Serialize(new Dictionary<string, object>

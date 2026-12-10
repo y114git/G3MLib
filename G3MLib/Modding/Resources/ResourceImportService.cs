@@ -746,13 +746,14 @@ public static partial class ResourceImportService
 			var sprRelinked = 0;
 			if (fmRoot.TryGetProperty("sprites", out var sprMap))
 			{
+				var sprKeyOf = ResourceExportService.FrameMapKeys(data.Sprites);
 				foreach (var spr in data.Sprites)
 				{
 					if (spr?.Textures == null)
 					{
 						continue;
 					}
-					var key = ResourceExportService.FrameMapKey(data.Sprites, spr);
+					var key = sprKeyOf(spr);
 					if (!TryGetFrames(sprMap, key, spr.Name?.Content, out var indices))
 					{
 						continue;
@@ -777,13 +778,14 @@ public static partial class ResourceImportService
 			var bgRelinked = 0;
 			if (fmRoot.TryGetProperty("backgrounds", out var bgMap))
 			{
+				var bgKeyOf = ResourceExportService.FrameMapKeys(data.Backgrounds);
 				foreach (var bg in data.Backgrounds)
 				{
 					if (bg == null)
 					{
 						continue;
 					}
-					var key2 = ResourceExportService.FrameMapKey(data.Backgrounds, bg);
+					var key2 = bgKeyOf(bg);
 					if (TryGetFrames(bgMap, key2, bg.Name?.Content, out var idx))
 					{
 						var ti = TexturePageItemSlot(idx.GetInt32());
@@ -798,13 +800,14 @@ public static partial class ResourceImportService
 			var fontRelinked = 0;
 			if (fmRoot.TryGetProperty("fonts", out var fontMap))
 			{
+				var fontKeyOf = ResourceExportService.FrameMapKeys(data.Fonts);
 				foreach (var font in data.Fonts)
 				{
 					if (font == null)
 					{
 						continue;
 					}
-					var key3 = ResourceExportService.FrameMapKey(data.Fonts, font);
+					var key3 = fontKeyOf(font);
 					if (TryGetFrames(fontMap, key3, font.Name?.Content, out var idx2))
 					{
 						var ti2 = TexturePageItemSlot(idx2.GetInt32());
@@ -6825,6 +6828,7 @@ public static partial class ResourceImportService
 		Log("[ImportSprites] Importing from: " + inputDir);
 		Dictionary<string, JsonElement?> spriteMetadataCache = [];
 		Dictionary<string, GameMakerSprite> spritesByFolder = [];
+		var spritesBeforeRepack = int.MaxValue;
 		Dictionary<string, List<Dictionary<string, object>>?> textureFrameCache = [];
 		Dictionary<GameMakerEmbeddedTexture, MagickImage> atlasImageCache = [];
 		var lookup = DataLookup.Build(data);
@@ -6996,10 +7000,11 @@ public static partial class ResourceImportService
 			ReportSprites(null);
 			return;
 		}
+		spritesBeforeRepack = data.Sprites.Count;
 		var logicalNamesByFolder = importDataList.ToDictionary(spriteImportData => Path.GetFullPath(spriteImportData.FolderPath), spriteImportData => spriteImportData.Name, StringComparer.OrdinalIgnoreCase);
 		try
 		{
-			DoTextureRepack(data, foldersWithPngs, logicalNamesByFolder, LoadMeta, LoadFrameData, ApplyFrameProps, spritesByFolder, MakeSpriteString, lookup);
+			DoTextureRepack(data, foldersWithPngs, logicalNamesByFolder, LoadMeta, LoadFrameData, ApplyFrameProps, FindSprite, MakeSpriteString, lookup);
 		}
 		catch (Exception repackEx) when (BatchRun.Active && !ModdingCancellation.IsCancellation(repackEx))
 		{
@@ -7086,7 +7091,17 @@ public static partial class ResourceImportService
 		}
 		GameMakerSprite? FindSprite(string folder)
 		{
-			return spritesByFolder.GetValueOrDefault(folder);
+			if (spritesByFolder.TryGetValue(folder, out var known))
+			{
+				return known;
+			}
+			var name = importDataList.Find(d => d.FolderName == folder)?.Name;
+			var created = data.Sprites.Skip(spritesBeforeRepack).FirstOrDefault(s => s?.Name?.Content == name && !spritesByFolder.ContainsValue(s));
+			if (created != null)
+			{
+				spritesByFolder[folder] = created;
+			}
+			return created;
 		}
 		List<Dictionary<string, object>>? LoadFrameData(string text)
 		{
@@ -7516,7 +7531,7 @@ public static partial class ResourceImportService
 	[GeneratedRegex("^(.+?)(?:_(\\d+))$", RegexOptions.Compiled)]
 	private static partial Regex SprFrameRegex();
 
-	private static void DoTextureRepack(GameMakerData data, List<string> newSpriteFolders, Dictionary<string, string> logicalNamesByFolder, Func<string, JsonElement?> loadMeta, Func<string, List<Dictionary<string, object>>?> loadFrameData, Action<GameMakerTexturePageItem, List<Dictionary<string, object>>, int> applyFrameProps, Dictionary<string, GameMakerSprite> spritesByFolder, Func<string, GameMakerString> makeString, DataLookup lookup)
+	private static void DoTextureRepack(GameMakerData data, List<string> newSpriteFolders, Dictionary<string, string> logicalNamesByFolder, Func<string, JsonElement?> loadMeta, Func<string, List<Dictionary<string, object>>?> loadFrameData, Action<GameMakerTexturePageItem, List<Dictionary<string, object>>, int> applyFrameProps, Func<string, GameMakerSprite?> findSprite, Func<string, GameMakerString> makeString, DataLookup lookup)
 	{
 		var noMasksForBasicRectangles = data.IsVersionAtLeast(2022u, 9u);
 		const int atlasSize = 2048;
@@ -7642,7 +7657,7 @@ public static partial class ResourceImportService
 					continue;
 				IL_02c6:
 					var folder = Path.GetFileName(sourceFolder) ?? "";
-					var existingSprite = spritesByFolder.GetValueOrDefault(folder);
+					var existingSprite = findSprite(folder);
 					var tpi = n.Item;
 					var texEntry = new GameMakerSprite.TextureEntry
 					{
@@ -7698,7 +7713,8 @@ public static partial class ResourceImportService
 						}
 						sprite.Textures.Add(texEntry);
 						lookup.Add(sprite);
-						spritesByFolder[folder] = sprite;
+						// From here on the new sprite is the one of this folder
+						findSprite(folder);
 						newCreated++;
 					}
 					else
