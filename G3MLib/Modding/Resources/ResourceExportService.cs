@@ -947,7 +947,14 @@ public static partial class ResourceExportService
 					var externalImage = gameMakerEmbeddedTexture.TextureData?.Image;
 					if (externalImage != null && gameMakerEmbeddedTexture.TextureLoaded)
 					{
-						File.WriteAllBytes(Path.Combine(text2, text + ".png"), externalImage.ConvertToPng().GetData());
+						try
+						{
+							File.WriteAllBytes(Path.Combine(text2, text + ".png"), externalImage.ConvertToPng().GetData());
+						}
+						catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
+						{
+							LogService.Warning("[ExportEmbeddedTextures] Picture of external page " + text + " not written: " + ex.Message);
+						}
 					}
 				}
 				else if (gameMakerEmbeddedTexture.TextureData?.Image != null)

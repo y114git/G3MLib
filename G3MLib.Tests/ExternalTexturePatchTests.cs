@@ -2,6 +2,7 @@ using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
 using G3MLib.Modding.Patching;
+using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;
 
@@ -106,6 +107,26 @@ public sealed class ExternalTexturePatchTests
             Assert.True(result.Success, result.Error);
             using var applied = Read(output);
             Assert.Equal((true, 64, 32, 2, 900u), Describe(applied.EmbeddedTextures[0]));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AnExternalPageWhosePictureCannotBeConvertedKeepsItsMetadata()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-exttex-").FullName;
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            var broken = new byte[32];
+            broken[12] = 4;
+            broken[16] = 4;
+            data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = new GameMakerEmbeddedTexture.TexData { Image = GMImage.FromDds(broken) }, TextureWidth = 64, TextureHeight = 32, IndexInGroup = 2, ExternalBlockSize = 900 });
+            ResourceExportService.ExportEmbeddedTextures(data, directory);
+            Assert.True(File.Exists(Path.Combine(directory, "EmbeddedTextures", "texture_0000", "texture_0000.json")));
         }
         finally
         {
