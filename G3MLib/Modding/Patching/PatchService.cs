@@ -3163,6 +3163,11 @@ public partial class PatchService
 
 	private static void RepairDanglingCodeReferences(GameMakerData data)
 	{
+		// A YYC build has no code to point at
+		if (data.Code == null)
+		{
+			return;
+		}
 		HashSet<GameMakerCode> liveCodeEntries = [];
 		foreach (var code in data.Code)
 		{

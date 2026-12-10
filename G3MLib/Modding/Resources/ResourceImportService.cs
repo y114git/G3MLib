@@ -46,7 +46,7 @@ public static partial class ResourceImportService
 					lookup.Rooms.TryAdd(room.Name.Content, room);
 				}
 			}
-			foreach (var code in data.Code)
+			foreach (var code in data.Code ?? [])
 			{
 				if (code != null && code.Name?.Content != null)
 				{

@@ -2166,6 +2166,48 @@ public class PatchServiceTests
         }
     }
 
+    [Fact]
+    public async Task ARoomSoundAndObjectPatchAppliesToATargetWithoutACodeChunk()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.FORM.Chunks.Remove("CODE");
+                data.FORM.Chunks.Remove("VARI");
+                data.FORM.Chunks.Remove("FUNC");
+                Write(original, data);
+            }
+
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                data.Rooms[0].Width = 640;
+                data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_new") });
+                data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_new"), Type = data.Strings.MakeString(".ogg"), File = data.Strings.MakeString("snd_new.ogg"), AudioID = -1, Flags = GameMakerSound.AudioEntryFlags.Regular });
+                Write(modified, data);
+            }
+
+            var patch = Path.Combine(directory, "room.g3mpatch");
+            var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+
+            using var applied = Read(output);
+            Assert.Equal(640u, applied.Rooms[0].Width);
+            Assert.NotNull(applied.GameObjects.ByName("obj_new"));
+            Assert.Equal("snd_new", Assert.Single(applied.Sounds).Name.Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void Write(string path, GameMakerData data)
     {
         using var stream = File.Create(path);
