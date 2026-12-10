@@ -2651,6 +2651,44 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task APatchThatDeletesCodeAppliesToATargetWithoutACodeChunk()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "vm.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                var group = new CodeImportGroup(data);
+                group.QueueReplace("gml_Script_gone", "return 1;");
+                group.Import();
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "vm_mod.win");
+            using (var data = Read(original))
+            {
+                Assert.True(PatchService.DeleteResource(data, "CodeEntries", "gml_Script_gone"));
+                data.Rooms[0].Width = 640;
+                Write(modified, data);
+            }
+            var patch = await PatchWithoutCodeAsync(original, modified);
+            var target = WriteFileWithoutCode(directory, "original.win");
+            var output = Path.Combine(directory, "out.win");
+            var result = await PatchService.ApplyPatchAsync(target, patch, output, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+            using var applied = Read(output);
+            Assert.Equal(640u, applied.Rooms[0].Width);
+
+            using var withoutCode = Read(target);
+            Assert.False(PatchService.DeleteResource(withoutCode, "CodeEntries", "gml_Script_gone"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ARoomSoundAndObjectPatchAppliesToATargetWithoutACodeChunk()
     {
         var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;

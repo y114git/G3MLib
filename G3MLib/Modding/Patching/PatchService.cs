@@ -3561,9 +3561,13 @@ public partial class PatchService
 		return TryRemoveReferencedOrNamed(data, list, resourceType, name, isReferenced, null, logPreserved: true, out _);
 	}
 
-	private static bool TryRemoveReferencedOrNamed<T>(GameMakerData data, IList<T> list, string resourceType, string name, Func<GameMakerData, T, bool> isReferenced, Action<T, int>? onRemovedAt, bool logPreserved, out bool removed)
+	private static bool TryRemoveReferencedOrNamed<T>(GameMakerData data, IList<T>? list, string resourceType, string name, Func<GameMakerData, T, bool> isReferenced, Action<T, int>? onRemovedAt, bool logPreserved, out bool removed)
 	{
 		removed = false;
+		if (list == null)
+		{
+			return false;
+		}
 		var sawPreserved = false;
 		for (var i = list.Count - 1; i >= 0; i--)
 		{
