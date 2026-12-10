@@ -3092,9 +3092,17 @@ public static partial class ResourceImportService
 		}
 		// A list with explicit indices may name only some items, so nothing at or below its highest index goes
 		var highestIndex = items.Select(item => item.TryGetProperty("index", out var indexElm) && indexElm.TryGetInt32(out var index) ? index : -1).DefaultIfEmpty(-1).Max();
+		// An item that a sprite, background or font of the target still uses, such as one an earlier patch added, stays
+		var used = new HashSet<GameMakerTexturePageItem>(ReferenceEqualityComparer.Instance);
+		used.UnionWith((data.Sprites ?? []).SelectMany(sprite => sprite?.Textures?.Select(entry => entry?.Texture) ?? []).OfType<GameMakerTexturePageItem>());
+		used.UnionWith((data.Backgrounds ?? []).Select(background => background?.Texture).OfType<GameMakerTexturePageItem>());
+		used.UnionWith((data.Fonts ?? []).Select(font => font?.Texture).OfType<GameMakerTexturePageItem>());
 		for (var i = data.TexturePageItems.Count - 1; i >= Math.Max(TexturePageItemLimit(items.Count), highestIndex + 1); i--)
 		{
-			data.TexturePageItems.RemoveAt(i);
+			if (data.TexturePageItems[i] is not { } item || !used.Contains(item))
+			{
+				data.TexturePageItems.RemoveAt(i);
+			}
 		}
 		Log($"[ImportTexturePageItems] Done. {updated} updated, {created} created.");
 	}

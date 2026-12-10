@@ -961,6 +961,56 @@ public sealed class MergeServiceTests
         }
     }
 
+    // The later patch only moves a texture page item, so its asset order names no sprites.
+    [Fact]
+    public async Task SequentialApplyKeepsTheItemOfAnEarlierPatchsSpriteWhenALaterPatchOnlyMovesAnItem()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqitem-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                Write(original, data);
+            }
+            var firstMod = Path.Combine(directory, "first.win");
+            using (var data = Read(original))
+            {
+                AddSpriteWithFrame(data, "spr_first", 1);
+                Write(firstMod, data);
+            }
+            var secondMod = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                data.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX = 3;
+                Write(secondMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { firstMod, secondMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            Assert.Equal(3, result.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX);
+            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture!.SourceX);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
     {
