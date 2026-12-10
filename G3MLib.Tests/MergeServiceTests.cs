@@ -1067,6 +1067,72 @@ public sealed class MergeServiceTests
         }
     }
 
+    // The first patch moves a function to another script and carries only the code it changed, as assembly only, as for
+    // code the decompiler cannot read; the second patch adds code, so it lists all code.
+    private static async Task<(string Original, List<string> Patches)> CreateMovedFunctionPatchesAsync(string directory)
+    {
+        var original = Path.Combine(directory, "original.win");
+        using (var data = GameMakerData.CreateNew2026LTS())
+        {
+            var group = new CodeImportGroup(data);
+            group.QueueReplace("gml_GlobalScript_scr_a", "function foo() { return 1; }");
+            group.QueueReplace("gml_GlobalScript_scr_b", "global.b = 2;");
+            group.Import();
+            Write(original, data);
+        }
+        var moved = Path.Combine(directory, "moved.win");
+        using (var data = Read(original))
+        {
+            var group = new CodeImportGroup(data);
+            group.QueueReplace("gml_GlobalScript_scr_a", "global.b = 3;");
+            group.QueueReplace("gml_GlobalScript_scr_b", "global.b = 2;\nfunction foo() { return 1; }");
+            group.Import();
+            Write(moved, data);
+        }
+        var added = Path.Combine(directory, "added.win");
+        using (var data = Read(original))
+        {
+            ImportCode(data, "gml_Script_extra", "return 3;");
+            Write(added, data);
+        }
+        var patches = new List<string>();
+        foreach (var modified in new[] { moved, added })
+        {
+            var patch = Path.ChangeExtension(modified, ".g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            patches.Add(patch);
+        }
+        using (var archive = ZipFile.Open(patches[0], ZipArchiveMode.Update))
+        {
+            Assert.NotNull(archive.GetEntry("Helpers/code_patch_metadata.json"));
+            foreach (var entry in archive.Entries.Where(e => e.FullName.EndsWith(".gml", StringComparison.Ordinal)).ToList())
+                entry.Delete();
+        }
+        return (original, patches);
+    }
+
+    [Fact]
+    public async Task ApplyPutsAFunctionUnderTheScriptAnAssemblyOnlyPatchMovedItTo()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-movefn-").FullName;
+        try
+        {
+            var (original, patches) = await CreateMovedFunctionPatchesAsync(directory);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patches[0], output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            var foo = Assert.Single(result.Code, c => c.Name.Content == "gml_Script_foo");
+            Assert.Equal("gml_GlobalScript_scr_b", foo.ParentEntry?.Name.Content);
+            Assert.Empty(result.Code.ByName("gml_GlobalScript_scr_a").ChildEntries);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
     {

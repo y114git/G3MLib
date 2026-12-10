@@ -5380,6 +5380,8 @@ public partial class PatchService
 		var targetEntryNames = new HashSet<string>(StringComparer.Ordinal);
 		var targetEntryCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 		var targetChildEntriesByParent = new Dictionary<string, List<(string, string)>>(StringComparer.Ordinal);
+		// Descriptor objects list every child of a listed root; the plain names older patches wrote do not
+		var metadataListsChildren = root.TryGetProperty("codeEntries", out var codeEntriesElement) && codeEntriesElement.ValueKind == JsonValueKind.Array && codeEntriesElement.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Object);
 		string key;
 		(string, int, string) value;
 		foreach (var item in targetCodeEntriesByKey)
@@ -6478,7 +6480,9 @@ public partial class PatchService
 						childDirectiveSw.Stop();
 					}
 					Dictionary<string, string> nameMap = [];
-					if (targetChildNames.Count > 0)
+					// A root the metadata lists without children lost them, for example to a function moved to another script
+					var childrenMovedOut = targetChildNames.Count == 0 && code5.ChildEntries.Count > 0 && metadataListsChildren && targetTopLevelNamesByKey.ContainsKey(entryKey8) && !targetChildEntriesByParent.ContainsKey(entryKey8);
+					if (targetChildNames.Count > 0 || childrenMovedOut)
 					{
 						childDirectiveEntries++;
 						childDirectiveSw.Start();
