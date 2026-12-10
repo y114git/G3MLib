@@ -1158,6 +1158,98 @@ public sealed class MergeServiceTests
         }
     }
 
+    public static TheoryData<bool, bool, bool, bool, bool> MovedFunctionMerges
+    {
+        get
+        {
+            var rows = new TheoryData<bool, bool, bool, bool, bool>();
+            for (var i = 0; i < 32; i++)
+                rows.Add((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0, (i & 16) != 0);
+            return rows;
+        }
+    }
+
+    // One patch moves foo from scr_a to scr_b; the other changes scr_a or scr_b too
+    [Theory]
+    [MemberData(nameof(MovedFunctionMerges))]
+    public async Task MergeOfTwoPatchesThatChangeAScriptAFunctionMovesInOrOutOf(bool moverFirst, bool codeMerge, bool asmOnly, bool changesOldScript, bool addsCode)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-movefnboth-").FullName;
+        try
+        {
+            const string baseA = "global.a1 = 1;\nglobal.a2 = 2;\nglobal.a3 = 3;\nglobal.a4 = 4;\n";
+            const string baseB = "global.b1 = 1;\nglobal.b2 = 2;\nglobal.b3 = 3;\nglobal.b4 = 4;\n";
+            const string foo = "function foo() { return 1; }\n";
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                var group = new CodeImportGroup(data);
+                group.QueueReplace("gml_GlobalScript_scr_a", baseA + foo);
+                group.QueueReplace("gml_GlobalScript_scr_b", baseB);
+                group.Import();
+                Write(original, data);
+            }
+            var moved = Path.Combine(directory, "moved.win");
+            using (var data = Read(original))
+            {
+                var group = new CodeImportGroup(data);
+                group.QueueReplace("gml_GlobalScript_scr_a", baseA);
+                group.QueueReplace("gml_GlobalScript_scr_b", baseB + foo);
+                group.Import();
+                Write(moved, data);
+            }
+            var other = Path.Combine(directory, "other.win");
+            using (var data = Read(original))
+            {
+                var group = new CodeImportGroup(data);
+                if (changesOldScript)
+                    group.QueueReplace("gml_GlobalScript_scr_a", baseA.Replace("a1 = 1", "a1 = 9") + foo);
+                else
+                    group.QueueReplace("gml_GlobalScript_scr_b", baseB.Replace("b1 = 1", "b1 = 9"));
+                group.Import();
+                if (addsCode)
+                    ImportCode(data, "gml_Script_extra", "return 3;");
+                Write(other, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in moverFirst ? new[] { moved, other } : [other, moved])
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                if (asmOnly)
+                {
+                    using var archive = ZipFile.Open(patch, ZipArchiveMode.Update);
+                    foreach (var entry in archive.Entries.Where(e => e.FullName.EndsWith(".gml", StringComparison.Ordinal)).ToList())
+                        entry.Delete();
+                }
+                patches.Add(patch);
+            }
+            var output = Path.Combine(directory, "merged.win");
+            var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseCodeMerge = codeMerge }, TestContext.Current.CancellationToken);
+            Assert.True(merged.Success, merged.Error);
+
+            // Code without GML cannot be merged: the last patch wins and the conflict is reported
+            var mergesText = codeMerge && !asmOnly;
+            Assert.Equal(mergesText ? (0, 1) : (1, 0), (merged.TotalConflicts, merged.AutoMerged));
+            using var result = Read(output);
+            string[] parents = mergesText || !moverFirst ? ["gml_GlobalScript_scr_b"]
+                : changesOldScript ? ["gml_GlobalScript_scr_a", "gml_GlobalScript_scr_b"] : [];
+            Assert.Equal(parents, result.Code.Where(c => c.Name.Content == "gml_Script_foo").Select(c => c.ParentEntry.Name.Content));
+            var context = new GlobalDecompileContext(result);
+            foreach (var script in new[] { "a", "b" })
+            {
+                var text = new DecompileContext(context, result.Code.ByName("gml_GlobalScript_scr_" + script)).DecompileToString();
+                Assert.Equal(parents.Contains("gml_GlobalScript_scr_" + script), text.Contains("function foo()", StringComparison.Ordinal));
+                var changed = changesOldScript == (script == "a") && (mergesText || moverFirst);
+                Assert.Contains($"global.{script}1 = {(changed ? 9 : 1)};", text, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
     {

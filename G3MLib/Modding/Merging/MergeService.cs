@@ -954,6 +954,8 @@ public static partial class MergeService
 			// Track which patch last wrote each file/code entry (for report)
 			var fileOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 			var codeOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			// Every patch whose code a kept payload holds: one, or several after a code merge
+			var codeOwners = new Dictionary<string, List<PatchFileSystem>>(StringComparer.Ordinal);
 
 			for (var pi = 0; pi < patchFileSystems.Length; pi++)
 			{
@@ -1101,6 +1103,12 @@ public static partial class MergeService
 
 					if (!finalPfs.GmlEntries.TryGetValue(codeName, out var existingGml))
 					{
+						if (finalPfs.AsmEntries.TryGetValue(codeName, out var existingAsm) &&
+							!(canPreserveAsm && AsmTextEquals(existingAsm, RemapAssetIndicesAsm(pfs.AsmEntries[codeName], assetRemap))))
+						{
+							codeConflict++;
+							conflicts.Add(AsmOverwriteConflict(codeName, patchName, codeOwner.GetValueOrDefault(codeName, "Original")));
+						}
 						finalPfs.AddGmlEntry(codeName, gmlCode, logicalCodeName);
 						if (canPreserveAsm && pfs.AsmEntries.TryGetValue(codeName, out var asmCode))
 							finalPfs.AddAsmEntry(
@@ -1111,6 +1119,7 @@ public static partial class MergeService
 						else
 							finalPfs.RemoveAsmEntry(codeName);
 						codeOwner[codeName] = patchName;
+						codeOwners[codeName] = [pfs];
 						codeAdded++;
 						continue;
 					}
@@ -1140,6 +1149,7 @@ public static partial class MergeService
 							else
 								finalPfs.RemoveAsmEntry(codeName);
 							codeOwner[codeName] = patchName;
+							codeOwners[codeName] = [pfs];
 							codeAdded++;
 							continue;
 						}
@@ -1160,6 +1170,7 @@ public static partial class MergeService
 								codeMerged++;
 								var prevCodeOwner = codeOwner.GetValueOrDefault(codeName, "?");
 								codeOwner[codeName] = $"{prevCodeOwner} + {patchName}";
+								codeOwners[codeName] = [.. codeOwners.GetValueOrDefault(codeName) ?? [], pfs];
 								var mergeDiff = GenerateThreeWayDiff(baseGml, merged, prevCodeOwner, patchName);
 								conflicts.Add(new ConflictEntry(
 									$"CodeEntries/{codeName}",
@@ -1184,6 +1195,7 @@ public static partial class MergeService
 					else
 						finalPfs.RemoveAsmEntry(codeName);
 					codeOwner[codeName] = patchName;
+					codeOwners[codeName] = [pfs];
 					codeConflict++;
 					conflicts.Add(new ConflictEntry(
 						$"CodeEntries/{codeName}", "Conflict", "Overwrite",
@@ -1192,24 +1204,29 @@ public static partial class MergeService
 						GenerateUnifiedDiff(existingGml, gmlCode, prevCodeOwner2, patchName)));
 				}
 
-				// ASM-only entries have no GML source to recompile, so keep
-				// them. Paired ASM is retained above whenever one patch owns
-				// the final code; symbolic references and asset IDs are
-				// remapped against the merged target during application.
-				foreach (var (codeName, asmCode) in pfs.AsmEntries)
+				// ASM-only entries have no GML source to recompile or merge, so the last patch wins, as for other code.
+				foreach (var (codeName, rawAsmCode) in pfs.AsmEntries)
 				{
-					if (!pfs.GmlEntries.ContainsKey(codeName) &&
-						!finalPfs.GmlEntries.ContainsKey(codeName) &&
-						!finalPfs.AsmEntries.ContainsKey(codeName))
+					if (codeName.Contains('/') || pfs.GmlEntries.ContainsKey(codeName))
+						continue;
+
+					var asmCode = RemapAssetIndicesAsm(rawAsmCode, assetRemap);
+					var hasAsm = finalPfs.AsmEntries.TryGetValue(codeName, out var existingAsm);
+					if (hasAsm && AsmTextEquals(existingAsm ?? "", asmCode))
+						continue;
+					if (hasAsm || finalPfs.GmlEntries.ContainsKey(codeName))
 					{
-						var logicalCodeName = pfs.CodeEntryLogicalNames.GetValueOrDefault(codeName) ?? codeName;
-						finalPfs.AddAsmEntry(
-							codeName,
-							RemapAssetIndicesAsm(asmCode, assetRemap),
-							pfs.AsmEntryPaths.GetValueOrDefault(codeName),
-							logicalCodeName);
+						codeConflict++;
+						conflicts.Add(AsmOverwriteConflict(codeName, patchName, codeOwner.GetValueOrDefault(codeName, "Original")));
 					}
+					var logicalCodeName = pfs.CodeEntryLogicalNames.GetValueOrDefault(codeName) ?? codeName;
+					finalPfs.AddAsmEntry(codeName, asmCode, pfs.AsmEntryPaths.GetValueOrDefault(codeName), logicalCodeName);
+					finalPfs.RemoveGmlEntry(codeName);
+					codeOwner[codeName] = patchName;
+					codeOwners[codeName] = [pfs];
 				}
+
+				TakeChildAsm(finalPfs, pfs, codeOwners, asm => RemapAssetIndicesAsm(asm, assetRemap));
 
 				PropagateDeletions(pfs, patchName, conflicts, resourceTouchCounts);
 
@@ -1238,8 +1255,8 @@ public static partial class MergeService
 
 			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems);
 			if (mergedVarFuncs != null)
-				finalPfs.AddTextFile("Helpers/variables_functions.json", TakeKeptDescriptors(mergedVarFuncs, patchFileSystems, finalPfs));
-			else if (MergePartialCodeMetadata(originalData, patchFileSystems, finalPfs) is { } partialCodeMetadata)
+				finalPfs.AddTextFile("Helpers/variables_functions.json", TakeKeptDescriptors(mergedVarFuncs, originalData, codeOwners));
+			else if (MergePartialCodeMetadata(originalData, patchFileSystems, finalPfs, codeOwners) is { } partialCodeMetadata)
 				finalPfs.AddTextFile("Helpers/code_patch_metadata.json", partialCodeMetadata);
 			LogService.Progress(69, 100);
 
@@ -2709,7 +2726,7 @@ public static partial class MergeService
 	}
 
 	// Partial code metadata names only the code entries the merged patch carries, like each input's own.
-	private static string? MergePartialCodeMetadata(GameMakerData originalData, PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	private static string? MergePartialCodeMetadata(GameMakerData originalData, PatchFileSystem[] patches, PatchFileSystem finalPfs, Dictionary<string, List<PatchFileSystem>> codeOwners)
 	{
 		var codeEntries = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
 		foreach (var pfs in patches)
@@ -2748,16 +2765,16 @@ public static partial class MergeService
 		if (ordered.Count == 0)
 			return null;
 
-		var regrouped = RegroupByKeptPayloads([.. ordered.OfType<JsonNode>().Select(entry => entry.DeepClone())], DescriptorKey, DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
+		var regrouped = RegroupByKeptPayloads([.. ordered.OfType<JsonNode>().Select(entry => entry.DeepClone())], DescriptorKey, DescriptorsOfKeptPayloads(originalData, codeOwners), descriptor => descriptor.DeepClone());
 		return new JsonObject { ["codeEntries"] = new JsonArray([.. regrouped]), ["completeCodeEntries"] = false }.ToJsonString();
 	}
 
-	private static string TakeKeptDescriptors(string metadataJson, PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	private static string TakeKeptDescriptors(string metadataJson, GameMakerData originalData, Dictionary<string, List<PatchFileSystem>> codeOwners)
 	{
 		if (JsonNode.Parse(metadataJson) is not JsonObject root || root["codeEntries"] is not JsonArray entries)
 			return metadataJson;
 		List<JsonNode> list = [.. entries.OfType<JsonNode>().Select(entry => entry.DeepClone())];
-		var regrouped = RegroupByKeptPayloads(list, DescriptorKey, DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
+		var regrouped = RegroupByKeptPayloads(list, DescriptorKey, DescriptorsOfKeptPayloads(originalData, codeOwners), descriptor => descriptor.DeepClone());
 		if (ReferenceEquals(regrouped, list))
 			return metadataJson;
 		root["codeEntries"] = new JsonArray([.. regrouped]);
@@ -2794,33 +2811,57 @@ public static partial class MergeService
 		return result;
 	}
 
-	private static Dictionary<string, List<JsonObject>> DescriptorsOfKeptPayloads(PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	private static Dictionary<string, List<JsonObject>> DescriptorsOfKeptPayloads(GameMakerData originalData, Dictionary<string, List<PatchFileSystem>> codeOwners)
 	{
+		static string RootOf(string key) => key.Split('/')[0];
 		var result = new Dictionary<string, List<JsonObject>>(StringComparer.Ordinal);
-		var descriptorsByPatch = new Dictionary<PatchFileSystem, List<JsonObject>>();
-		var roots = finalPfs.AsmEntries.Keys.Concat(finalPfs.GmlEntries.Keys).Where(key => !key.Contains('/')).Distinct(StringComparer.Ordinal);
-		foreach (var root in roots)
+		var descriptorsByPatch = codeOwners.Values.SelectMany(owners => owners).Distinct().ToDictionary(pfs => pfs, pfs => ReadCodeDescriptors(pfs).ToLookup(descriptor => RootOf(DescriptorKey(descriptor)), StringComparer.Ordinal));
+		var originalKeys = CodeEntryArchiveIdentity.DescribeEntries(originalData).Select(descriptor => descriptor.ArchiveKey).ToLookup(RootOf, StringComparer.Ordinal);
+		foreach (var (root, owners) in codeOwners)
 		{
-			var owner = patches.LastOrDefault(pfs => KeepsPayloadOf(pfs, finalPfs, root));
-			if (owner == null)
+			var groups = owners.Select(pfs => descriptorsByPatch[pfs][root].ToList()).ToList();
+			if (groups.Any(group => group.Count == 0))
 				continue;
-			if (!descriptorsByPatch.TryGetValue(owner, out var descriptors))
-				descriptorsByPatch[owner] = descriptors = ReadCodeDescriptors(owner);
-			var group = descriptors.Where(descriptor => DescriptorKey(descriptor) is var key && (key == root || key.StartsWith(root + "/", StringComparison.Ordinal))).ToList();
-			if (group.Count > 0)
-				result[root] = group;
+			// Code merged from several patches has a child any of them added and no child any of them removed
+			var inOriginal = originalKeys[root].ToHashSet(StringComparer.Ordinal);
+			result[root] = [.. groups.SelectMany(group => group).DistinctBy(DescriptorKey).Where(descriptor =>
+				!inOriginal.Contains(DescriptorKey(descriptor)) || groups.All(group => group.Any(other => DescriptorKey(other) == DescriptorKey(descriptor))))];
 		}
 		return result;
 	}
 
-	private static bool KeepsPayloadOf(PatchFileSystem pfs, PatchFileSystem finalPfs, string root)
+	// The ASM of child entries belongs to the code it was built with: it comes from the patch that supplied the
+	// ASM of the root, and code without ASM, such as merged code, has none.
+	private static void TakeChildAsm(PatchFileSystem finalPfs, PatchFileSystem pfs, Dictionary<string, List<PatchFileSystem>> codeOwners, Func<string, string> remap)
 	{
-		var finalAsm = finalPfs.AsmEntries.GetValueOrDefault(root);
-		var finalGml = finalPfs.GmlEntries.GetValueOrDefault(root);
-		var asm = pfs.AsmEntries.GetValueOrDefault(root);
-		var gml = pfs.GmlEntries.GetValueOrDefault(root);
-		return (asm != null || gml != null) && asm == finalAsm && gml == finalGml;
+		static ILookup<string, string> ChildrenByRoot(PatchFileSystem files) => files.AsmEntries.Keys.Where(key => key.Contains('/')).ToLookup(key => key.Split('/')[0], StringComparer.Ordinal);
+		var children = ChildrenByRoot(pfs);
+		var keptChildren = ChildrenByRoot(finalPfs);
+		foreach (var root in pfs.GmlEntries.Keys.Concat(pfs.AsmEntries.Keys).Select(key => key.Split('/')[0]).ToHashSet(StringComparer.Ordinal))
+		{
+			var listsRoot = pfs.GmlEntries.ContainsKey(root) || pfs.AsmEntries.ContainsKey(root);
+			if (listsRoot)
+			{
+				if (!codeOwners.TryGetValue(root, out var owners) || !ReferenceEquals(owners[^1], pfs))
+					continue;
+				foreach (var key in keptChildren[root])
+					finalPfs.RemoveAsmEntry(key);
+				if (!finalPfs.AsmEntries.ContainsKey(root))
+					continue;
+			}
+			foreach (var key in children[root])
+			{
+				if (listsRoot || (!finalPfs.AsmEntries.ContainsKey(key) && !finalPfs.GmlEntries.ContainsKey(root)))
+					finalPfs.AddAsmEntry(key, remap(pfs.AsmEntries[key]), pfs.AsmEntryPaths.GetValueOrDefault(key), pfs.CodeEntryLogicalNames.GetValueOrDefault(key) ?? key);
+			}
+		}
 	}
+
+	private static bool AsmTextEquals(string left, string right) =>
+		left == right || ResourceHashService.StringIndexSuffixRegex().Replace(left.ReplaceLineEndings("\n"), "\"") == ResourceHashService.StringIndexSuffixRegex().Replace(right.ReplaceLineEndings("\n"), "\"");
+
+	private static ConflictEntry AsmOverwriteConflict(string codeName, string patchName, string previousOwner) =>
+		new($"CodeEntries/{codeName}", "Conflict", "Overwrite", $"{patchName} over {previousOwner}", null);
 
 	private static List<JsonObject> ReadCodeDescriptors(PatchFileSystem pfs)
 	{
