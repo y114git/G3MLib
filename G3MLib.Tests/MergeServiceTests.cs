@@ -689,7 +689,7 @@ public sealed class MergeServiceTests
                 data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = (ushort)i, SourceWidth = 1, SourceHeight = 1 });
             File.WriteAllText(Path.Combine(directory, "texture_page_items.json"), "[{\"index\":2,\"sourceX\":3,\"sourceWidth\":1,\"sourceHeight\":1,\"texturePageIndex\":0}]");
 
-            Assert.True(ResourceImportService.Import("TexturePageItems", data, directory));
+            Assert.True(ResourceImportService.Import("TexturePageItems", data, directory, TestContext.Current.CancellationToken));
 
             Assert.Equal(3, data.TexturePageItems.Count);
             Assert.Equal(3, data.TexturePageItems[2].SourceX);
@@ -711,7 +711,7 @@ public sealed class MergeServiceTests
                 ImportCode(data, "gml_Script_" + name, "return 1;");
             File.WriteAllLines(Path.Combine(directory, "asset_order.txt"), ["@@scripts@@", "b", "a"]);
 
-            ResourceImportService.ImportAssetOrder(data, directory);
+            ResourceImportService.ImportAssetOrder(data, directory, TestContext.Current.CancellationToken);
 
             Assert.Equal(["b", "a"], data.Scripts.Select(s => s.Name.Content));
         }

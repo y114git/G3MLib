@@ -2170,7 +2170,7 @@ public class PatchServiceTests
         Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
         Assert.Contains("data.win", exception.Message, StringComparison.Ordinal);
         stream.Position = 0;
-        exception = Assert.Throws<IOException>(() => ChunkDigests.Compute(stream));
+        exception = Assert.Throws<IOException>(() => ChunkDigests.Compute(stream, token: TestContext.Current.CancellationToken));
         Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
     }
 
