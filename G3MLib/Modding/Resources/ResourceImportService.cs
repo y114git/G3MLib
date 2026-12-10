@@ -1406,9 +1406,11 @@ public static partial class ResourceImportService
 		}
 		int PageOf(int item) => data.TexturePageItems[item]?.TexturePage is { } page && pageIndexes.TryGetValue(page, out var index) ? index : -1;
 		var patchItems = ReadPatchTexturePageItemPages(pfs);
-		// Only a folder with a picture redraws its page; an external page's folder holds just its metadata
+		// Only a folder with a picture redraws its page; an external page's folder holds just its metadata,
+		// which replaces a page only where the data file still holds its picture
 		var pageFolders = pfs.GetAllFilePaths().Where(path => path.StartsWith("EmbeddedTextures/", StringComparison.OrdinalIgnoreCase) &&
-				(path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)))
+				(path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) ||
+				path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && MovesPictureOutOfData(data, pfs, path)))
 			.Select(path => ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(path))).Distinct().ToList();
 		// A page the patch redraws that an item it does not know uses keeps its pixels; the patch's version goes to a new page
 		var foreignPages = foreignItems.Select(PageOf).Where(page => page >= 0 && pageFolders.Contains(page)).ToHashSet();
@@ -1421,6 +1423,17 @@ public static partial class ResourceImportService
 			data.TexturePageItems.Count,
 			data.EmbeddedTextures.Count);
 		Log($"[ImportAssetOrder] Texture slots: {foreignItems.Count} item(s) and {foreignPages.Count} page(s) belong to resources this patch does not know");
+	}
+
+	private static bool MovesPictureOutOfData(GameMakerData data, PatchFileSystem pfs, string jsonPath)
+	{
+		var index = ParseTrailingResourceIndex(Path.GetFileNameWithoutExtension(jsonPath));
+		if (index < 0 || index >= data.EmbeddedTextures.Count || data.EmbeddedTextures[index] is not { TextureExternal: false })
+		{
+			return false;
+		}
+		using var doc = JsonDocument.Parse(pfs.ReadAllText(jsonPath));
+		return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("external", out var external) && external.ValueKind == JsonValueKind.True;
 	}
 
 	private static Dictionary<string, HashSet<string>> ReadAssetOrderSections(string[] lines)

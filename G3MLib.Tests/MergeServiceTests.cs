@@ -869,6 +869,64 @@ public sealed class MergeServiceTests
     }
 
     [Fact]
+    public async Task SequentialApplyKeepsThePageAnEarlierPatchsSpriteUsesWhenALaterPatchMovesItToATextureGroup()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqextpage-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_base", 0);
+                Write(original, data);
+            }
+            byte[] firstPixels;
+            var firstMod = Path.Combine(directory, "first.win");
+            using (var data = Read(original))
+            {
+                var image = new GMImage(4, 4);
+                image.GetData().AsSpan().Fill(0x11);
+                data.EmbeddedTextures[0].TextureData.Image = image.ConvertToPng();
+                firstPixels = data.EmbeddedTextures[0].TextureData.Image.GetData();
+                AddSpriteWithFrame(data, "spr_first", 1);
+                Write(firstMod, data);
+            }
+            var secondMod = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                var page = data.EmbeddedTextures[0];
+                (page.TextureExternal, page.TextureData, page.TextureWidth, page.TextureHeight, page.IndexInGroup, page.ExternalBlockSize) = (true, null!, 64, 32, 2, 900);
+                AddSpriteWithFrame(data, "spr_second", 2);
+                Write(secondMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { firstMod, secondMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            var firstPage = result.Sprites.ByName("spr_first").Textures[0].Texture!.TexturePage!;
+            Assert.False(firstPage.TextureExternal);
+            Assert.Equal(firstPixels, firstPage.TextureData.Image.GetData());
+            Assert.True(result.Sprites.ByName("spr_second").Textures[0].Texture!.TexturePage!.TextureExternal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
     {
         var directory = Directory.CreateTempSubdirectory("g3mlib-dupsprite-").FullName;
