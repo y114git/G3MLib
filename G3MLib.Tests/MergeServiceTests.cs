@@ -1068,8 +1068,8 @@ public sealed class MergeServiceTests
     }
 
     // The first patch moves a function to another script and carries only the code it changed, as assembly only, as for
-    // code the decompiler cannot read; the second patch adds code, so it lists all code.
-    private static async Task<(string Original, List<string> Patches)> CreateMovedFunctionPatchesAsync(string directory)
+    // code the decompiler cannot read; the second patch adds code, so it lists all code, or only changes other code.
+    private static async Task<(string Original, List<string> Patches)> CreateMovedFunctionPatchesAsync(string directory, bool secondAddsCode = true)
     {
         var original = Path.Combine(directory, "original.win");
         using (var data = GameMakerData.CreateNew2026LTS())
@@ -1077,6 +1077,7 @@ public sealed class MergeServiceTests
             var group = new CodeImportGroup(data);
             group.QueueReplace("gml_GlobalScript_scr_a", "function foo() { return 1; }");
             group.QueueReplace("gml_GlobalScript_scr_b", "global.b = 2;");
+            group.QueueReplace("gml_GlobalScript_scr_c", "global.b = 4;");
             group.Import();
             Write(original, data);
         }
@@ -1092,7 +1093,7 @@ public sealed class MergeServiceTests
         var added = Path.Combine(directory, "added.win");
         using (var data = Read(original))
         {
-            ImportCode(data, "gml_Script_extra", "return 3;");
+            ImportCode(data, secondAddsCode ? "gml_Script_extra" : "gml_GlobalScript_scr_c", secondAddsCode ? "return 3;" : "global.b = 5;");
             Write(added, data);
         }
         var patches = new List<string>();
@@ -1126,6 +1127,30 @@ public sealed class MergeServiceTests
             var foo = Assert.Single(result.Code, c => c.Name.Content == "gml_Script_foo");
             Assert.Equal("gml_GlobalScript_scr_b", foo.ParentEntry?.Name.Content);
             Assert.Empty(result.Code.ByName("gml_GlobalScript_scr_a").ChildEntries);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MergeKeepsAFunctionUnderTheScriptAPatchMovedItTo(bool secondAddsCode)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-movefnmerge-").FullName;
+        try
+        {
+            var (original, patches) = await CreateMovedFunctionPatchesAsync(directory, secondAddsCode);
+            var output = Path.Combine(directory, "merged.win");
+            var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken);
+            Assert.True(merged.Success, merged.Error);
+
+            using var result = Read(output);
+            var foo = Assert.Single(result.Code, c => c.Name.Content == "gml_Script_foo");
+            Assert.Equal("gml_GlobalScript_scr_b", foo.ParentEntry?.Name.Content);
+            Assert.Equal(secondAddsCode, result.Code.ByName("gml_Script_extra") != null);
         }
         finally
         {

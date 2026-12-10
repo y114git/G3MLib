@@ -1236,7 +1236,7 @@ public static partial class MergeService
 			finalPfs.AddTextFile("Helpers/asset_order.txt", mergedAssetOrder);
 			LogService.Progress(67, 100);
 
-			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems);
+			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems, finalPfs);
 			if (mergedVarFuncs != null)
 				finalPfs.AddTextFile("Helpers/variables_functions.json", mergedVarFuncs);
 			else if (MergePartialCodeMetadata(originalData, patchFileSystems, finalPfs) is { } partialCodeMetadata)
@@ -2546,7 +2546,7 @@ public static partial class MergeService
 		return (sections, counts);
 	}
 	// Variables/Functions Merge (union)
-	private static string? MergeVariablesFunctions(GameMakerData originalData, PatchFileSystem[] patches)
+	private static string? MergeVariablesFunctions(GameMakerData originalData, PatchFileSystem[] patches, PatchFileSystem finalPfs)
 	{
 		// Variables and functions are index-sensitive for bytecode. Keep the
 		// original table as a stable prefix and append only genuinely new
@@ -2686,6 +2686,12 @@ public static partial class MergeService
 
 		if (!foundAny) return null;
 
+		var regrouped = RegroupByKeptPayloads([.. codeEntries.Values], entry => (string)entry["key"], DescriptorsOfKeptPayloads(patches, finalPfs),
+			descriptor => descriptor.ToDictionary(property => property.Key, property => property.Key == "occurrence" ? (object)property.Value!.GetValue<int>() : property.Value!.GetValue<string>()));
+		codeEntries = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+		foreach (var entry in regrouped)
+			codeEntries[(string)entry["key"]] = entry;
+
 		// Serialize
 		var varList = variables
 			.Select(v => new Dictionary<string, object> { ["n"] = v.name, ["t"] = v.instType, ["id"] = v.varId })
@@ -2748,7 +2754,79 @@ public static partial class MergeService
 		if (ordered.Count == 0)
 			return null;
 
-		return new JsonObject { ["codeEntries"] = ordered, ["completeCodeEntries"] = false }.ToJsonString();
+		var regrouped = RegroupByKeptPayloads([.. ordered.Select(entry => entry!.DeepClone())], entry => entry["key"]!.GetValue<string>(), DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
+		return new JsonObject { ["codeEntries"] = new JsonArray([.. regrouped]), ["completeCodeEntries"] = false }.ToJsonString();
+	}
+
+	// A root's descriptors and those of its children come from the patch whose payload of that root the merge kept, so a
+	// function that patch moved to another script gets its new parent. Only roots whose descriptors differ are replaced.
+	private static List<T> RegroupByKeptPayloads<T>(List<T> entries, Func<T, string> keyOf, Dictionary<string, List<JsonObject>> keptDescriptors, Func<JsonObject, T> convert)
+	{
+		static string RootOf(string key) => key.Split('/')[0];
+		var current = entries.GroupBy(entry => RootOf(keyOf(entry)), StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Select(keyOf).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+		var replaced = keptDescriptors.Where(pair => !current.TryGetValue(pair.Key, out var keys) || !keys.SetEquals(pair.Value.Select(descriptor => descriptor["key"]!.GetValue<string>())))
+			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+		if (replaced.Count == 0)
+			return entries;
+		var result = new List<T>(entries.Count);
+		var emitted = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var entry in entries)
+		{
+			var root = RootOf(keyOf(entry));
+			if (!replaced.TryGetValue(root, out var descriptors))
+				result.Add(entry);
+			else if (emitted.Add(root))
+				result.AddRange(descriptors.Select(convert));
+		}
+		foreach (var (root, descriptors) in replaced)
+		{
+			if (emitted.Add(root))
+				result.AddRange(descriptors.Select(convert));
+		}
+		return result;
+	}
+
+	private static Dictionary<string, List<JsonObject>> DescriptorsOfKeptPayloads(PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	{
+		var result = new Dictionary<string, List<JsonObject>>(StringComparer.Ordinal);
+		var descriptorsByPatch = new Dictionary<PatchFileSystem, List<JsonObject>>();
+		var roots = finalPfs.AsmEntries.Keys.Concat(finalPfs.GmlEntries.Keys).Where(key => !key.Contains('/')).Distinct(StringComparer.Ordinal);
+		foreach (var root in roots)
+		{
+			var owner = patches.LastOrDefault(pfs => KeepsPayloadOf(pfs, finalPfs, root));
+			if (owner == null)
+				continue;
+			if (!descriptorsByPatch.TryGetValue(owner, out var descriptors))
+				descriptorsByPatch[owner] = descriptors = ReadCodeDescriptors(owner);
+			var group = descriptors.Where(descriptor => descriptor["key"]!.GetValue<string>() is var key && (key == root || key.StartsWith(root + "/", StringComparison.Ordinal))).ToList();
+			if (group.Count > 0)
+				result[root] = group;
+		}
+		return result;
+	}
+
+	private static bool KeepsPayloadOf(PatchFileSystem pfs, PatchFileSystem finalPfs, string root)
+	{
+		var finalAsm = finalPfs.AsmEntries.GetValueOrDefault(root);
+		var finalGml = finalPfs.GmlEntries.GetValueOrDefault(root);
+		var asm = pfs.AsmEntries.GetValueOrDefault(root);
+		var gml = pfs.GmlEntries.GetValueOrDefault(root);
+		return (asm != null || gml != null) && asm == finalAsm && gml == finalGml;
+	}
+
+	private static List<JsonObject> ReadCodeDescriptors(PatchFileSystem pfs)
+	{
+		foreach (var file in new[] { "variables_functions.json", "code_patch_metadata.json" })
+		{
+			var path = $"{pfs.HelpersPrefix}/{file}";
+			if (pfs.FileExists(path))
+			{
+				return JsonNode.Parse(pfs.ReadAllText(path))?["codeEntries"] is JsonArray entries
+					? [.. entries.OfType<JsonObject>().Where(entry => entry["key"]?.GetValue<string>() is { Length: > 0 } && entry["name"]?.GetValue<string>() is { Length: > 0 })]
+					: [];
+			}
+		}
+		return [];
 	}
 
 	private static void SeedVariablesFunctionsFromOriginal(
