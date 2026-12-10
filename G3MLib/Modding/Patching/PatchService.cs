@@ -4518,11 +4518,13 @@ public partial class PatchService
 			return;
 		}
 		var dictionary = BuildArchiveCodeLookup(data);
+		// A code entry can be found under its current and its legacy key; the metadata lists only one of them
+		var listed = dictionary.Where(pair => targetCodeEntriesByKey.ContainsKey(pair.Key)).Select(pair => pair.Value).ToHashSet(ReferenceEqualityComparer.Instance);
 		var seen = new HashSet<GameMakerCode>(ReferenceEqualityComparer.Instance);
 		List<GameMakerCode> toRemove = [];
 		foreach (var (entryKey, code) in dictionary)
 		{
-			if (!targetCodeEntriesByKey.ContainsKey(entryKey) && (codeBeforeImport?.Contains(code) == false || IsDeletedByPatch(deletedCodeNames, code.Name?.Content, entryKey)) && seen.Add(code))
+			if (!listed.Contains(code) && (codeBeforeImport?.Contains(code) == false || IsDeletedByPatch(deletedCodeNames, code.Name?.Content, entryKey)) && seen.Add(code))
 			{
 				toRemove.Add(code);
 			}

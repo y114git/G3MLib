@@ -926,6 +926,41 @@ public sealed class MergeServiceTests
         }
     }
 
+    // Such a name has a second archive key that older patches used; the metadata lists only the current one.
+    [Fact]
+    public async Task ApplyKeepsANewCodeEntryWhoseNameLooksLikeAHashedFolderName()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-hashname-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                ImportCode(data, "gml_Script_base", "return 1;");
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                ImportCode(data, "gml_Script_demo__0123456789ab", "return 2;");
+                Write(modified, data);
+            }
+            var patch = Path.Combine(directory, "change.g3mpatch");
+            Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(output);
+            Assert.NotNull(result.Code.ByName("gml_Script_demo__0123456789ab"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ApplyOfAPatchWithTwoCodeOccurrencesAndANewSpriteSucceeds()
     {
