@@ -24,7 +24,12 @@
 - Resources and code a patch's asset order does not name stay where they are. Sprite, background, font and texture owner orders are written together when a patch is made, so an apply reorders only what the patch changed, and resources the patch deletes no longer count as moved.
 - A patch whose resources land at other numbers in the target rebuilds its own code from its GML and applies code that occurs twice. Code an earlier patch added stays.
 - Texture page items and pages a patch adds get new slots instead of writing over others, ownership follows the target's asset order, and only page folders with a picture count as redrawn pages. A page that a later patch moves to a texture group file stays in the data file when an earlier patch's sprite uses it, and the later patch gets its own page.
-- A patch that changes only scripts applies to a data file without code, such as a YYC build. Before, it failed with "Value cannot be null".
+- Patches that change scripts, rooms, sounds or objects apply to a data file without code, such as a YYC build. Before, they failed with "Value cannot be null" or "Object reference not set to an instance of an object".
+- A patch whose texture page item list is shorter than the target's keeps the items that sprites, backgrounds and fonts of the target still use, such as those of an earlier patch. Before, the apply failed with "references missing TexturePageItem".
+- Room instances, tiles and particle systems that two patches add with the same id get a new id when the second patch is applied or the patches are merged, so no two share an id.
+- Tags of assets that share a name stay on the right asset after an earlier patch moved them to other numbers.
+- A patch that deletes an asset that stays because an earlier patch still uses it rebuilds its own code, so the code points at the right assets.
+- A function that a patch moves to another script ends up only under that script, also when the patch carries the code as assembly only or is merged with other patches.
 - New code whose name ends like a hashed folder name (two underscores and 12 hex digits) is kept by the apply. Before, it was removed as code the patch does not list.
 - Asset tags stay on their assets when an apply moves or deletes assets, and tags of new assets resolve after the import.
 - Sounds are placed by audio group name, and a failed audio group write makes the apply fail.
