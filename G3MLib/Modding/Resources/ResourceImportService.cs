@@ -149,7 +149,7 @@ public static partial class ResourceImportService
 	internal static void SetTargetCodeNames(HashSet<string>? names) => TargetCodeNamesContext.Value = names;
 
 	internal static HashSet<string>? TargetCodeNames => TargetCodeNamesContext.Value;
-	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
+	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, int Occurrence, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
 	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages, int InitialItems, int InitialPages);
@@ -2590,7 +2590,7 @@ public static partial class ResourceImportService
 				{
 					// During a patch apply the assets are not all imported yet, so the owner is resolved after every import
 					var storedId = assetTagElm.TryGetProperty("assetId", out var storedIdElm) && storedIdElm.TryGetInt32(out var id) ? id : -1;
-					pending.Add((assetType, assetName, storedId, list));
+					pending.Add((assetType, assetName, storedId, AssetTagOccurrence(assetTagElm), list));
 					continue;
 				}
 				if (!TryResolveAssetTagId(data, assetTagElm, out var assetId))
@@ -2641,6 +2641,10 @@ public static partial class ResourceImportService
 		assetId = 0;
 		var assetType = assetTagElm.TryGetProperty("assetType", out var typeElm) ? (typeElm.GetString() ?? "") : "";
 		var assetName = assetTagElm.TryGetProperty("assetName", out var nameElm) ? (nameElm.GetString() ?? "") : "";
+		if (TryEncodeAssetTagIdByOccurrence(data, assetType, assetName, AssetTagOccurrence(assetTagElm), out assetId))
+		{
+			return true;
+		}
 		// Of assets that share a name, the one at the stored id is the tagged one
 		if (assetName.Length > 0 && assetTagElm.TryGetProperty("assetId", out var storedIdElm) && storedIdElm.TryGetInt32(out var storedId) && GetAssetTagOwnerName(data, storedId) == assetName)
 		{
@@ -2678,6 +2682,29 @@ public static partial class ResourceImportService
 		var storedIndex = (type == ResourceType.Script) ? (index + 100000) : index;
 		assetId = ((int)type << 24) | (storedIndex & 0xFFFFFF);
 		return true;
+	}
+
+	// Patches made before 1.1.10 carry no occurrence
+	private static int AssetTagOccurrence(JsonElement assetTagElm) =>
+		assetTagElm.TryGetProperty("assetOccurrence", out var occurrenceElm) && occurrenceElm.TryGetInt32(out var occurrence) ? occurrence : -1;
+
+	private static bool TryEncodeAssetTagIdByOccurrence(GameMakerData data, string assetType, string assetName, int occurrence, out int assetId)
+	{
+		assetId = 0;
+		if (occurrence < 1 || assetName.Length == 0 || !Enum.TryParse<ResourceType>(assetType, ignoreCase: true, out var type) || GetAssetListByTagType(data, type) is not { } list)
+		{
+			return false;
+		}
+		var seen = 0;
+		for (var i = 0; i < list.Count; i++)
+		{
+			if (ResourceAssetUtil.GetAssetNameByTagType(data, type, i) == assetName && ++seen == occurrence)
+			{
+				assetId = EncodeAssetTagId(type, i);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static string? GetAssetTagOwnerName(GameMakerData data, int assetId)
@@ -2752,10 +2779,15 @@ public static partial class ResourceImportService
 				data.Tags.AssetTags[EncodeAssetTagId(type, index)] = tags;
 			}
 		}
-		// The patch's own tags: the asset at the stored id when it has the name (assets that share a name), else by name
-		foreach (var (assetType, assetName, storedId, tags) in pending)
+		// The patch's own tags: the asset of that name and occurrence; for an older patch the asset at the stored id
+		// when it has the name (assets that share a name), else by name
+		foreach (var (assetType, assetName, storedId, occurrence, tags) in pending)
 		{
-			if (storedId >= 0 && GetAssetTagOwnerName(data, storedId) == assetName)
+			if (TryEncodeAssetTagIdByOccurrence(data, assetType, assetName, occurrence, out var byOccurrence))
+			{
+				data.Tags.AssetTags[byOccurrence] = tags;
+			}
+			else if (storedId >= 0 && GetAssetTagOwnerName(data, storedId) == assetName)
 			{
 				data.Tags.AssetTags[storedId] = tags;
 			}

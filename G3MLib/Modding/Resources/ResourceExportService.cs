@@ -672,12 +672,22 @@ public static partial class ResourceExportService
 				var assetId = key;
 				var tags = value;
 				(string, int, string) decoded = DecodeAssetTagId(data, assetId);
+				// Which of the assets sharing this name, counted from 1, since an apply can move it to another index
+				var occurrence = 1;
+				for (var i = 0; i < decoded.Item2; i++)
+				{
+					if (ResourceAssetUtil.GetAssetNameByTagType(data, (ResourceType)(assetId >> 24), i) == decoded.Item3)
+					{
+						occurrence++;
+					}
+				}
 				assetTags.Add(new Dictionary<string, object>
 				{
 					["assetId"] = assetId,
 					["assetType"] = decoded.Item1,
 					["assetIndex"] = decoded.Item2,
 					["assetName"] = decoded.Item3,
+					["assetOccurrence"] = occurrence,
 					["tags"] = tags?.Select(t => t?.Content ?? "").ToArray() ?? []
 				});
 			}

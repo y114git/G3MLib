@@ -1574,6 +1574,61 @@ public class PatchServiceTests
     }
 
     [Fact]
+    public async Task ATagOfTheSecondOfTwoSameNamedSpritesStaysOnItAfterAnEarlierPatchAddedASpriteBeforeThem()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-duptagseq-").FullName;
+        try
+        {
+            const int spriteTagType = 1 << 24;
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_dup"), Width = 1, Height = 1 });
+                data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_dup"), Width = 2, Height = 2 });
+                data.Tags.AssetTags[spriteTagType | 0] = [data.Strings.MakeString("first")];
+                data.Tags.AssetTags[spriteTagType | 1] = [data.Strings.MakeString("second")];
+                Write(original, data);
+            }
+            var firstMod = Path.Combine(directory, "first.win");
+            using (var data = Read(original))
+            {
+                data.Sprites.Insert(0, new GameMakerSprite { Name = data.Strings.MakeString("spr_added"), Width = 3, Height = 3 });
+                var tags = data.Tags.AssetTags.ToList();
+                data.Tags.AssetTags.Clear();
+                foreach (var (id, list) in tags)
+                    data.Tags.AssetTags[id + 1] = list;
+                Write(firstMod, data);
+            }
+            var secondMod = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                data.Tags.AssetTags[spriteTagType | 1] = [data.Strings.MakeString("changed")];
+                Write(secondMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { firstMod, secondMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            var duplicates = result.Sprites.Where(s => s.Name.Content == "spr_dup").Select(result.Sprites.IndexOf).ToList();
+            Assert.Equal(["first", "changed"], duplicates.Select(index => Assert.Single(result.Tags.AssetTags[spriteTagType | index]).Content));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ApplyPatchKeepsAssetTagsOnTheirSpritesAfterSpriteInsertion()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
