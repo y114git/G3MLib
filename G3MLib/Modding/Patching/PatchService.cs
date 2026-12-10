@@ -386,7 +386,7 @@ public partial class PatchService
 			VariablesFunctionsContent = variablesFunctionsContent,
 			OriginalGmlForCodeRemap = needsCodeRemapPreparation ? CaptureOriginalCodeGmlForAssetRemap(data, resourceTypes) : [],
 			PatchCodeEntryNames = needsCodeRemapPreparation ? CapturePatchCodeEntryNames(pfs) : [],
-			CodeBeforeApply = new HashSet<GameMakerCode>(data.Code.OfType<GameMakerCode>(), ReferenceEqualityComparer.Instance),
+			CodeBeforeApply = new HashSet<GameMakerCode>(data.Code?.OfType<GameMakerCode>() ?? [], ReferenceEqualityComparer.Instance),
 			PatchGmlForCodeRemap = needsCodeRemapPreparation ? (new(pfs.GmlEntries, StringComparer.Ordinal), new(pfs.CodeEntryLogicalNames, StringComparer.Ordinal)) : ([], []),
 			UntouchedEmbeddedTextureSnapshot = needsTexturePreservation ? CaptureUntouchedEmbeddedTextures(data, pfs) : [],
 			StagedEmbeddedTexturesDir = needsTexturePreservation ? StageEmbeddedTexturesForAssetOrder(data, pfs) : null,

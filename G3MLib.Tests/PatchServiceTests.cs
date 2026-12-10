@@ -2126,6 +2126,46 @@ public class PatchServiceTests
         Assert.Equal(DataFileErrors.Truncated, Assert.Throws<IOException>(() => GameMakerIO.Read(stream)).Message);
     }
 
+    // A YYC build has no CODE, VARI or FUNC chunk.
+    [Fact]
+    public async Task APatchWithoutCodeAppliesToATargetWithoutACodeChunk()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.FORM.Chunks.Remove("CODE");
+                data.FORM.Chunks.Remove("VARI");
+                data.FORM.Chunks.Remove("FUNC");
+                Write(original, data);
+            }
+
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = Read(original))
+            {
+                Assert.Null(data.Code);
+                data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("scr_new") });
+                Write(modified, data);
+            }
+
+            var patch = Path.Combine(directory, "script.g3mpatch");
+            var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(created.Success, created.Error);
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+
+            using var applied = Read(output);
+            Assert.Equal("scr_new", Assert.Single(applied.Scripts).Name.Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void Write(string path, GameMakerData data)
     {
         using var stream = File.Create(path);
