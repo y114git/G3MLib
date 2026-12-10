@@ -5168,7 +5168,7 @@ public partial class PatchService
 	private static bool RecompileCodeForAssetOrderShifts(GameMakerData data, Dictionary<string, List<string>> originalAssetNames, (Dictionary<string, string> Gml, Dictionary<string, string>? LogicalNames) code, string variablesFunctionsContent, string? objectEventsContent, Dictionary<string, HashSet<string>>? pendingDeletions = null)
 	{
 		var currentNames = CaptureAssetNamesForCodeRemap(data);
-		// Assets the patch deletes are still in the data here and only shift what follows them until they go
+		// Assets the patch deletes that a later step removes are still in the data here and do not count as shifting what follows them
 		foreach (var (section, names) in currentNames)
 		{
 			if (pendingDeletions?.GetValueOrDefault(section) is { } deleted)
@@ -5208,25 +5208,12 @@ public partial class PatchService
 	}
 
 	// The manifest's deletions per asset order section, of assets still in the data
-	private static Dictionary<string, HashSet<string>> PendingDeletionsBySection(GameMakerData data, G3MPatchManifest? manifest)
-	{
-		var current = CaptureAssetNamesForCodeRemap(data);
-		var result = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-		foreach (var (section, resourceType) in s_assetOrderSectionTypes)
-		{
-			if (manifest?.Resources?.GetValueOrDefault(resourceType)?.Deleted is { Count: > 0 } deleted && current.TryGetValue(section, out var names))
-			{
-				result[section] = [.. deleted.Where(names.Contains)];
-			}
-		}
-		return result;
-	}
-
-	private static readonly (string Section, string ResourceType)[] s_assetOrderSectionTypes =
-	[
-		("sprites", "Sprites"), ("objects", "GameObjects"), ("sounds", "Sounds"), ("backgrounds", "Backgrounds"), ("paths", "Paths"), ("scripts", "Scripts"),
-		("fonts", "Fonts"), ("rooms", "Rooms"), ("timelines", "Timelines"), ("shaders", "Shaders"), ("audiogroups", "AudioGroups")
-	];
+	// Deletions ran during the import, so a deleted asset still in the data was kept because something uses it and keeps its
+	// index. Only deleted scripts whose code is gone still go, in PruneDeletedScriptOrphans after the rebuild.
+	private static Dictionary<string, HashSet<string>> PendingDeletionsBySection(GameMakerData data, G3MPatchManifest? manifest) =>
+		manifest?.Resources?.GetValueOrDefault("Scripts")?.Deleted is { Count: > 0 } deleted
+			? new(StringComparer.OrdinalIgnoreCase) { ["scripts"] = [.. deleted.Where(name => !string.IsNullOrWhiteSpace(name) && ScriptCodeResolver.Resolve(data, name, name) == null)] }
+			: [];
 
 	private static HashSet<string> GetShiftedAssetNames(Dictionary<string, List<string>> before, Dictionary<string, List<string>> after)
 	{

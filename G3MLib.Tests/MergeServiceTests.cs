@@ -2,6 +2,8 @@ using System.Globalization;
 using System.IO.Compression;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Compiler;
+using G3MLib.DataFile.Decompiler;
+using G3MLib.Analyzer.Decompiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
 using G3MLib.Modding.Caching;
@@ -1004,6 +1006,60 @@ public sealed class MergeServiceTests
             using var result = Read(second);
             Assert.Equal(3, result.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX);
             Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture!.SourceX);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // The earlier patch's object still uses the sprite the later patch deletes, so the sprite stays and the later patch's code is rebuilt.
+    [Fact]
+    public async Task SequentialApplyRebuildsCodeAfterASpriteItDeletesStaysForAnEarlierPatch()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqdel-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureData = new GameMakerEmbeddedTexture.TexData { Image = new GMImage(4, 4).ConvertToPng() }, TextureWidth = 4, TextureHeight = 4 });
+                AddSpriteWithFrame(data, "spr_old", 0);
+                AddSpriteWithFrame(data, "spr_after", 1);
+                ImportCode(data, "gml_Script_base", "return 1;");
+                Write(original, data);
+            }
+            var firstMod = Path.Combine(directory, "first.win");
+            using (var data = Read(original))
+            {
+                data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_new"), Sprite = data.Sprites.ByName("spr_old") });
+                Write(firstMod, data);
+            }
+            var secondMod = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                data.Sprites.Remove(data.Sprites.ByName("spr_old"));
+                ImportCode(data, "gml_Script_pick", "return spr_after;");
+                Write(secondMod, data);
+            }
+            var patches = new List<string>();
+            foreach (var modified in new[] { firstMod, secondMod })
+            {
+                var patch = Path.ChangeExtension(modified, ".g3mpatch");
+                Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
+                patches.Add(patch);
+            }
+
+            var first = Path.Combine(directory, "seq1.win");
+            var second = Path.Combine(directory, "seq2.win");
+            Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
+            var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+
+            using var result = Read(second);
+            Assert.NotNull(result.Sprites.ByName("spr_old"));
+            var source = new DecompileContext(new GlobalDecompileContext(result), result.Code.ByName("gml_Script_pick"), result.ToolInfo.DecompilerSettings).DecompileToString();
+            Assert.Contains("spr_after", source);
         }
         finally
         {
