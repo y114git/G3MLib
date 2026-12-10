@@ -146,12 +146,12 @@ public class GlobalDecompileContext : IGameContext
         // Prefix used for sub-functions
         const string subFunctionPrefix = "gml_Script_";
         var functionsByName = new Dictionary<string, GameMakerFunction>(StringComparer.Ordinal);
-        foreach (var function in data.Functions)
+        foreach (var function in data.Functions ?? [])
             if (function?.Name?.Content is string functionName)
                 functionsByName.TryAdd(functionName, function);
 
         // Add all functions that aren't sub-functions, if they aren't already there
-        foreach (var func in data.Functions)
+        foreach (var func in data.Functions ?? [])
         {
             if (func?.Name?.Content is string name && !name.StartsWith(subFunctionPrefix, StringComparison.Ordinal) &&
                 !globalFunctions.FunctionNameExists(name))

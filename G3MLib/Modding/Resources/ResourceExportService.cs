@@ -2954,7 +2954,7 @@ public static partial class ResourceExportService
 	{
 		var dir = EnsureDir(outputDir, "CodeEntries");
 		var entryDescriptors = CodeEntryArchiveIdentity.DescribeEntries(data, filterNames);
-		List<GameMakerCode> topLevel = [.. data.Code.Where(c => c.ParentEntry == null)];
+		List<GameMakerCode> topLevel = [.. (data.Code ?? []).Where(c => c.ParentEntry == null)];
 		if (filterNames != null)
 		{
 			topLevel = [.. topLevel.Where(c => c != null && c.Name?.Content != null && filterNames.Contains(c.Name.Content))];
@@ -3096,7 +3096,7 @@ public static partial class ResourceExportService
 			if (includeVariablesFunctions)
 			{
 				List<Dictionary<string, object>> varList = [];
-				foreach (var v in data.Variables)
+				foreach (var v in data.Variables ?? [])
 				{
 					varList.Add(new Dictionary<string, object>
 					{
@@ -3106,7 +3106,7 @@ public static partial class ResourceExportService
 					});
 				}
 				List<string> funcList = [];
-				foreach (var f in data.Functions)
+				foreach (var f in data.Functions ?? [])
 				{
 					funcList.Add(f.Name?.Content ?? "");
 				}

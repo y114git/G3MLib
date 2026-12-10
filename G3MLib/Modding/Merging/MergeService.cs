@@ -515,7 +515,7 @@ public static partial class MergeService
 		string[] sourcePatchPaths,
 		string tempRoot)
 	{
-		var missingChildren = data.Code
+		var missingChildren = (data.Code ?? [])
 			.Where(code => code?.ParentEntry != null && code.Offset == 0 && !string.IsNullOrEmpty(code.Name?.Content))
 			.ToList();
 		if (missingChildren.Count == 0)
@@ -3410,7 +3410,7 @@ public static partial class MergeService
 	{
 		if (cache.TryGetValue(codeName, out var cached)) return cached;
 
-		var code = data.Code.ByName(codeName);
+		var code = data.Code?.ByName(codeName);
 		if (code == null)
 		{
 			cache[codeName] = null;

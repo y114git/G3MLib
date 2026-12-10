@@ -3139,7 +3139,7 @@ public partial class PatchService
 			var codeName = codeIdElm.GetString();
 			if (!string.IsNullOrEmpty(codeName))
 			{
-				action.CodeId = data.Code.ByName(codeName);
+				action.CodeId = data.Code?.ByName(codeName);
 			}
 		}
 		if (actionElm.TryGetProperty("argumentCount", out var argumentCountElm))
@@ -3788,7 +3788,7 @@ public partial class PatchService
 
 	private static bool IsFunctionReferencedByCode(GameMakerData data, string functionName)
 	{
-		foreach (var item in data.Code)
+		foreach (var item in data.Code ?? [])
 		{
 			foreach (var listItem2 in EnumerateCodeTreeRecursive(item))
 			{
@@ -4336,7 +4336,7 @@ public partial class PatchService
 	{
 		var lookup = new Dictionary<string, GameMakerCode>(StringComparer.Ordinal);
 		var topLevelByName = new Dictionary<string, List<GameMakerCode>>(StringComparer.Ordinal);
-		foreach (var code in data.Code)
+		foreach (var code in data.Code ?? [])
 		{
 			var name = code?.Name?.Content;
 			if (code != null && code.ParentEntry == null && !string.IsNullOrEmpty(name))
@@ -4455,7 +4455,7 @@ public partial class PatchService
 
 	private static void ReorderCodeEntriesFromTargetMetadata(GameMakerData data, Dictionary<string, (string LogicalName, int Occurrence, string? ParentArchiveKey)> targetCodeEntriesByKey)
 	{
-		if (targetCodeEntriesByKey.Count == 0)
+		if (targetCodeEntriesByKey.Count == 0 || data.Code == null)
 		{
 			return;
 		}
@@ -4615,7 +4615,7 @@ public partial class PatchService
 				remainingByName[name] = remainingByName.GetValueOrDefault(name) + 1;
 			}
 		}
-		if (remainingByName.Count == 0)
+		if (remainingByName.Count == 0 || data.Code == null)
 		{
 			return;
 		}
@@ -5130,7 +5130,7 @@ public partial class PatchService
 		}
 		var result = new Dictionary<string, string>(StringComparer.Ordinal);
 		var ctx = new GlobalDecompileContext(data);
-		foreach (var code in data.Code)
+		foreach (var code in data.Code ?? [])
 		{
 			var codeName = code?.Name?.Content;
 			if (code != null && !string.IsNullOrWhiteSpace(codeName))
@@ -5339,6 +5339,10 @@ public partial class PatchService
 	private static void ImportCodeEntriesDirectCore(GameMakerData data, CodeImportSources sources, out bool gmlCompilationRan)
 	{
 		var (gmlEntries, asmEntries, asmEntryPaths, codeEntryLogicalNames, vfContentOverride, objectEventsContentOverride, isAssetShiftRecompileOnly, _) = sources;
+		if (data.Code == null)
+		{
+			throw new InvalidDataException("The target data file has no code, as in a YYC build, so the code of the patch cannot be imported");
+		}
 		// Code this import creates outside the target list (compiler leftovers) is always removed
 		var codeBeforeImport = new HashSet<GameMakerCode>(data.Code.OfType<GameMakerCode>(), ReferenceEqualityComparer.Instance);
 		gmlCompilationRan = false;
@@ -7451,7 +7455,7 @@ public partial class PatchService
 				}
 				else if (!string.IsNullOrEmpty(evt2.Item4))
 				{
-					var code = data.Code.ByName(evt2.Item4);
+					var code = data.Code?.ByName(evt2.Item4);
 					if (code != null)
 					{
 						targetEvent.Actions.Add(new GameMakerGameObject.EventAction

@@ -3726,7 +3726,7 @@ public static partial class ResourceImportService
 				var codeName = codeIdElm.GetString() ?? "";
 				if (!string.IsNullOrEmpty(codeName))
 				{
-					action.CodeId = data.Code.ByName(codeName);
+					action.CodeId = data.Code?.ByName(codeName);
 				}
 			}
 			else if (codeIdElm.ValueKind == JsonValueKind.Null)
@@ -5793,7 +5793,7 @@ public static partial class ResourceImportService
 		if (d.TryGetProperty("creationCodeId", out var ccElm) && ccElm.ValueKind == JsonValueKind.String)
 		{
 			var cn = ccElm.GetString() ?? "";
-			if (cn.Length > 0)
+			if (cn.Length > 0 && data.Code != null)
 			{
 				if (!lookup.Code.TryGetValue(cn, out var code))
 				{
@@ -6787,8 +6787,12 @@ public static partial class ResourceImportService
 		return created;
 	}
 
-	private static GameMakerCode EnsureCodeEntry(GameMakerData data, string codeName, RoomImportLookup lookup)
+	private static GameMakerCode? EnsureCodeEntry(GameMakerData data, string codeName, RoomImportLookup lookup)
 	{
+		if (data.Code == null)
+		{
+			return null;
+		}
 		if (!lookup.Code.TryGetValue(codeName, out var code))
 		{
 			code = new GameMakerCode

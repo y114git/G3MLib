@@ -18,7 +18,7 @@ internal static class CodeEntryArchiveIdentity
 	{
 		List<CodeArchiveEntryDescriptor> result = [];
 		var topLevelByNameCount = new Dictionary<string, int>(StringComparer.Ordinal);
-		foreach (var entry in data.Code)
+		foreach (var entry in data.Code ?? [])
 		{
 			if (entry != null && entry.Name?.Content != null && entry.ParentEntry == null && (topLevelFilterNames == null || topLevelFilterNames.Contains(entry.Name.Content)))
 			{

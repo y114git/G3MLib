@@ -2447,6 +2447,209 @@ public class PatchServiceTests
         }
     }
 
+    // A YYC build: no CODE, VARI or FUNC chunk
+    private static string WriteFileWithoutCode(string directory, string name, Action<GameMakerData>? change = null, string? from = null)
+    {
+        var path = Path.Combine(directory, name);
+        using var data = from == null ? GameMakerData.CreateNew2026LTS() : Read(from);
+        if (from == null)
+        {
+            foreach (var chunk in new[] { "CODE", "VARI", "FUNC" })
+                data.FORM.Chunks.Remove(chunk);
+            AddPage(data);
+            data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("scr_old") });
+            data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_old") });
+            AddEvent(data, data.GameObjects[0], "act_old");
+        }
+        change?.Invoke(data);
+        Write(path, data);
+        return path;
+    }
+
+    private static void AddEvent(GameMakerData data, GameMakerGameObject gameObject, string action)
+    {
+        var newEvent = new GameMakerGameObject.Event { EventSubtype = 0 };
+        newEvent.Actions.Add(new GameMakerGameObject.EventAction { ActionName = data.Strings.MakeString(action) });
+        gameObject.Events[(int)EventType.Create].Add(newEvent);
+    }
+
+    private static void ChangeEveryType(GameMakerData data)
+    {
+        foreach (var type in new[] { "Tilesets", "Fonts", "Paths", "Sounds", "Timelines", "Shaders", "AnimationCurves", "Sequences", "ParticleSystems", "Extensions", "AudioGroups", "FilterEffects" })
+        {
+            var resource = NewResource(data, type);
+            resource.Name = data.Strings.MakeString(type + "_new");
+            SetMark(data, resource, 2);
+            ListOf(data, type).Add(resource);
+        }
+        var moment = new GameMakerTimeline.GameMakerTimelineMoment { Step = 9, Event = [new GameMakerGameObject.EventAction { ActionName = data.Strings.MakeString("act_moment") }] };
+        data.Timelines[^1].Moments.Add(moment);
+        data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("spr_new"), Width = 4, Height = 4 });
+        data.Sprites[^1].Textures.Add(new GameMakerSprite.TextureEntry { Texture = data.TexturePageItems[0] });
+        data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("scr_new") });
+        data.Scripts.Remove(data.Scripts.ByName("scr_old"));
+        var gameObject = new GameMakerGameObject { Name = data.Strings.MakeString("obj_new"), Sprite = data.Sprites[^1] };
+        data.GameObjects.Insert(0, gameObject);
+        AddEvent(data, gameObject, "act_new");
+        AddEvent(data, data.GameObjects.ByName("obj_old"), "act_added");
+        data.Rooms[0].Width = 640;
+    }
+
+    private static void AssertEveryTypeChanged(GameMakerData data)
+    {
+        Assert.Null(data.Code);
+        Assert.Equal(640u, data.Rooms[0].Width);
+        Assert.Null(data.Scripts.ByName("scr_old"));
+        Assert.NotNull(data.Scripts.ByName("scr_new"));
+        Assert.Equal("spr_new", data.GameObjects.ByName("obj_new").Sprite.Name.Content);
+        Assert.Contains(data.GameObjects.ByName("obj_new").Events[(int)EventType.Create], e => e.Actions[0].ActionName?.Content == "act_new");
+        Assert.Contains(data.Timelines.ByName("Timelines_new").Moments, m => m.Step == 9);
+        foreach (var type in new[] { "Tilesets", "Fonts", "Paths", "Sounds", "Shaders", "AnimationCurves", "Sequences", "ParticleSystems", "Extensions", "AudioGroups", "FilterEffects" })
+            Assert.Contains(ListOf(data, type).OfType<GameMakerNamedResource>(), r => r.Name?.Content == type + "_new");
+    }
+
+    private static async Task<string> PatchWithoutCodeAsync(string original, string modified)
+    {
+        var patch = Path.ChangeExtension(modified, ".g3mpatch");
+        var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Success, created.Error);
+        return patch;
+    }
+
+    [Fact]
+    public async Task APatchOfEveryTypeIsCreatedAndAppliedWithoutACodeChunk()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = WriteFileWithoutCode(directory, "original.win");
+            var modified = WriteFileWithoutCode(directory, "modified.win", ChangeEveryType, original);
+            var patch = await PatchWithoutCodeAsync(original, modified);
+            using (var archive = ZipFile.OpenRead(patch))
+                Assert.NotNull(archive.GetEntry("FilterEffects/FilterEffects_new/FilterEffects_new.json"));
+
+            var output = Path.Combine(directory, "applied.win");
+            var result = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+            using var applied = Read(output);
+            AssertEveryTypeChanged(applied);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PatchesOfEveryTypeMergeWithoutACodeChunk(bool codeMerge, bool sequential)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = WriteFileWithoutCode(directory, "original.win");
+            List<string> patches =
+            [
+                await PatchWithoutCodeAsync(original, WriteFileWithoutCode(directory, "first.win", ChangeEveryType, original)),
+                await PatchWithoutCodeAsync(original, WriteFileWithoutCode(directory, "second.win", data =>
+                {
+                    data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_second") });
+                    AddEvent(data, data.GameObjects[^1], "act_second");
+                }, original))
+            ];
+            var output = Path.Combine(directory, "merged.win");
+            var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, OutputPath = Path.Combine(directory, "merged.g3mpatch"), UsePropertyMerge = !sequential, UseCodeMerge = codeMerge, UseSequentialMerge = sequential }, TestContext.Current.CancellationToken);
+            Assert.True(merged.Success, merged.Error);
+            using var data = Read(output);
+            AssertEveryTypeChanged(data);
+            Assert.NotNull(data.GameObjects.ByName("obj_second"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FilesWithoutACodeChunkAreCompared()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = WriteFileWithoutCode(directory, "original.win");
+            var modified = WriteFileWithoutCode(directory, "modified.win", ChangeEveryType, original);
+            foreach (var mode in Enum.GetValues<DiffReportMode>())
+            {
+                var report = Path.Combine(directory, mode + ".md");
+                var compared = await DiffService.CompareAsync(original, modified, report, mode, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(compared.Success, compared.Error);
+                Assert.Contains("obj_new", await File.ReadAllTextAsync(report, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EveryTypeIsExportedAndImportedWithoutACodeChunk()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = WriteFileWithoutCode(directory, "original.win");
+            var modified = WriteFileWithoutCode(directory, "modified.win", ChangeEveryType, original);
+            var exported = Path.Combine(directory, "export");
+            string[] types = ["Tilesets", "Fonts", "Paths", "Sounds", "Timelines", "Shaders", "AnimationCurves", "Sequences", "ParticleSystems", "Extensions", "AudioGroups", "FilterEffects", "Sprites", "Scripts", "GameObjects", "Rooms", "GeneralInfo", "CodeEntries"];
+            using (var data = Read(modified))
+            {
+                ResourceExportService.ExportTypes(data, exported, modified, types, TestContext.Current.CancellationToken);
+                ResourceExportService.ExportAssetOrder(data, Path.Combine(exported, "Helpers"));
+            }
+            using var target = Read(original);
+            foreach (var type in types.Where(type => Directory.Exists(Path.Combine(exported, type))))
+                Assert.True(ResourceImportService.Import(type, target, Path.Combine(exported, type), TestContext.Current.CancellationToken), type);
+            target.Scripts.Remove(target.Scripts.ByName("scr_old"));
+            AssertEveryTypeChanged(target);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ACodePatchOnATargetWithoutACodeChunkFailsWithTheReason()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-yyc-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "vm.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+                Write(original, data);
+            var modified = Path.Combine(directory, "vm_mod.win");
+            using (var data = Read(original))
+            {
+                var group = new CodeImportGroup(data);
+                group.QueueReplace("gml_GlobalScript_scr_a", "global.a = 1;");
+                group.Import();
+                Write(modified, data);
+            }
+            var patch = await PatchWithoutCodeAsync(original, modified);
+            var target = WriteFileWithoutCode(directory, "original.win");
+            var result = await PatchService.ApplyPatchAsync(target, patch, Path.Combine(directory, "out.win"), verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(result.Success);
+            Assert.Contains(result.Warnings.Append(result.Error), message => message?.Contains("no code", StringComparison.Ordinal) == true);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ARoomSoundAndObjectPatchAppliesToATargetWithoutACodeChunk()
     {
