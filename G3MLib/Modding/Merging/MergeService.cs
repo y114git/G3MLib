@@ -1236,9 +1236,9 @@ public static partial class MergeService
 			finalPfs.AddTextFile("Helpers/asset_order.txt", mergedAssetOrder);
 			LogService.Progress(67, 100);
 
-			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems, finalPfs);
+			var mergedVarFuncs = MergeVariablesFunctions(originalData, patchFileSystems);
 			if (mergedVarFuncs != null)
-				finalPfs.AddTextFile("Helpers/variables_functions.json", mergedVarFuncs);
+				finalPfs.AddTextFile("Helpers/variables_functions.json", TakeKeptDescriptors(mergedVarFuncs, patchFileSystems, finalPfs));
 			else if (MergePartialCodeMetadata(originalData, patchFileSystems, finalPfs) is { } partialCodeMetadata)
 				finalPfs.AddTextFile("Helpers/code_patch_metadata.json", partialCodeMetadata);
 			LogService.Progress(69, 100);
@@ -2546,7 +2546,7 @@ public static partial class MergeService
 		return (sections, counts);
 	}
 	// Variables/Functions Merge (union)
-	private static string? MergeVariablesFunctions(GameMakerData originalData, PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	private static string? MergeVariablesFunctions(GameMakerData originalData, PatchFileSystem[] patches)
 	{
 		// Variables and functions are index-sensitive for bytecode. Keep the
 		// original table as a stable prefix and append only genuinely new
@@ -2686,12 +2686,6 @@ public static partial class MergeService
 
 		if (!foundAny) return null;
 
-		var regrouped = RegroupByKeptPayloads([.. codeEntries.Values], entry => (string)entry["key"], DescriptorsOfKeptPayloads(patches, finalPfs),
-			descriptor => descriptor.ToDictionary(property => property.Key, property => property.Key == "occurrence" ? (object)property.Value!.GetValue<int>() : property.Value!.GetValue<string>()));
-		codeEntries = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-		foreach (var entry in regrouped)
-			codeEntries[(string)entry["key"]] = entry;
-
 		// Serialize
 		var varList = variables
 			.Select(v => new Dictionary<string, object> { ["n"] = v.name, ["t"] = v.instType, ["id"] = v.varId })
@@ -2754,9 +2748,23 @@ public static partial class MergeService
 		if (ordered.Count == 0)
 			return null;
 
-		var regrouped = RegroupByKeptPayloads([.. ordered.Select(entry => entry!.DeepClone())], entry => entry["key"]!.GetValue<string>(), DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
+		var regrouped = RegroupByKeptPayloads([.. ordered.OfType<JsonNode>().Select(entry => entry.DeepClone())], DescriptorKey, DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
 		return new JsonObject { ["codeEntries"] = new JsonArray([.. regrouped]), ["completeCodeEntries"] = false }.ToJsonString();
 	}
+
+	private static string TakeKeptDescriptors(string metadataJson, PatchFileSystem[] patches, PatchFileSystem finalPfs)
+	{
+		if (JsonNode.Parse(metadataJson) is not JsonObject root || root["codeEntries"] is not JsonArray entries)
+			return metadataJson;
+		List<JsonNode> list = [.. entries.OfType<JsonNode>().Select(entry => entry.DeepClone())];
+		var regrouped = RegroupByKeptPayloads(list, DescriptorKey, DescriptorsOfKeptPayloads(patches, finalPfs), descriptor => descriptor.DeepClone());
+		if (ReferenceEquals(regrouped, list))
+			return metadataJson;
+		root["codeEntries"] = new JsonArray([.. regrouped]);
+		return root.ToJsonString();
+	}
+
+	private static string DescriptorKey(JsonNode? descriptor) => descriptor?["key"]?.GetValue<string>() ?? "";
 
 	// A root's descriptors and those of its children come from the patch whose payload of that root the merge kept, so a
 	// function that patch moved to another script gets its new parent. Only roots whose descriptors differ are replaced.
@@ -2764,7 +2772,7 @@ public static partial class MergeService
 	{
 		static string RootOf(string key) => key.Split('/')[0];
 		var current = entries.GroupBy(entry => RootOf(keyOf(entry)), StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Select(keyOf).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
-		var replaced = keptDescriptors.Where(pair => !current.TryGetValue(pair.Key, out var keys) || !keys.SetEquals(pair.Value.Select(descriptor => descriptor["key"]!.GetValue<string>())))
+		var replaced = keptDescriptors.Where(pair => !current.TryGetValue(pair.Key, out var keys) || !keys.SetEquals(pair.Value.Select(DescriptorKey)))
 			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 		if (replaced.Count == 0)
 			return entries;
@@ -2798,7 +2806,7 @@ public static partial class MergeService
 				continue;
 			if (!descriptorsByPatch.TryGetValue(owner, out var descriptors))
 				descriptorsByPatch[owner] = descriptors = ReadCodeDescriptors(owner);
-			var group = descriptors.Where(descriptor => descriptor["key"]!.GetValue<string>() is var key && (key == root || key.StartsWith(root + "/", StringComparison.Ordinal))).ToList();
+			var group = descriptors.Where(descriptor => DescriptorKey(descriptor) is var key && (key == root || key.StartsWith(root + "/", StringComparison.Ordinal))).ToList();
 			if (group.Count > 0)
 				result[root] = group;
 		}
