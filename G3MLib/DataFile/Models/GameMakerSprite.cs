@@ -1028,6 +1028,11 @@ public class GameMakerSprite : GameMakerNamedResource, IProjectAsset, PrePaddedO
     {
         // Initialize mask list
         var maskCount = reader.ReadUInt32();
+        if (maskCount == 0)
+        {
+            CollisionMasks = [];
+            return;
+        }
         List<MaskEntry> newMasks = [];
 
         // Read in mask data
@@ -1072,6 +1077,10 @@ public class GameMakerSprite : GameMakerNamedResource, IProjectAsset, PrePaddedO
     {
         var (marginRight, marginLeft, marginBottom, marginTop) = margins;
         var maskCount = reader.ReadUInt32();
+        if (maskCount == 0)
+        {
+            return;
+        }
         if (reader.gameMakerData.IsVersionAtLeast(2024, 6))
         {
             (width, height) = CalculateBboxMaskDimensions(marginRight, marginLeft, marginBottom, marginTop);

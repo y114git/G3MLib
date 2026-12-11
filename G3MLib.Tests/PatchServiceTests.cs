@@ -1905,12 +1905,10 @@ public class PatchServiceTests
             {
                 var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseCodeMerge = codeMerge, UsePropertyMerge = codeMerge }, TestContext.Current.CancellationToken);
                 Assert.True(merged.Success, merged.Error);
-                // Both patches add to the list of scripts that run at the start, which only a property merge joins; without it the last patch's list wins
-                var lastListWins = originalLower == null && originalUpper == null && !codeMerge;
-                Assert.Equal(lastListWins ? 1 : 0, merged.TotalConflicts);
+                Assert.Equal(0, merged.TotalConflicts);
                 using var result = Read(output);
                 AssertCaseOnlyScripts(result, lower, upper);
-                Assert.Equal(lastListWins ? ["gml_GlobalScript_SCR_CASE"] : ["gml_GlobalScript_SCR_CASE", "gml_GlobalScript_scr_case"], result.GlobalInitScripts.Select(script => script.Code.Name.Content).Order(StringComparer.Ordinal));
+                Assert.Equal(["gml_GlobalScript_SCR_CASE", "gml_GlobalScript_scr_case"], result.GlobalInitScripts.Select(script => script.Code.Name.Content).Order(StringComparer.Ordinal));
             }
 
             var exported = Path.Combine(directory, "export");
@@ -2216,12 +2214,81 @@ public class PatchServiceTests
             var second = await Make("second", secondCarriesAll, (_, y) =>
             {
                 y.GMS2TileIds[0].ID = 1;
-                // The texture list of a patch that changes this replaces the whole list when patches apply one after another
-                y.Transparent = !sequential;
+                y.Transparent = true;
             });
             var third = await Make("third", secondCarriesAll, (x, _) => x.GMS2OutputBorderX = 5);
-            Assert.Equal((sequential ? "ts_x:32 ts_y:2i1" : "ts_x:32 ts_y:2it1", 0), await Merge(first, second));
-            Assert.Equal((reverse ? "ts_x:32 ts_y:21" : sequential ? "ts_x:50 ts_y:21" : "ts_x:52 ts_y:21", sequential ? 0 : 1), await Merge(first, third));
+            Assert.Equal(("ts_x:32 ts_y:2it1", 0), await Merge(first, second));
+            Assert.Equal((reverse ? "ts_x:32 ts_y:21" : "ts_x:52 ts_y:21", sequential ? 0 : 1), await Merge(first, third));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SequentialMergeKeepsAnEarlierPatchsTilesetPictureWhenALaterPatchAddsASprite()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqtile-").FullName;
+        try
+        {
+            var original = WriteTilesets(directory, "original.win", null, _ => { });
+            var first = await PatchAsync(original, WriteTilesets(directory, "first.win", original, data =>
+            {
+                var ts = data.Backgrounds.ByName("ts_x");
+                ts.GMS2OutputBorderX = 3;
+                ts.Texture.SourceX = 8;
+            }));
+            var secondWin = Path.Combine(directory, "second.win");
+            using (var data = Read(original))
+            {
+                var sprite = (GameMakerSprite)NewResource(data, "Sprites");
+                sprite.Name = data.Strings.MakeString("spr_extra");
+                sprite.Textures.Add(new GameMakerSprite.TextureEntry { Texture = data.TexturePageItems[0] });
+                data.Sprites.Add(sprite);
+                Write(secondWin, data);
+            }
+            var second = await PatchAsync(original, secondWin);
+            var output = Path.Combine(directory, "out.win");
+            var merged = await MergeService.MergePatchesAsync(original, [first, second], new MergeOptions { ApplyPath = output, UseSequentialMerge = true }, TestContext.Current.CancellationToken);
+            Assert.True(merged.Success, merged.Error);
+            using var result = Read(output);
+            Assert.Equal("ts_x:32 ts_y:21", TilesetMarks(result, directory));
+            Assert.NotNull(result.Sprites.ByName("spr_extra"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SpriteWithZeroCollisionMasksAndNegativeBoundingBoxReadsAndWrites()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-zeromask-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "zero_mask.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                var sprite = new GameMakerSprite
+                {
+                    Name = data.Strings.MakeString("spr_inverted_bbox"),
+                    Width = 16,
+                    Height = 16,
+                    MarginLeft = 10,
+                    MarginRight = 0,
+                    MarginTop = 10,
+                    MarginBottom = 0
+                };
+                sprite.CollisionMasks.Clear();
+                data.Sprites.Add(sprite);
+                Write(path, data);
+            }
+            using var loaded = Read(path);
+            var roundTripped = loaded.Sprites.ByName("spr_inverted_bbox");
+            Assert.NotNull(roundTripped);
+            Assert.Empty(roundTripped.CollisionMasks);
         }
         finally
         {
