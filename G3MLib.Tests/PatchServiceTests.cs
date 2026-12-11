@@ -1709,6 +1709,34 @@ public class PatchServiceTests
         }
     }
 
+    [Fact]
+    public void ASequenceFolderWithAPlaceImportsIntoTheSequenceAtThatPlace()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqplace-").FullName;
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            foreach (var mark in new[] { 1, 2, 3 })
+            {
+                var sequence = NewResource(data, "Sequences");
+                sequence.Name = data.Strings.MakeString("seq_a");
+                SetMark(data, sequence, mark);
+                data.Sequences.Add((GameMakerSequence)sequence);
+            }
+            ResourceExportService.ExportSequences(data, directory);
+            foreach (var sequence in data.Sequences)
+                sequence.Length = 9;
+            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0000"), recursive: true);
+            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0002"), recursive: true);
+            Assert.True(ResourceImportService.Import("Sequences", data, Path.Combine(directory, "Sequences"), TestContext.Current.CancellationToken));
+            Assert.Equal([9f, 2f, 9f], data.Sequences.Select(sequence => sequence.Length));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static IList ListOf(GameMakerData data, string type) => type switch
     {
         "Tilesets" or "Backgrounds" => (IList)data.Backgrounds,

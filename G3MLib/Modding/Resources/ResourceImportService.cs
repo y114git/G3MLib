@@ -1699,6 +1699,28 @@ public static partial class ResourceImportService
 			: list?.ByName(name);
 	}
 
+	private static string ReadSequenceName(string file)
+	{
+		using var doc = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+		return doc.RootElement.TryGetProperty("DataName", out var name) && name.GetString() is { } dataName ? dataName : Path.GetFileNameWithoutExtension(file);
+	}
+
+	// Sequences that share a name with an imported one but that no imported folder stands for
+	private static HashSet<GameMakerSequence> SequencesLeftAlone(GameMakerData data, List<string> files)
+	{
+		List<(string Name, string Folder)> imported = [.. files.Select(file => (ReadSequenceName(file), Path.GetFileNameWithoutExtension(file)))];
+		var names = imported.Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+		var left = new HashSet<GameMakerSequence>(data.Sequences.Where(sequence => sequence?.Name?.Content is { } name && names.Contains(name)), ReferenceEqualityComparer.Instance);
+		foreach (var (name, folder) in imported)
+		{
+			if (FindByFolder(data.Sequences, name, folder) is { } sequence)
+			{
+				left.Remove(sequence);
+			}
+		}
+		return left;
+	}
+
 	private static string SafeName(string name)
 	{
 		return ResourceExportService.SafeName(name);
@@ -3469,7 +3491,7 @@ public static partial class ResourceImportService
 			var context = ResourceAssetUtil.CreateProjectContext(data, Path.Combine(tempRoot, ".project_context"));
 			if (localFiles.Any(file => Path.GetFileName(file).Contains("__idx", StringComparison.Ordinal)))
 			{
-				context.TakenSequences = new HashSet<GameMakerSequence>(ReferenceEqualityComparer.Instance);
+				context.TakenSequences = SequencesLeftAlone(data, localFiles);
 			}
 			SerializableProjectAssetBridge.ImportMany(context, localFiles);
 			Log($"[ImportSequences] Done. Imported: {localFiles.Count}");
