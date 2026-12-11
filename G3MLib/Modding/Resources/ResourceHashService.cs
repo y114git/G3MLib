@@ -1581,6 +1581,19 @@ public static partial class ResourceHashService
 				w.WriteNumber("outputBorderX", current.GMS2OutputBorderX);
 				w.WriteNumber("outputBorderY", current.GMS2OutputBorderY);
 				w.WriteNumber("frameLength", current.GMS2FrameLength);
+				w.WriteBoolean("transparent", current.Transparent);
+				w.WriteBoolean("smooth", current.Smooth);
+				w.WriteBoolean("preload", current.Preload);
+				w.WriteNumber("unknownAlways2", current.GMS2UnknownAlways2);
+				w.WriteNumber("separationX", current.GMS2TileSeparationX);
+				w.WriteNumber("separationY", current.GMS2TileSeparationY);
+				w.WriteNumber("itemsPerTile", current.GMS2ItemsPerTileCount);
+				w.WriteStartArray("tileIds");
+				foreach (var id in current.GMS2TileIds ?? [])
+				{
+					w.WriteNumberValue(id.ID);
+				}
+				w.WriteEndArray();
 				var texture = current.Texture;
 				if (texture != null)
 				{

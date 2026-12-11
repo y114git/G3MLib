@@ -1653,6 +1653,62 @@ public class PatchServiceTests
         _ => int.Parse(((GameMakerFilterEffect)resource).Value.Content, CultureInfo.InvariantCulture)
     };
 
+    private static async Task<string> PatchAsync(string original, string modified)
+    {
+        var patch = Path.ChangeExtension(modified, ".g3mpatch");
+        var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(created.Success, created.Error);
+        return patch;
+    }
+
+    public static TheoryData<string> TilesetProperties => [nameof(GameMakerBackground.Transparent), nameof(GameMakerBackground.Smooth), nameof(GameMakerBackground.Preload), nameof(GameMakerBackground.GMS2TileSeparationX), nameof(GameMakerBackground.GMS2TileSeparationY), nameof(GameMakerBackground.GMS2ItemsPerTileCount), nameof(GameMakerBackground.GMS2TileIds), nameof(GameMakerBackground.GMS2FrameLength)];
+
+    [Theory]
+    [MemberData(nameof(TilesetProperties))]
+    public async Task APatchCarriesAnyChangedPropertyOfATileset(string property)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-tileset-").FullName;
+        try
+        {
+            static string Value(GameMakerBackground tileset, string property) => property == nameof(GameMakerBackground.GMS2TileIds)
+                ? string.Join(",", tileset.GMS2TileIds.Select(id => id.ID))
+                : Convert.ToString(typeof(GameMakerBackground).GetProperty(property).GetValue(tileset), CultureInfo.InvariantCulture);
+            var original = Path.Combine(directory, "original.win");
+            using (var data = GameMakerData.CreateNew2026LTS())
+            {
+                data.Backgrounds.Add(new GameMakerBackground { Name = data.Strings.MakeString("ts_a"), GMS2TileWidth = 8, GMS2TileHeight = 8, GMS2TileCount = 2, GMS2ItemsPerTileCount = 1, GMS2TileIds = [new GameMakerBackground.TileID(), new GameMakerBackground.TileID { ID = 1 }] });
+                Write(original, data);
+            }
+            var modified = Path.Combine(directory, "modified.win");
+            string expected;
+            using (var data = Read(original))
+            {
+                var tileset = data.Backgrounds.ByName("ts_a");
+                var info = typeof(GameMakerBackground).GetProperty(property);
+                if (property == nameof(GameMakerBackground.GMS2TileIds))
+                    tileset.GMS2TileIds[1].ID = 5;
+                else if (info.PropertyType == typeof(bool))
+                    info.SetValue(tileset, !(bool)info.GetValue(tileset));
+                else
+                    info.SetValue(tileset, Convert.ChangeType(2, info.PropertyType, CultureInfo.InvariantCulture));
+                if (property == nameof(GameMakerBackground.GMS2ItemsPerTileCount))
+                    tileset.GMS2TileIds = [.. Enumerable.Range(0, 4).Select(id => new GameMakerBackground.TileID { ID = (uint)id })];
+                expected = Value(tileset, property);
+                Write(modified, data);
+            }
+            var patch = await PatchAsync(original, modified);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var result = Read(output);
+            Assert.Equal(expected, Value(result.Backgrounds.ByName("ts_a"), property));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static IList ListOf(GameMakerData data, string type) => type switch
     {
         "Tilesets" or "Backgrounds" => (IList)data.Backgrounds,
