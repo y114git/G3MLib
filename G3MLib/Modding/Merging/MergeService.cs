@@ -1596,7 +1596,9 @@ public static partial class MergeService
 				report.AppendLine("| ---: | :---- | ------------: | :--------- |");
 			}
 
-			var unchangedTilesets = await FindUnchangedTilesetsAsync(currentData, normalizedPatchPaths).ConfigureAwait(false);
+			var originalGlobalInit = currentData.GlobalInitScripts?.Select(s => s?.Code?.Name?.Content ?? "").ToArray() ?? [];
+			var originalGameEnd = currentData.GameEndScripts?.Select(s => s?.Code?.Name?.Content ?? "").ToArray() ?? [];
+			var (unchangedTilesets, preservedTilesetNames) = await AnalyzeSequentialTilesetsAsync(currentData, normalizedPatchPaths).ConfigureAwait(false);
 			applyLoopSw.Start();
 			for (var i = 0; i < patchPaths.Count; i++)
 			{
@@ -1616,10 +1618,27 @@ public static partial class MergeService
 					continue;
 				}
 
+				Dictionary<string, byte[]>? fileOverrides = null;
+				if (i > 0 && manifest?.Resources?.ContainsKey("GlobalScripts") == true)
+				{
+					var patchPfs = PatchFileSystem.LoadFromZip(normalizedPatchPath, loadExactPayloads: false);
+					if (patchPfs.TryGetFile("GlobalScripts/global_scripts.json", out var incomingGlobalScripts)
+						&& TryMergeSequentialGlobalScripts(originalGlobalInit, originalGameEnd, currentData, incomingGlobalScripts) is { } mergedGlobalScripts)
+					{
+						fileOverrides = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+						{
+							["GlobalScripts/global_scripts.json"] = mergedGlobalScripts
+						};
+					}
+				}
+
 				var applySw = Stopwatch.StartNew();
 				PatchApplyResult applyResult;
 
 				var canUseExactDiskApply =
+					unchangedTilesets[i].Count == 0 &&
+					preservedTilesetNames[i].Count == 0 &&
+					fileOverrides == null &&
 					manifest?.Original?.Md5 != null &&
 					manifest?.Modified?.Md5 != null &&
 					currentKnownMd5 != null &&
@@ -1639,7 +1658,7 @@ public static partial class MergeService
 						currentData.Dispose();
 						using var reloadStream = OpenDataReadStream(currentDataPath);
 						currentData = await GameMakerIO.ReadAsync(reloadStream).ConfigureAwait(false);
-						currentKnownMd5 = manifest.Modified.Md5;
+						currentKnownMd5 = manifest?.Modified?.Md5;
 					}
 				}
 				else
@@ -1648,7 +1667,9 @@ public static partial class MergeService
 						currentData,
 						normalizedPatchPath,
 						currentDataPath,
-						unchangedTilesets[i]).ConfigureAwait(false);
+						unchangedTilesets[i],
+						preservedTilesetNames[i],
+						fileOverrides).ConfigureAwait(false);
 
 					if (applyResult.Success)
 						currentKnownMd5 = null;
@@ -1806,36 +1827,77 @@ public static partial class MergeService
 		}
 	}
 
-	// For each patch, the tileset files that equal the original game's and that an earlier patch changed
-	private static async Task<HashSet<string>[]> FindUnchangedTilesetsAsync(GameMakerData originalData, string[] patchPaths)
+	// For each patch, the tileset files that equal the original game's and that an earlier patch changed,
+	// plus the exact tileset resource names whose picture an earlier patch changed and this patch did not.
+	private static async Task<(HashSet<string>[] SkippedFiles, HashSet<string>[] PreservedBackgroundNames)> AnalyzeSequentialTilesetsAsync(GameMakerData originalData, string[] patchPaths)
 	{
-		HashSet<string>[] result = [.. patchPaths.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))];
+		HashSet<string>[] skipped = [.. patchPaths.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))];
+		HashSet<string>[] preserved = [.. patchPaths.Select(_ => new HashSet<string>(StringComparer.Ordinal))];
 		List<int> carriers = [];
 		for (var i = 0; i < patchPaths.Length; i++)
 		{
 			var manifest = await TryReadPatchManifestAsync(patchPaths[i]).ConfigureAwait(false);
-			if (manifest?.Resources?.ContainsKey("Tilesets") == true)
+			if (manifest?.Resources?.ContainsKey("Tilesets") == true || manifest?.Resources?.ContainsKey("Backgrounds") == true)
 				carriers.Add(i);
 		}
-		if (carriers.Count < 2)
-			return result;
+		if (carriers.Count == 0)
+			return (skipped, preserved);
 
 		var original = new OriginalTilesets(originalData);
-		HashSet<string> changed = new(StringComparer.OrdinalIgnoreCase);
-		foreach (var i in carriers)
+		HashSet<string> changedFiles = new(StringComparer.OrdinalIgnoreCase);
+		HashSet<string> changedPictureNames = new(StringComparer.Ordinal);
+		HashSet<int> carrierSet = [.. carriers];
+		for (var i = 0; i < patchPaths.Length; i++)
 		{
+			if (!carrierSet.Contains(i))
+			{
+				foreach (var name in changedPictureNames)
+					preserved[i].Add(name);
+				continue;
+			}
+
 			var patch = PatchFileSystem.LoadFromZip(patchPaths[i], loadExactPayloads: false);
-			foreach (var (path, content) in patch.GetAllFiles())
+			var files = patch.GetAllFiles();
+			Dictionary<string, string> tilesetNamesByStem = new(StringComparer.OrdinalIgnoreCase);
+			foreach (var (path, content) in files)
+			{
+				if (OriginalTilesets.IsTilesetPath(path) && path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+					&& ParseJsonObject(content) is { } obj && obj["name"]?.GetValue<string>() is { } n)
+				{
+					tilesetNamesByStem[Path.GetFileNameWithoutExtension(path)] = n;
+				}
+			}
+
+			HashSet<string> patchChangedPictures = new(StringComparer.Ordinal);
+			foreach (var (path, content) in files)
 			{
 				if (!OriginalTilesets.IsTilesetPath(path))
 					continue;
 				if (!original.Has(path, content))
-					changed.Add(path);
-				else if (changed.Contains(path))
-					result[i].Add(path);
+				{
+					changedFiles.Add(path);
+					if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+					{
+						var stem = Path.GetFileNameWithoutExtension(path);
+						var name = tilesetNamesByStem.GetValueOrDefault(stem) ?? ResourceExportService.StripIndex(stem);
+						patchChangedPictures.Add(name);
+					}
+				}
+				else if (changedFiles.Contains(path))
+				{
+					skipped[i].Add(path);
+				}
 			}
+
+			foreach (var name in changedPictureNames)
+			{
+				if (!patchChangedPictures.Contains(name))
+					preserved[i].Add(name);
+			}
+			foreach (var name in patchChangedPictures)
+				changedPictureNames.Add(name);
 		}
-		return result;
+		return (skipped, preserved);
 	}
 
 	// Asset Order Merge (union approach - preserves original indices)
@@ -3912,7 +3974,7 @@ public static partial class MergeService
 				tempDir => ResourceExportService.ExportSprites(originalData, tempDir, new HashSet<string>(StringComparer.Ordinal) { spriteName }),
 				tempDir => Path.Combine(tempDir, "Sprites", SafeFileName(spriteName), SafeFileName(spriteName) + ".json"));
 
-		if (propertyMerge && TryNameListMerge(filePath, originalData, existingBytes, incomingBytes) is { } nameLists)
+		if (TryNameListMerge(filePath, originalData, existingBytes, incomingBytes) is { } nameLists)
 			return nameLists;
 
 		if (filePath.Equals("Options/options.json", StringComparison.OrdinalIgnoreCase))
@@ -3936,8 +3998,7 @@ public static partial class MergeService
 				return null;
 
 			var merged = ThreeWayMergeJsonObjects(baseNode, existingNode, incomingNode);
-			if (propertyMerge)
-				MergeNameListField(baseNode, existingNode, incomingNode, merged, "roomOrder");
+			MergeNameListField(baseNode, existingNode, incomingNode, merged, "roomOrder");
 			return Encoding.UTF8.GetBytes(merged.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 		}
 		finally

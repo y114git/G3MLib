@@ -2341,7 +2341,8 @@ public partial class PatchService
 		Stopwatch totalSw,
 		Stopwatch patchLoadSw,
 		out bool noOp,
-		out bool usedMinimalApply)
+		out bool usedMinimalApply,
+		IReadOnlySet<string>? preservedBackgroundNames = null)
 	{
 		noOp = false;
 		usedMinimalApply = false;
@@ -2449,7 +2450,7 @@ public partial class PatchService
 				LogService.Progress(5, 100);
 			}
 			preparation = PreparePatchApply(data, pfs, resourceTypesToProcess, applyPlan, hasCodeEntries, scriptOrderOnly);
-			ResourceImportService.SetTextureSlots(data, pfs);
+			ResourceImportService.SetTextureSlots(data, pfs, preservedBackgroundNames);
 			ResourceImportService.SetTargetCodeNames(CompleteTargetCodeNames(preparation.VariablesFunctionsContent));
 			(var appliedCount, var failedCount) = ImportPatchResources(data, pfs, manifest, resourceTypesToProcess, preparation, hasCodeEntries, dataPath, outputPath, nonCodeImportSw, codeImportSw, phaseSw, preCodeReorderSw, postSpriteReorderSw, logDetailedCodeImport, progress);
 			finalizeSw.Start();
@@ -2841,7 +2842,13 @@ public partial class PatchService
 		}
 	}
 
-	internal static async Task<PatchApplyResult> ApplyPatchInMemoryAsync(GameMakerData data, string patchPath, string workingDataPath, IReadOnlyCollection<string>? skippedFiles = null)
+	internal static async Task<PatchApplyResult> ApplyPatchInMemoryAsync(
+		GameMakerData data,
+		string patchPath,
+		string workingDataPath,
+		IReadOnlyCollection<string>? skippedFiles = null,
+		IReadOnlySet<string>? preservedBackgroundNames = null,
+		IReadOnlyDictionary<string, byte[]>? fileOverrides = null)
 	{
 		if (!File.Exists(patchPath))
 		{
@@ -2857,10 +2864,21 @@ public partial class PatchService
 			var patchLoadSw = Stopwatch.StartNew();
 			LogService.Log("[PatchService] Loading .g3mpatch file into memory for in-memory apply...");
 			var pfs = await Task.Run(() => PatchFileSystem.LoadFromZip(patchPath, loadExactPayloads: false)).ConfigureAwait(false);
+			var modifiedPfs = false;
 			if (skippedFiles is { Count: > 0 })
 			{
 				foreach (var path in skippedFiles)
 					pfs.RemoveFile(path);
+				modifiedPfs = true;
+			}
+			if (fileOverrides is { Count: > 0 })
+			{
+				foreach (var (path, bytes) in fileOverrides)
+					pfs.AddFile(path, bytes);
+				modifiedPfs = true;
+			}
+			if (modifiedPfs)
+			{
 				pfs.RebuildDirectoryIndex();
 			}
 			patchLoadSw.Stop();
@@ -2877,7 +2895,8 @@ public partial class PatchService
 					totalSw: totalSw,
 					patchLoadSw: patchLoadSw,
 					out _,
-					out _);
+					out _,
+					preservedBackgroundNames);
 			}
 			finally
 			{

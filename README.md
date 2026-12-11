@@ -2,6 +2,10 @@
 
 G3MLib reads, writes, analyzes, decompiles, and modifies GameMaker data files.
 
+<p align="center">
+  <a href="https://g3m.gitbook.io/g3m-wiki/g3mlib/comparison">What is the difference between G3MLib and UndertaleModLib?</a>
+</p>
+
 The `G3MLib.Analyzer` namespaces provide GML compilation, decompilation, bytecode analysis, and game-specific macro resolution.
 
 The `G3MLib.DataFile` namespaces provide the data-file model, I/O, project serialization, and scripting APIs.

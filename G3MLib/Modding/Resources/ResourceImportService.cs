@@ -152,7 +152,7 @@ public static partial class ResourceImportService
 	private static readonly AsyncLocal<List<(string AssetType, string AssetName, int StoredId, int Occurrence, GameMakerSimpleListString Tags)>?> PendingAssetTagsContext = new();
 
 	/// <summary>Where a patch's texture page items and pages go in the data, by the patch's own index.</summary>
-	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages, int InitialItems, int InitialPages);
+	private sealed record TextureSlots(Dictionary<int, int> Items, Dictionary<int, int> Pages, int InitialItems, int InitialPages, IReadOnlySet<string>? PreservedBackgroundNames = null);
 
 	private static PatchFileSystem? _pfs { get => PatchFileSystemContext.Value; set => PatchFileSystemContext.Value = value; }
 	private static (int Start, int End)? _progressRange { get => ProgressRangeContext.Value; set => ProgressRangeContext.Value = value; }
@@ -786,6 +786,10 @@ public static partial class ResourceImportService
 						continue;
 					}
 					var key2 = bgKeyOf(bg);
+					if (bg.Name?.Content is { } bgName && TextureSlotsContext.Value?.PreservedBackgroundNames?.Contains(bgName) == true)
+					{
+						continue;
+					}
 					if (TryGetFrames(bgMap, key2, bg.Name?.Content, out var idx))
 					{
 						var ti = TexturePageItemSlot(idx.GetInt32());
@@ -1356,7 +1360,7 @@ public static partial class ResourceImportService
 	/// that a resource missing from the patch's target uses (one an earlier patch added) is not the patch's to
 	/// overwrite, so the patch's entry at that index, and every entry past the data's end, goes to a new slot.
 	/// </summary>
-	internal static void SetTextureSlots(GameMakerData? data, PatchFileSystem? pfs)
+	internal static void SetTextureSlots(GameMakerData? data, PatchFileSystem? pfs, IReadOnlySet<string>? preservedBackgroundNames = null)
 	{
 		TextureSlotsContext.Value = null;
 		PatchApplyContext.Value = pfs?.Manifest != null;
@@ -1366,52 +1370,18 @@ public static partial class ResourceImportService
 			return;
 		}
 		var targetNames = ReadAssetOrderSections(pfs.ReadAllLines(assetOrderPath));
-		var itemIndexes = new Dictionary<GameMakerTexturePageItem, int>(ReferenceEqualityComparer.Instance);
-		for (var i = 0; i < data.TexturePageItems.Count; i++)
-		{
-			if (data.TexturePageItems[i] is { } item)
-			{
-				itemIndexes.TryAdd(item, i);
-			}
-		}
-		var foreignItems = new HashSet<int>();
-		void Collect<T>(IList<T> resources, string section, string resourceType, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
-		{
-			// A patch without this section keeps every resource of the type, so none of them is foreign;
-			// a resource the patch deletes was in its original, so its items are the patch's too
-			var named = targetNames.GetValueOrDefault(section);
-			named?.UnionWith(pfs.Manifest?.Resources?.GetValueOrDefault(resourceType)?.Deleted ?? []);
-			foreach (var resource in resources)
-			{
-				var name = resource?.Name?.Content;
-				if (resource == null || name == null || named == null || named.Contains(name))
-				{
-					continue;
-				}
-				foreach (var item in items(resource))
-				{
-					if (item != null && itemIndexes.TryGetValue(item, out var index))
-					{
-						foreignItems.Add(index);
-					}
-				}
-			}
-		}
-		Collect(data.Sprites, "sprites", "Sprites", sprite => sprite.Textures?.Select(t => t?.Texture) ?? []);
-		Collect(data.Backgrounds, "backgrounds", "Backgrounds", background => [background.Texture]);
-		Collect(data.Fonts, "fonts", "Fonts", font => [font.Texture]);
-		if (foreignItems.Count == 0)
+		var itemIndexes = IndexByReference(data.TexturePageItems);
+		var foreignItems = CollectForeignTextureItems(data, pfs, targetNames, itemIndexes, preservedBackgroundNames);
+		if (foreignItems.Count == 0 && preservedBackgroundNames is not { Count: > 0 })
 		{
 			return;
 		}
-		var pageIndexes = new Dictionary<GameMakerEmbeddedTexture, int>(ReferenceEqualityComparer.Instance);
-		for (var i = 0; i < data.EmbeddedTextures.Count; i++)
+		if (foreignItems.Count == 0)
 		{
-			if (data.EmbeddedTextures[i] is { } page)
-			{
-				pageIndexes.TryAdd(page, i);
-			}
+			TextureSlotsContext.Value = new TextureSlots([], [], data.TexturePageItems.Count, data.EmbeddedTextures.Count, preservedBackgroundNames);
+			return;
 		}
+		var pageIndexes = IndexByReference(data.EmbeddedTextures);
 		int PageOf(int item) => data.TexturePageItems[item]?.TexturePage is { } page && pageIndexes.TryGetValue(page, out var index) ? index : -1;
 		var patchItems = ReadPatchTexturePageItemPages(pfs);
 		// Only a folder with a picture redraws its page; an external page's folder holds just its metadata,
@@ -1429,8 +1399,61 @@ public static partial class ResourceImportService
 			BuildSlots(patchItems.Count, data.TexturePageItems.Count, foreignItems),
 			BuildSlots(patchPageCount, data.EmbeddedTextures.Count, foreignPages),
 			data.TexturePageItems.Count,
-			data.EmbeddedTextures.Count);
+			data.EmbeddedTextures.Count,
+			preservedBackgroundNames);
 		Log($"[ImportAssetOrder] Texture slots: {foreignItems.Count} item(s) and {foreignPages.Count} page(s) belong to resources this patch does not know");
+	}
+
+	private static Dictionary<T, int> IndexByReference<T>(IList<T> items) where T : class
+	{
+		var indexes = new Dictionary<T, int>(ReferenceEqualityComparer.Instance);
+		for (var i = 0; i < items.Count; i++)
+		{
+			if (items[i] is { } item)
+				indexes.TryAdd(item, i);
+		}
+		return indexes;
+	}
+
+	private static HashSet<int> CollectForeignTextureItems(
+		GameMakerData data,
+		PatchFileSystem pfs,
+		Dictionary<string, HashSet<string>> targetNames,
+		Dictionary<GameMakerTexturePageItem, int> itemIndexes,
+		IReadOnlySet<string>? preservedBackgroundNames)
+	{
+		var foreignItems = new HashSet<int>();
+		void Collect<T>(IList<T> resources, string section, string resourceType, Func<T, IEnumerable<GameMakerTexturePageItem?>> items) where T : GameMakerNamedResource
+		{
+			var named = targetNames.GetValueOrDefault(section);
+			named?.UnionWith(pfs.Manifest?.Resources?.GetValueOrDefault(resourceType)?.Deleted ?? []);
+			foreach (var resource in resources)
+			{
+				var name = resource?.Name?.Content;
+				if (resource == null || name == null || named == null || named.Contains(name))
+					continue;
+				foreach (var item in items(resource))
+				{
+					if (item != null && itemIndexes.TryGetValue(item, out var index))
+						foreignItems.Add(index);
+				}
+			}
+		}
+		Collect(data.Sprites, "sprites", "Sprites", sprite => sprite.Textures?.Select(t => t?.Texture) ?? []);
+		Collect(data.Backgrounds, "backgrounds", "Backgrounds", background => [background.Texture]);
+		Collect(data.Fonts, "fonts", "Fonts", font => [font.Texture]);
+		if (preservedBackgroundNames is { Count: > 0 })
+		{
+			foreach (var background in data.Backgrounds)
+			{
+				if (background?.Name?.Content is { } bgName && preservedBackgroundNames.Contains(bgName)
+					&& background.Texture is { } tpi && itemIndexes.TryGetValue(tpi, out var index))
+				{
+					foreignItems.Add(index);
+				}
+			}
+		}
+		return foreignItems;
 	}
 
 	private static bool MovesPictureOutOfData(GameMakerData data, PatchFileSystem pfs, string jsonPath)

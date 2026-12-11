@@ -131,9 +131,10 @@ public class MergeNameListTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PatchesThatEachAppendGlobalScriptsKeepAllOfThem(bool propertyMerge)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PatchesThatEachAppendGlobalScriptsKeepAllOfThem(bool propertyMerge, bool sequential)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -163,14 +164,11 @@ public class MergeNameListTests
             }
 
             var outputPath = Path.Combine(directory, "merged.win");
-            Assert.True((await MergeService.MergePatchesAsync(originalPath, patches, new MergeOptions { ApplyPath = outputPath, UsePropertyMerge = propertyMerge }, TestContext.Current.CancellationToken)).Success);
+            Assert.True((await MergeService.MergePatchesAsync(originalPath, patches, new MergeOptions { ApplyPath = outputPath, UsePropertyMerge = propertyMerge, UseSequentialMerge = sequential }, TestContext.Current.CancellationToken)).Success);
 
             using var output = Read(outputPath);
-            string[] expected = propertyMerge
-                ? ["gml_GlobalScript_base_a", "gml_GlobalScript_base_b", "gml_GlobalScript_one_catalog", "gml_GlobalScript_one_main",
-                   "gml_GlobalScript_two_catalog", "gml_GlobalScript_two_main", "gml_GlobalScript_three_catalog", "gml_GlobalScript_three_main"]
-                // Without property merge the file of the last patch wins as a whole.
-                : ["gml_GlobalScript_base_a", "gml_GlobalScript_base_b", "gml_GlobalScript_three_catalog", "gml_GlobalScript_three_main"];
+            string[] expected = ["gml_GlobalScript_base_a", "gml_GlobalScript_base_b", "gml_GlobalScript_one_catalog", "gml_GlobalScript_one_main",
+                   "gml_GlobalScript_two_catalog", "gml_GlobalScript_two_main", "gml_GlobalScript_three_catalog", "gml_GlobalScript_three_main"];
             Assert.Equal(expected, output.GlobalInitScripts.Select(s => s.Code.Name.Content).ToArray());
         }
         finally

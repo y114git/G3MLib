@@ -31,7 +31,10 @@
 - A patch that deletes an asset that stays because an earlier patch still uses it rebuilds its own code, so the code points at the right assets.
 - A function that a patch moves to another script ends up only under that script, also when the patch carries the code as assembly only or is merged with other patches, including ones that change the same script. When two patches change a script they carry as assembly only, the last patch wins and the merge reports the conflict.
 - Resources of one type that share a name are exported to their own folders and read back to the right one. Before, they wrote over each other, and a patch missed a change in the first of them.
-- Resources, scripts and code whose names differ only in case (`foo` and `Foo`) stay apart in exports, patches and merges. Before, they shared a folder, so one wrote over the other.
+- Resources, scripts and code whose names differ only in case (`foo` and `Foo`) stay apart in exports, patches and merges.
+- Tileset settings and pictures of every patch are kept when patches merge, including in sequential merges.
+- Global init and game end script lists and room orders merge cleanly by name even without `--properties`, including in sequential merges.
+- Sprites in GameMaker 2024.6+ data files with zero collision masks and an inverted bounding box load instead of throwing on a negative mask size.. Before, they shared a folder, so one wrote over the other.
 - A patch notices a change of any tileset setting, such as transparency, smoothing, tile separation or tile ids. Before, a patch that changed only these left the tileset out.
 - A patch carries only the tilesets it changed, and a merge keeps the tilesets that each patch changed. Before, a patch that changed one carried all of them, and the last patch of a merge won over the rest.
 - New code whose name ends like a hashed folder name (two underscores and 12 hex digits) is kept by the apply. Before, it was removed as code the patch does not list.

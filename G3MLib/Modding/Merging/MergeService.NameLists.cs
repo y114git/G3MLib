@@ -156,5 +156,37 @@ public static partial class MergeService
 		return true;
 	}
 
+	/// <summary>Merges sequential incoming <c>GlobalScripts/global_scripts.json</c> against the original and current lists.</summary>
+	internal static byte[]? TryMergeSequentialGlobalScripts(string[] originalGlobalInit, string[] originalGameEnd, GameMakerData currentData, byte[] incomingBytes)
+	{
+		var currentGlobalInit = Names(currentData.GlobalInitScripts, s => s?.Code?.Name?.Content);
+		var currentGameEnd = Names(currentData.GameEndScripts, s => s?.Code?.Name?.Content);
+		if (currentGlobalInit.SequenceEqual(originalGlobalInit, StringComparer.Ordinal)
+			&& currentGameEnd.SequenceEqual(originalGameEnd, StringComparer.Ordinal))
+		{
+			return null;
+		}
+
+		var currentJson = Serialize(new JsonObject
+		{
+			["globalInitScripts"] = new JsonArray([.. currentGlobalInit.Select(n => (JsonNode?)JsonValue.Create(n))]),
+			["gameEndScripts"] = new JsonArray([.. currentGameEnd.Select(n => (JsonNode?)JsonValue.Create(n))])
+		});
+
+		try
+		{
+			return MergeNameListFields(currentJson, incomingBytes, new()
+			{
+				["globalInitScripts"] = originalGlobalInit,
+				["gameEndScripts"] = originalGameEnd
+			});
+		}
+		catch (JsonException ex)
+		{
+			LogService.Warning($"[MergeService] GlobalScripts/global_scripts.json is not valid JSON, so its sequential list is not merged by name: {ex.Message}");
+			return null;
+		}
+	}
+
 	private static byte[] Serialize(JsonNode node) => Encoding.UTF8.GetBytes(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 }
