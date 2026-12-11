@@ -191,7 +191,7 @@ public sealed class PatchFileSystem
 		HashSet<string>? asmBackedCodeKeys = null;
 		if (skipAsmBackedGml)
 		{
-			asmBackedCodeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			asmBackedCodeKeys = [];
 			foreach (var entry in archive.Entries)
 			{
 				if (!string.IsNullOrEmpty(entry.Name) && TryGetCodeEntryInfo(Norm(entry.FullName), entry.Name, out var codeKey, out var extension) && extension.Equals(".asm", StringComparison.OrdinalIgnoreCase))
@@ -526,6 +526,39 @@ public sealed class PatchFileSystem
 	public void AddTextFile(string path, string content)
 	{
 		AddFile(path, Encoding.UTF8.GetBytes(content));
+	}
+
+	/// <summary>Renames the folder of one resource, or its loose files, and the files in it that have the name of the folder.</summary>
+	internal void RenameResourceFolder(string resourceType, string oldName, string newName)
+	{
+		string Renamed(string fileName) => Path.GetFileNameWithoutExtension(fileName) == oldName ? newName + Path.GetExtension(fileName) : fileName;
+		var folder = $"{resourceType}/{oldName}/";
+		foreach (var path in _files.Keys.ToList())
+		{
+			string target;
+			if (path.StartsWith(folder, StringComparison.Ordinal))
+			{
+				target = $"{resourceType}/{newName}/{Renamed(path[folder.Length..])}";
+			}
+			else if (path.StartsWith(resourceType + "/", StringComparison.Ordinal) && path.IndexOf('/', resourceType.Length + 1) < 0)
+			{
+				target = $"{resourceType}/{Renamed(path[(resourceType.Length + 1)..])}";
+			}
+			else
+			{
+				continue;
+			}
+			if (target != path && _files.Remove(path, out var data))
+			{
+				_files[target] = data;
+			}
+		}
+		foreach (var change in Manifest?.Resources?.GetValueOrDefault(resourceType) is { } changes ? (changes.Changed ?? []).Concat(changes.New ?? []).Where(change => change.Name == oldName) : [])
+		{
+			change.Name = newName;
+			change.Files = change.Files?.ToDictionary(file => Renamed(file.Key), file => file.Value.StartsWith(folder, StringComparison.Ordinal) ? $"{resourceType}/{newName}/{Renamed(file.Value[folder.Length..])}" : file.Value, StringComparer.OrdinalIgnoreCase);
+		}
+		RebuildDirectoryIndex();
 	}
 
 	public bool RemoveFile(string path)

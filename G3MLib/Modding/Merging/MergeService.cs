@@ -724,7 +724,7 @@ public static partial class MergeService
 			foreach (var resourceName in (changes.Changed ?? []).Select(c => c.Name)
 				.Concat((changes.New ?? []).Select(c => c.Name))
 				.Where(n => !string.IsNullOrWhiteSpace(n))
-				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.Distinct(StringComparer.Ordinal)
 				.Cast<string>()
 				.ToList())
 			{
@@ -749,9 +749,9 @@ public static partial class MergeService
 			return true;
 
 		var remainder = path[prefix.Length..];
-		return remainder.StartsWith(resourceName + "/", StringComparison.OrdinalIgnoreCase) ||
-			   remainder.Equals(resourceName, StringComparison.OrdinalIgnoreCase) ||
-			   remainder.StartsWith(resourceName + ".", StringComparison.OrdinalIgnoreCase);
+		return remainder.StartsWith(resourceName + "/", StringComparison.Ordinal) ||
+			   remainder.Equals(resourceName, StringComparison.Ordinal) ||
+			   remainder.StartsWith(resourceName + ".", StringComparison.Ordinal);
 	}
 
 	private static void RemoveResourceFromPatch(PatchFileSystem patch, string resourceType, string resourceName)
@@ -936,6 +936,7 @@ public static partial class MergeService
 					$"{patchFileSystems[i].FileCount} files + {patchFileSystems[i].GmlEntries.Count} GML + {patchFileSystems[i].AsmEntries.Count} ASM");
 			}
 
+			SeparateCaseOnlyFolders(patchFileSystems);
 			var resourceTouchCounts = BuildResourceTouchCounts(patchFileSystems);
 
 			LogService.Log($"[Bench] All patches normalized (parallel): {stepSw.Elapsed.TotalSeconds:F2}s");
@@ -953,7 +954,7 @@ public static partial class MergeService
 			var finalPfs = new PatchFileSystem();
 			// Track which patch last wrote each file/code entry (for report)
 			var fileOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-			var codeOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			var codeOwner = new Dictionary<string, string>(StringComparer.Ordinal);
 			// Every patch whose code a kept payload holds: one, or several after a code merge
 			var codeOwners = new Dictionary<string, List<PatchFileSystem>>(StringComparer.Ordinal);
 
@@ -1990,7 +1991,7 @@ public static partial class MergeService
 
 		if (remapped > 0)
 		{
-			RestoreAffectedEmbeddedAudioEntries(finalPfs, sourcePayloads, affected, remaps);
+			RestoreAffectedEmbeddedAudioEntries(finalPfs, sourcePayloads, affected, remaps, pathsBySoundName);
 			LogService.Log($"[MergeService] Remapped {remapped} embedded sound audioID collision(s)");
 		}
 		// The merge loop keeps the first patch's bytes of a new slot; the sound that owns the slot may come from a later patch
@@ -2006,7 +2007,8 @@ public static partial class MergeService
 		PatchFileSystem finalPfs,
 		Dictionary<string, MergedSoundPayload> sourcePayloads,
 		HashSet<string> affectedSoundNames,
-		Dictionary<string, (int OldAudioId, int NewAudioId)> remaps)
+		Dictionary<string, (int OldAudioId, int NewAudioId)> remaps,
+		Dictionary<string, string> pathsBySoundName)
 	{
 		foreach (var soundName in affectedSoundNames)
 		{
@@ -2021,11 +2023,11 @@ public static partial class MergeService
 			// The source payload still names the patch's own slot; a remapped sound owns its new slot now.
 			var audioId = remaps.TryGetValue(soundName, out var remap) ? remap.NewAudioId : payload.AudioId;
 			WriteEmbeddedAudioEntry(finalPfs, audioId, payload.AudioBytes);
-			WriteSoundAudioPayload(finalPfs, soundName, payload);
+			WriteSoundAudioPayload(finalPfs, pathsBySoundName.GetValueOrDefault(soundName) ?? $"Sounds/{soundName}/{soundName}.json", payload);
 		}
 	}
 
-	private static void WriteSoundAudioPayload(PatchFileSystem pfs, string soundName, MergedSoundPayload payload)
+	private static void WriteSoundAudioPayload(PatchFileSystem pfs, string jsonPath, MergedSoundPayload payload)
 	{
 		if (payload.AudioBytes == null)
 			return;
@@ -2034,7 +2036,7 @@ public static partial class MergeService
 		if (!extension.StartsWith('.'))
 			extension = "." + extension;
 
-		pfs.AddFile($"Sounds/{soundName}/{soundName}{extension}", payload.AudioBytes);
+		pfs.AddFile(jsonPath[..^".json".Length] + extension, payload.AudioBytes);
 	}
 
 	private static void WriteEmbeddedAudioEntry(PatchFileSystem pfs, int audioId, byte[] bytes)
@@ -2571,16 +2573,16 @@ public static partial class MergeService
 		var variables = new List<(string name, int instType, int varId)>();
 		var variableKeys = new HashSet<(string name, int instType)>();
 		var functions = new List<string>();
-		var functionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		var codeEntries = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+		var functionKeys = new HashSet<string>(StringComparer.Ordinal);
+		var codeEntries = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
 		Dictionary<string, object>? varCounts = null;
-		var codeMetadata = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+		var codeMetadata = new Dictionary<string, int[]>(StringComparer.Ordinal);
 		// Only a patch with full metadata asks for a full table: seeding alone would turn partial
 		// code metadata into a full rewrite, which apply handles differently from each input patch.
 		SeedVariablesFunctionsFromOriginal(originalData, variables, functions, codeEntries);
 		var foundAny = false;
 		variableKeys = [.. variables.Select(v => (v.name, v.instType))];
-		functionKeys = functions.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		functionKeys = functions.ToHashSet(StringComparer.Ordinal);
 
 		foreach (var pfs in patches)
 		{
@@ -2929,7 +2931,7 @@ public static partial class MergeService
 	{
 		// Union events per object; later patch wins on conflict.
 		// Collision events (type=4) keyed by object name (cn), others by type+subtype.
-		var merged = new Dictionary<string, List<Dictionary<string, object>>>(StringComparer.OrdinalIgnoreCase);
+		var merged = new Dictionary<string, List<Dictionary<string, object>>>(StringComparer.Ordinal);
 		var foundAny = false;
 
 		foreach (var pfs in patches)
@@ -3133,9 +3135,9 @@ public static partial class MergeService
 		}
 
 		// sprite_frame_map.json: union of entries, adjusting TPI indices for each patch
-		var mergedSprites = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
-		var mergedBgs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		var mergedFonts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		var mergedSprites = new Dictionary<string, int[]>(StringComparer.Ordinal);
+		var mergedBgs = new Dictionary<string, int>(StringComparer.Ordinal);
+		var mergedFonts = new Dictionary<string, int>(StringComparer.Ordinal);
 
 		foreach (var pi in Enumerable.Range(0, patches.Length))
 		{
@@ -3181,7 +3183,7 @@ public static partial class MergeService
 				{
 					if (!PatchHasResourcePayload(patches[pi], "Fonts", font.Name))
 						continue;
-					if (!patches[pi].FileExists($"Fonts/{font.Name}/texture.png"))
+					if (!patches[pi].FileExists($"Fonts/{font.Name}/texture.png") && !patches[pi].FileExists($"Fonts/{ResourceExportService.HashedName(font.Name)}/texture.png"))
 						continue;
 
 					var idx = font.Value.GetInt32();
@@ -3277,12 +3279,69 @@ public static partial class MergeService
 		return left.AsSpan().SequenceEqual(right);
 	}
 
+	// Two patches can hold resources whose names differ only in case, such as 'spr' and 'SPR', each in a plain folder. Patch
+	// paths ignore case, so the later one moves to its hashed folder; one that any patch has there already moves in all of them.
+	private static void SeparateCaseOnlyFolders(PatchFileSystem[] patches)
+	{
+		if (patches.Length < 2)
+			return;
+
+		var all = new HashSet<(string Type, string Folder)>();
+		List<(string Type, string Folder)> ordered = [];
+		foreach (var pfs in patches)
+		{
+			(string Type, string Folder) last = default;
+			foreach (var path in pfs.GetAllFilePaths())
+			{
+				var slash = path.IndexOf('/', StringComparison.Ordinal);
+				if (slash < 0 || path.StartsWith("Helpers/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("AssetOrder/", StringComparison.OrdinalIgnoreCase))
+					continue;
+				var end = path.IndexOf('/', slash + 1);
+				var folder = end < 0 ? Path.GetFileNameWithoutExtension(path.AsSpan(slash + 1)) : path.AsSpan(slash + 1, end - slash - 1);
+				if (folder.SequenceEqual(last.Folder) && path.AsSpan(0, slash).SequenceEqual(last.Type))
+					continue;
+				last = (path[..slash], folder.ToString());
+				if (!all.Add(last))
+					continue;
+				ordered.Add(last);
+			}
+		}
+
+		var plain = new Dictionary<(string Type, string Folder), string>();
+		foreach (var entry in ordered)
+		{
+			var baseName = ResourceExportService.StripIndex(entry.Folder);
+			var hashedFolder = ResourceExportService.HashedName(baseName) + entry.Folder[baseName.Length..];
+			if ((hashedFolder == entry.Folder || !all.Contains((entry.Type, hashedFolder))) && plain.TryAdd((entry.Type, entry.Folder.ToLowerInvariant()), entry.Folder))
+				continue;
+			LogService.Log($"[MergeService] Moving {entry.Type}/{entry.Folder} to {hashedFolder}, its name differs only in case from another resource's");
+			foreach (var pfs in patches)
+				pfs.RenameResourceFolder(entry.Type, entry.Folder, hashedFolder);
+		}
+	}
+
 	internal static bool PatchHasResourcePayload(PatchFileSystem pfs, string resourceRoot, string resourceName)
 	{
-		var prefix = $"{resourceRoot}/{ResourceExportService.SafeName(resourceName)}/";
-		var legacyPrefix = $"{resourceRoot}/{ResourceExportService.LegacySafeName(resourceName)}/";
-		return pfs.GetAllFilePaths().Any(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) ||
-			path.StartsWith(prefix[..^1] + "__idx", StringComparison.OrdinalIgnoreCase));
+		var prefix = resourceRoot + "/";
+		string[] names = [ResourceExportService.SafeName(resourceName), ResourceExportService.LegacySafeName(resourceName), ResourceExportService.HashedName(resourceName)];
+		return pfs.GetAllFilePaths().Any(path =>
+		{
+			if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+				return false;
+			var slash = path.IndexOf('/', prefix.Length);
+			if (slash < 0)
+				return false;
+			var folder = path.AsSpan(prefix.Length, slash - prefix.Length);
+			foreach (var name in names)
+			{
+				if (folder.StartsWith(name, StringComparison.Ordinal) && (folder.Length == name.Length ||
+					folder[name.Length..].StartsWith("__idx", StringComparison.Ordinal) && folder.Length > name.Length + 5 && !folder[(name.Length + 5)..].ContainsAnyExceptInRange('0', '9')))
+				{
+					return true;
+				}
+			}
+			return false;
+		});
 	}
 
 	private static bool PatchHasAnyResourcePayload(PatchFileSystem pfs, string resourceName, params string[] resourceRoots)
@@ -4218,7 +4277,7 @@ public static partial class MergeService
 				var existingNames = new HashSet<string>(
 					(merged.Changed ?? []).Select(c => c.Name ?? "")
 					.Concat((merged.New ?? []).Select(n => n.Name ?? "")),
-					StringComparer.OrdinalIgnoreCase);
+					StringComparer.Ordinal);
 
 				var mergedChanged = merged.Changed;
 				var mergedNew = merged.New;
@@ -4231,7 +4290,7 @@ public static partial class MergeService
 					if (!string.IsNullOrEmpty(n.Name) && existingNames.Add(n.Name))
 						mergedNew.Add(n);
 
-				var deletedNames = new HashSet<string>(merged.Deleted ?? [], StringComparer.OrdinalIgnoreCase);
+				var deletedNames = new HashSet<string>(merged.Deleted ?? [], StringComparer.Ordinal);
 				foreach (var deleted in changes.Deleted ?? [])
 				{
 					if (!string.IsNullOrWhiteSpace(deleted) && deletedNames.Add(deleted))

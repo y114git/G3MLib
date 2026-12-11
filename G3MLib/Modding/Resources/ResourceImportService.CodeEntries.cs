@@ -35,7 +35,11 @@ public static partial class ResourceImportService
 		foreach (var dir in GetDirs(inputDir))
 		{
 			var key = Path.GetFileName(Path.TrimEndingDirectorySeparator(dir));
-			var name = byKey.TryGetValue(key, out var descriptor) ? descriptor.LogicalName : key;
+			// The folder of an entry whose name differs only in case from another's holds a hash of the name
+			var occurrence = key.LastIndexOf("__occ", StringComparison.Ordinal);
+			var stem = occurrence > 0 ? key[..occurrence] : key;
+			var entryKey = ResourceExportService.NameOfHashedFolder(stem) is { } original && !byKey.ContainsKey(key) ? original + key[stem.Length..] : key;
+			var name = byKey.TryGetValue(entryKey, out var descriptor) ? descriptor.LogicalName : entryKey;
 			if (_only is null || MatchesOnlyName(key) || MatchesOnlyName(name))
 			{
 				matched.Add((dir, key, name, descriptor));

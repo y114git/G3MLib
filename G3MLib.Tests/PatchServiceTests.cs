@@ -5,6 +5,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using G3MLib.Analyzer;
+using G3MLib.Analyzer.Decompiler;
+using G3MLib.DataFile.Decompiler;
 using G3MLib.Modding.Hashing;
 using G3MLib.Modding.Resources;
 using G3MLib.DataFile;
@@ -1606,6 +1608,9 @@ public class PatchServiceTests
             "ParticleSystems" => new GameMakerParticleSystem(),
             "Extensions" => new GameMakerExtension { FolderName = text, ClassName = text },
             "AudioGroups" => new GameMakerAudioGroup { Path = text },
+            "Sprites" => new GameMakerSprite { Height = 1 },
+            "GameObjects" => new GameMakerGameObject(),
+            "ParticleSystemEmitters" => new GameMakerParticleSystemEmitter(),
             _ => new GameMakerFilterEffect { Value = text }
         };
     }
@@ -1631,6 +1636,9 @@ public class PatchServiceTests
             case GameMakerParticleSystem system: system.OriginX = mark; break;
             case GameMakerExtension extension: extension.ClassName = text; break;
             case GameMakerAudioGroup group: group.Path = text; break;
+            case GameMakerSprite sprite: sprite.Width = (uint)mark; break;
+            case GameMakerGameObject gameObject: gameObject.Depth = mark; break;
+            case GameMakerParticleSystemEmitter emitter: emitter.EmitCount = mark; break;
             case GameMakerFilterEffect effect: effect.Value = text; break;
         }
     }
@@ -1649,9 +1657,51 @@ public class PatchServiceTests
         GameMakerSequence sequence => (int)sequence.Length,
         GameMakerParticleSystem system => system.OriginX,
         GameMakerExtension extension => int.Parse(extension.ClassName.Content, CultureInfo.InvariantCulture),
+        GameMakerSprite sprite => (int)sprite.Width,
+        GameMakerGameObject gameObject => gameObject.Depth,
+        GameMakerParticleSystemEmitter emitter => (int)emitter.EmitCount,
         GameMakerAudioGroup group => int.Parse(group.Path.Content, CultureInfo.InvariantCulture),
         _ => int.Parse(((GameMakerFilterEffect)resource).Value.Content, CultureInfo.InvariantCulture)
     };
+
+    private const string LowerName = "res_case";
+    private const string UpperName = "RES_CASE";
+
+    public static TheoryData<string> TypesWithCaseOnlyNames => [.. TypesNamedByFolder.Select(row => (string)row), "Sprites", "GameObjects", "ParticleSystemEmitters"];
+
+    // "r1R2" is a resource of the lower-case name with the mark 1, then one of the upper-case name with the mark 2
+    private static void SetCaseOnlyPair(GameMakerData data, string type, string pair)
+    {
+        var list = ListOf(data, type);
+        Dictionary<string, GameMakerNamedResource> known = list.OfType<GameMakerNamedResource>().Where(r => r.Name?.Content is LowerName or UpperName).ToDictionary(r => r.Name.Content);
+        var position = list.Count - known.Count;
+        foreach (var resource in known.Values)
+            list.Remove(resource);
+        for (var i = 0; i < pair.Length; i += 2)
+        {
+            var name = pair[i] == 'r' ? LowerName : UpperName;
+            if (!known.TryGetValue(name, out var resource))
+            {
+                resource = NewResource(data, type);
+                resource.Name = data.Strings.MakeString(name);
+            }
+            SetMark(data, resource, pair[i + 1] - '0');
+            list.Insert(position++, resource);
+        }
+    }
+
+    private static string CaseOnlyMarks(GameMakerData data, string type) =>
+        string.Concat(ListOf(data, type).OfType<GameMakerNamedResource>().Where(r => r.Name?.Content is LowerName or UpperName)
+            .OrderByDescending(r => r.Name.Content, StringComparer.Ordinal).Select(r => $"{(r.Name.Content == LowerName ? 'r' : 'R')}{MarkOf(r)}"));
+
+    private static string WriteCaseOnlyPair(string directory, string file, string type, string pair, string from = null)
+    {
+        var path = Path.Combine(directory, file);
+        using var data = from == null ? GameMakerData.CreateNew2026LTS() : Read(from);
+        SetCaseOnlyPair(data, type, pair);
+        Write(path, data);
+        return path;
+    }
 
     private static async Task<string> PatchAsync(string original, string modified)
     {
@@ -1659,6 +1709,328 @@ public class PatchServiceTests
         var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(created.Success, created.Error);
         return patch;
+    }
+
+    public static TheoryData<string, string, string, string, string> CaseOnlyPatches
+    {
+        get
+        {
+            TheoryData<string, string, string, string, string> rows = [];
+            foreach (var type in TypesWithCaseOnlyNames.Select(row => (string)row))
+            {
+                // the file the patch is made from, the changed file, the file it is applied to, the result
+                foreach (var (original, modified, target, result) in new[]
+                {
+                    ("r1R2", "r3R2", "r1R2", "r3R2"), ("r1R2", "r1R3", "r1R2", "r1R3"), ("R1r2", "R0r3", "R1r2", "r3R0"),
+                    ("R1", "R1r2", "R1", "r2R1"), ("R1", "r2R1", "R1", "r2R1"), ("R1", "r2R3", "R1", "r2R3"), ("r1", "r1R2", "r1", "r1R2"),
+                    ("", "r1R2", "", "r1R2"), ("", "r1", "R2", "r1R2"),
+                    ("r1R2", "r1R3", "R2", "R3"), ("r1R2", "r1R3", "R2r1", "r1R3"), ("R1r2", "R1r3", "r2R1", "r3R1")
+                })
+                {
+                    // A patch carries all tilesets or none, so it also adds the one it did not change
+                    if (type != "Tilesets" || target != "R2" || original.Length == 0)
+                        rows.Add(type, original, modified, target, result);
+                }
+            }
+            return rows;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(CaseOnlyPatches))]
+    public async Task APatchKeepsNamesThatDifferOnlyInCaseApart(string type, string originalPair, string modifiedPair, string targetPair, string expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casename-").FullName;
+        try
+        {
+            var original = WriteCaseOnlyPair(directory, "original.win", type, originalPair);
+            var patch = await PatchAsync(original, WriteCaseOnlyPair(directory, "modified.win", type, modifiedPair, original));
+            var target = WriteCaseOnlyPair(directory, "target.win", type, targetPair, targetPair == originalPair ? original : null);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(target, patch, output, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var result = Read(output);
+            Assert.Equal(expected, CaseOnlyMarks(result, type));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    public static TheoryData<string, string, string, string, string> CaseOnlyMerges
+    {
+        get
+        {
+            TheoryData<string, string, string, string, string> rows = [];
+            foreach (var type in TypesWithCaseOnlyNames.Select(row => (string)row))
+            {
+                foreach (var (original, first, second, result) in new[]
+                {
+                    ("r1R2", "r3R2", "r1R3", "r3R3"), ("r1R2", "r1R3", "r3R2", "r3R3"),
+                    ("", "r1", "R2", "r1R2"), ("", "R2", "r1", "r1R2"), ("R1", "R1r2", "R3", "r2R3"), ("R1", "R3", "r2R1", "r2R3"),
+                    ("", "r1R2", "R3", "r1R3"), ("", "R3", "r1R2", "r1R2")
+                })
+                {
+                    // The tilesets of the last patch win as a whole, and objects that two patches add match by their place
+                    if (type == "Tilesets" && original.Length > 0 && first != "R1r2" || type == "GameObjects" && original.Length == 0 && first.Length + second.Length > 4)
+                        continue;
+                    rows.Add(type, original, first, second, result);
+                }
+            }
+            return rows;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(CaseOnlyMerges))]
+    public async Task AMergeKeepsNamesThatDifferOnlyInCaseApart(string type, string originalPair, string firstPair, string secondPair, string expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casemerge-").FullName;
+        try
+        {
+            var original = WriteCaseOnlyPair(directory, "original.win", type, originalPair);
+            List<string> patches =
+            [
+                await PatchAsync(original, WriteCaseOnlyPair(directory, "first.win", type, firstPair, original)),
+                await PatchAsync(original, WriteCaseOnlyPair(directory, "second.win", type, secondPair, original))
+            ];
+            var output = Path.Combine(directory, "out.win");
+            var mergedPatch = Path.Combine(directory, "merged.g3mpatch");
+            var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, OutputPath = mergedPatch }, TestContext.Current.CancellationToken);
+            Assert.True(merged.Success, merged.Error);
+            using (var result = Read(output))
+                Assert.Equal(expected, CaseOnlyMarks(result, type));
+
+            var fromPatch = Path.Combine(directory, "frompatch.win");
+            var applied = await PatchService.ApplyPatchAsync(original, mergedPatch, fromPatch, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using var again = Read(fromPatch);
+            Assert.Equal(expected, CaseOnlyMarks(again, type));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TypesWithCaseOnlyNames))]
+    public void NamesThatDifferOnlyInCaseStayApartThroughExportAndImport(string type)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casefolder-").FullName;
+        try
+        {
+            var original = WriteCaseOnlyPair(directory, "original.win", type, "r1R2");
+            var modified = WriteCaseOnlyPair(directory, "modified.win", type, "r3R0", original);
+            var exported = Path.Combine(directory, "export");
+            using (var data = Read(modified))
+                ResourceExportService.ExportTypes(data, exported, modified, [type], TestContext.Current.CancellationToken);
+            foreach (var (target, only, expected) in new[] { ("r1R2", (string)null, "r3R0"), ("R2", null, "r3R0"), ("R2r1", null, "r3R0"), ("r1R2", UpperName, "r1R0"), ("r1R2", LowerName, "r3R2") })
+            {
+                using var data = Read(WriteCaseOnlyPair(directory, "target.win", type, target));
+                var folder = Path.Combine(exported, type);
+                if (only == null)
+                    Assert.True(ResourceImportService.Import(type, data, folder, TestContext.Current.CancellationToken));
+                else
+                    ResourceImportService.Import(type, data, folder, [only], cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal(expected, CaseOnlyMarks(data, type));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static string WriteCaseOnlyScripts(string directory, string file, int? lower, int? upper, string from = null)
+    {
+        var path = Path.Combine(directory, file);
+        using var data = from == null ? GameMakerData.CreateNew2026LTS() : Read(from);
+        CodeImportGroup group = new(data);
+        if (lower is { } lowerMark)
+            group.QueueReplace("gml_GlobalScript_scr_case", $"global.lower = {lowerMark};\nfunction fn_case() {{ return {lowerMark}; }}");
+        if (upper is { } upperMark)
+            group.QueueReplace("gml_GlobalScript_SCR_CASE", $"global.upper = {upperMark};\nfunction FN_CASE() {{ return {upperMark}; }}");
+        group.Import();
+        Write(path, data);
+        return path;
+    }
+
+    private static void AssertCaseOnlyScripts(GameMakerData data, int lower, int upper)
+    {
+        GlobalDecompileContext context = new(data);
+        foreach (var (script, function, variable, mark) in new[] { ("scr_case", "fn_case", "lower", lower), ("SCR_CASE", "FN_CASE", "upper", upper) })
+        {
+            var code = Assert.Single(data.Code, c => c.Name.Content == "gml_GlobalScript_" + script);
+            var text = new DecompileContext(context, code).DecompileToString();
+            Assert.Contains($"global.{variable} = {mark};", text, StringComparison.Ordinal);
+            Assert.Contains($"function {function}()", text, StringComparison.Ordinal);
+            Assert.Contains($"return {mark};", text, StringComparison.Ordinal);
+            Assert.Same(code, Assert.Single(data.Code, c => c.Name.Content == "gml_Script_" + function).ParentEntry);
+            Assert.Single(data.Scripts, s => s.Name.Content == "gml_Script_" + function);
+            Assert.Single(data.Functions, f => f.Name.Content == "gml_Script_" + function);
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 1, 2, 3)]
+    [InlineData(1, 1, 2, 1)]
+    [InlineData(1, 1, 1, 2)]
+    [InlineData(1, null, 1, 2)]
+    [InlineData(null, 1, 2, 1)]
+    [InlineData(null, null, 1, 2)]
+    public async Task ScriptsThatDifferOnlyInCaseStayApart(int? originalLower, int? originalUpper, int lower, int upper)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casecode-").FullName;
+        try
+        {
+            var original = WriteCaseOnlyScripts(directory, "original.win", originalLower, originalUpper);
+            var modified = WriteCaseOnlyScripts(directory, "modified.win", lower == originalLower ? null : lower, upper == originalUpper ? null : upper, original);
+            using (var data = Read(modified))
+                AssertCaseOnlyScripts(data, lower, upper);
+            var patch = await PatchAsync(original, modified);
+            var output = Path.Combine(directory, "out.win");
+            var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            using (var result = Read(output))
+                AssertCaseOnlyScripts(result, lower, upper);
+
+            List<string> patches =
+            [
+                await PatchAsync(original, WriteCaseOnlyScripts(directory, "first.win", lower, null, original)),
+                await PatchAsync(original, WriteCaseOnlyScripts(directory, "second.win", null, upper, original))
+            ];
+            foreach (var codeMerge in new[] { false, true })
+            {
+                var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseCodeMerge = codeMerge }, TestContext.Current.CancellationToken);
+                Assert.True(merged.Success, merged.Error);
+                if (originalLower != null && originalUpper != null)
+                    Assert.Equal(0, merged.TotalConflicts);
+                using var result = Read(output);
+                AssertCaseOnlyScripts(result, lower, upper);
+            }
+
+            var exported = Path.Combine(directory, "export");
+            using (var data = Read(modified))
+                ResourceExportService.ExportTypes(data, exported, modified, ["CodeEntries", "Scripts"], TestContext.Current.CancellationToken);
+            using (var data = Read(original))
+            {
+                Assert.True(ResourceImportService.Import("CodeEntries", data, Path.Combine(exported, "CodeEntries"), TestContext.Current.CancellationToken));
+                Assert.True(ResourceImportService.Import("Scripts", data, Path.Combine(exported, "Scripts"), TestContext.Current.CancellationToken));
+                AssertCaseOnlyScripts(data, lower, upper);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RemovingOneOfTwoScriptsThatDifferOnlyInCaseKeepsTheOther()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casegone-").FullName;
+        try
+        {
+            string Make(string file, params string[] names)
+            {
+                var path = Path.Combine(directory, file);
+                using var data = GameMakerData.CreateNew2026LTS();
+                foreach (var name in names)
+                    data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString(name) });
+                Write(path, data);
+                return path;
+            }
+            foreach (var (number, before, after) in new[] { (0, (string[])["scr_a", "SCR_A"], (string[])["SCR_A"]), (1, ["scr_a", "SCR_A"], ["scr_a"]), (2, ["SCR_A"], ["scr_a", "SCR_A"]) })
+            {
+                var original = Make($"original{number}.win", before);
+                var patch = await PatchAsync(original, Make($"modified{number}.win", after));
+                var output = Path.Combine(directory, "out.win");
+                var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(applied.Success, applied.Error);
+                using var result = Read(output);
+                Assert.Equal(after, result.Scripts.Select(s => s.Name.Content));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ASequenceFolderWithAPlaceImportsIntoTheSequenceAtThatPlace()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-seqplace-").FullName;
+        try
+        {
+            using var data = GameMakerData.CreateNew2026LTS();
+            foreach (var mark in new[] { 1, 2, 3 })
+            {
+                var sequence = NewResource(data, "Sequences");
+                sequence.Name = data.Strings.MakeString("seq_a");
+                SetMark(data, sequence, mark);
+                data.Sequences.Add((GameMakerSequence)sequence);
+            }
+            ResourceExportService.ExportSequences(data, directory);
+            foreach (var sequence in data.Sequences)
+                sequence.Length = 9;
+            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0000"), recursive: true);
+            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0002"), recursive: true);
+            Assert.True(ResourceImportService.Import("Sequences", data, Path.Combine(directory, "Sequences"), TestContext.Current.CancellationToken));
+            Assert.Equal([9f, 2f, 9f], data.Sequences.Select(sequence => sequence.Length));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Sprites/spr_a/spr_a.json", true)]
+    [InlineData("Sprites/spr_a__idx0001/spr_a__idx0001.json", true)]
+    [InlineData("Sprites/spr_a__idxExtra/spr_a__idxExtra.json", false)]
+    [InlineData("Sprites/spr_a__idx/spr_a__idx.json", false)]
+    [InlineData("Sprites/SPR_A/SPR_A.json", false)]
+    [InlineData("Sprites/spr_ab/spr_ab.json", false)]
+    public void APatchHasTheFilesOfASpriteOnlyInItsOwnFolders(string path, bool expected)
+    {
+        PatchFileSystem patch = new();
+        patch.AddTextFile(path, "{}");
+        Assert.Equal(expected, MergeService.PatchHasResourcePayload(patch, "Sprites", "spr_a"));
+    }
+
+    [Fact]
+    public async Task ASpriteNamedLikeANumberedFolderKeepsItsOwnFolder()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-idxname-").FullName;
+        try
+        {
+            string Make(string file, params uint[] widths)
+            {
+                var path = Path.Combine(directory, file);
+                using var data = GameMakerData.CreateNew2026LTS();
+                foreach (var (name, width) in new[] { "a", "a", "a__idx0000" }.Zip(widths))
+                    data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString(name), Width = width, Height = 1 });
+                Write(path, data);
+                return path;
+            }
+            var original = Make("original.win", 1, 2, 3);
+            foreach (var widths in new uint[][] { [4, 2, 3], [1, 4, 3], [1, 2, 4], [4, 5, 6] })
+            {
+                var patch = await PatchAsync(original, Make("modified.win", widths));
+                var output = Path.Combine(directory, "out.win");
+                var applied = await PatchService.ApplyPatchAsync(original, patch, output, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(applied.Success, applied.Error);
+                using var result = Read(output);
+                Assert.Equal(widths, result.Sprites.Select(s => s.Width));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     public static TheoryData<string> TilesetProperties => [nameof(GameMakerBackground.Transparent), nameof(GameMakerBackground.Smooth), nameof(GameMakerBackground.Preload), nameof(GameMakerBackground.GMS2TileSeparationX), nameof(GameMakerBackground.GMS2TileSeparationY), nameof(GameMakerBackground.GMS2ItemsPerTileCount), nameof(GameMakerBackground.GMS2TileIds), nameof(GameMakerBackground.GMS2FrameLength)];
@@ -1702,34 +2074,6 @@ public class PatchServiceTests
             Assert.True(applied.Success, applied.Error);
             using var result = Read(output);
             Assert.Equal(expected, Value(result.Backgrounds.ByName("ts_a"), property));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void ASequenceFolderWithAPlaceImportsIntoTheSequenceAtThatPlace()
-    {
-        var directory = Directory.CreateTempSubdirectory("g3mlib-seqplace-").FullName;
-        try
-        {
-            using var data = GameMakerData.CreateNew2026LTS();
-            foreach (var mark in new[] { 1, 2, 3 })
-            {
-                var sequence = NewResource(data, "Sequences");
-                sequence.Name = data.Strings.MakeString("seq_a");
-                SetMark(data, sequence, mark);
-                data.Sequences.Add((GameMakerSequence)sequence);
-            }
-            ResourceExportService.ExportSequences(data, directory);
-            foreach (var sequence in data.Sequences)
-                sequence.Length = 9;
-            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0000"), recursive: true);
-            Directory.Delete(Path.Combine(directory, "Sequences", "seq_a__idx0002"), recursive: true);
-            Assert.True(ResourceImportService.Import("Sequences", data, Path.Combine(directory, "Sequences"), TestContext.Current.CancellationToken));
-            Assert.Equal([9f, 2f, 9f], data.Sequences.Select(sequence => sequence.Length));
         }
         finally
         {

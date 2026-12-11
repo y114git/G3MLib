@@ -647,7 +647,7 @@ public static partial class ResourceImportService
 					continue;
 				}
 				HashSet<string> keys = [];
-				var collisionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				HashSet<string> collisionNames = [];
 				foreach (var evt in targetEvents.EnumerateArray())
 				{
 					var t = evt.GetProperty("t").GetInt32();
@@ -1693,8 +1693,9 @@ public static partial class ResourceImportService
 	// "name__idxNNNN" is the folder of one of several resources that share a name, numbered in list order
 	private static T? FindByFolder<T>(IList<T>? list, string name, string folder) where T : class, GameMakerNamedResource
 	{
-		var prefix = SafeName(name) + "__idx";
-		return folder.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(folder.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var place)
+		var folderName = ResourceExportService.StripIndex(folder);
+		return folderName.Length != folder.Length && (folderName == SafeName(name) || ResourceExportService.IsHashedFolderOf(folderName, name))
+			&& int.TryParse(folder.AsSpan(folderName.Length + 5), NumberStyles.None, CultureInfo.InvariantCulture, out var place)
 			? list?.Where(item => item?.Name?.Content == name).Skip(place).FirstOrDefault()
 			: list?.ByName(name);
 	}
@@ -1805,7 +1806,7 @@ public static partial class ResourceImportService
 		}
 		var targetDir = ResolveTypeDir(inputDir, resourceType);
 		var names = new HashSet<string>(only, StringComparer.Ordinal);
-		var safeNames = new HashSet<string>(names.Select(SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)), StringComparer.Ordinal);
+		var safeNames = new HashSet<string>(names.Select(SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)).Concat(names.Select(ResourceExportService.HashedName)), StringComparer.Ordinal);
 		return BatchRun.RunImport(progress, cancellationToken, delegate
 		{
 			var previous = _only;
@@ -1871,7 +1872,7 @@ public static partial class ResourceImportService
 		if (only is not null)
 		{
 			var names = new HashSet<string>(only, StringComparer.Ordinal);
-			var safeNames = new HashSet<string>(names.Select(SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)), StringComparer.Ordinal);
+			var safeNames = new HashSet<string>(names.Select(SafeName).Concat(names.Select(ResourceExportService.LegacySafeName)).Concat(names.Select(ResourceExportService.HashedName)), StringComparer.Ordinal);
 			_only = new OnlyFilter(names, safeNames);
 		}
 		else
@@ -2345,42 +2346,17 @@ public static partial class ResourceImportService
 
 	private static Dictionary<string, GameMakerScript> BuildScriptExportFolderMap(GameMakerData data)
 	{
-		var result = new Dictionary<string, GameMakerScript>(StringComparer.OrdinalIgnoreCase);
-		if (data.Scripts == null || data.Scripts.Count == 0)
+		var result = new Dictionary<string, GameMakerScript>(StringComparer.Ordinal);
+		if (data.Scripts == null)
 		{
 			return result;
 		}
-		var used = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		foreach (var script in data.Scripts)
+		foreach (var (script, folder) in ResourceExportService.UniqueScriptFolders(data))
 		{
-			var originalName = script?.Name?.Content;
-			if (string.IsNullOrWhiteSpace(originalName) || script == null)
+			if (!string.IsNullOrWhiteSpace(script.Name.Content))
 			{
-				continue;
+				result[folder] = script;
 			}
-			var safeName = SafeName(originalName);
-			if (string.IsNullOrWhiteSpace(safeName))
-			{
-				safeName = "_";
-			}
-			string exportName;
-			if (!used.TryGetValue(safeName, out var count))
-			{
-				used[safeName] = 1;
-				exportName = safeName;
-			}
-			else
-			{
-				do
-				{
-					count++;
-					exportName = $"{safeName}__{count}";
-				}
-				while (used.ContainsKey(exportName));
-				used[safeName] = count;
-				used[exportName] = 1;
-			}
-			result[exportName] = script;
 		}
 		return result;
 	}
@@ -4852,6 +4828,7 @@ public static partial class ResourceImportService
 			return;
 		}
 		BatchRun.Expect(audioDirs.Length);
+		var soundFolders = SoundFoldersNextTo(inputDir);
 		var imported = 0;
 		var array = audioDirs;
 		foreach (var audioDir in array)
@@ -4872,7 +4849,7 @@ public static partial class ResourceImportService
 			{
 				using var doc = JsonDocument.Parse(FReadText(jsonPath));
 				var index = (doc.RootElement.TryGetProperty("index", out var idxElm) && idxElm.ValueKind == JsonValueKind.Number) ? idxElm.GetInt32() : data.EmbeddedAudio.Count;
-				if (SlotBelongsToSoundTheImportLeavesAlone(data, inputDir, index))
+				if (SlotBelongsToSoundTheImportLeavesAlone(data, soundFolders, index))
 				{
 					BatchRun.Item(folderName, ResultKind.Skipped, "Slot belongs to a sound this import does not change");
 					continue;
@@ -4896,20 +4873,27 @@ public static partial class ResourceImportService
 
 	// A patch made against another file names its new sounds' slots by number. When a sound already sits there and the patch carries
 	// no folder for it, the slot is not the patch's to overwrite; the new sound gets a free slot when its own folder is imported.
-	private static bool SlotBelongsToSoundTheImportLeavesAlone(GameMakerData data, string embeddedAudioDir, int index)
+	private static bool SlotBelongsToSoundTheImportLeavesAlone(GameMakerData data, HashSet<string>? soundFolders, int index)
 	{
-		var root = Path.GetDirectoryName(embeddedAudioDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-		var soundsDir = root == null ? null : Path.Combine(root, "Sounds");
-		if (soundsDir == null || !DirExists(soundsDir))
+		if (soundFolders == null)
 		{
 			return false;
 		}
 		var owner = data.Sounds.FirstOrDefault(sound => sound?.Name?.Content != null && sound.GroupID <= 0 && sound.AudioID == index);
 		return owner != null
-			&& !DirExists(Path.Combine(soundsDir, owner.Name.Content))
-			&& !DirExists(Path.Combine(soundsDir, SafeName(owner.Name.Content)))
-			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.LegacySafeName(owner.Name.Content)))
-			&& !DirExists(Path.Combine(soundsDir, ResourceExportService.FolderNames(data.Sounds)(owner)));
+			&& !soundFolders.Contains(owner.Name.Content)
+			&& !soundFolders.Contains(SafeName(owner.Name.Content))
+			&& !soundFolders.Contains(ResourceExportService.LegacySafeName(owner.Name.Content))
+			&& !soundFolders.Contains(ResourceExportService.HashedName(owner.Name.Content))
+			&& !soundFolders.Contains(ResourceExportService.FolderNames(data.Sounds)(owner));
+	}
+
+	// Compared by exact case: on Windows the folder of 'snd' would otherwise count as the one of 'SND'
+	private static HashSet<string>? SoundFoldersNextTo(string embeddedAudioDir)
+	{
+		var root = Path.GetDirectoryName(embeddedAudioDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+		var soundsDir = root == null ? null : Path.Combine(root, "Sounds");
+		return soundsDir != null && DirExists(soundsDir) ? GetDirs(soundsDir).Select(dir => Path.GetFileName(dir)).ToHashSet(StringComparer.Ordinal) : null;
 	}
 
 	// The group name wins over the number, as in ApplySoundMetadata: group numbers can differ between the patch's file and the target.
@@ -5594,7 +5578,7 @@ public static partial class ResourceImportService
 		string[] sorted = [.. roomDirs.OrderBy(delegate (string d)
 		{
 			var folder = Path.GetFileName(d);
-			var secondNum = patchRoomOrder.FindIndex(n => n == folder || SafeName(n) == folder || ResourceExportService.LegacySafeName(n) == folder || folder.StartsWith(SafeName(n) + "__idx", StringComparison.Ordinal));
+			var secondNum = patchRoomOrder.FindIndex(n => ResourceExportService.IsFolderOf(folder, n));
 			return (secondNum < 0) ? int.MaxValue : secondNum;
 		})];
 		var lookup = RoomImportLookup.Build(data);

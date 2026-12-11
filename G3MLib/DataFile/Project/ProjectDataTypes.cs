@@ -106,6 +106,7 @@ internal static class ProjectDataTypes
         {
             return;
         }
+        var folderOf = ResourceExportService.FolderNames(roots);
         foreach (var root in roots)
         {
             var name = root?.Name?.Content;
@@ -113,7 +114,7 @@ internal static class ProjectDataTypes
             {
                 continue;
             }
-            var directory = Path.Join(typeDirectory, ResourceExportService.SafeName(name));
+            var directory = Path.Join(typeDirectory, folderOf(root));
             Directory.CreateDirectory(directory);
             Write(Path.Join(directory, "uilayer.json"), ToJson(root, typeof(GameMakerUIRootNode)));
         }

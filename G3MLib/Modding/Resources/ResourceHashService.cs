@@ -1178,7 +1178,7 @@ public static partial class ResourceHashService
 
 	private static List<(T Item, string Key)> BuildUniqueResourceKeys<T>(List<T> items, Func<T, string> getName)
 	{
-		var used = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		var used = new Dictionary<string, int>(StringComparer.Ordinal);
 		var result = new List<(T, string)>(items.Count);
 		foreach (var item in items)
 		{

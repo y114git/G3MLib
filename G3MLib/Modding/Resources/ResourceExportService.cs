@@ -49,7 +49,7 @@ public static partial class ResourceExportService
 
 	private static readonly System.Buffers.SearchValues<char> s_lowerHex = System.Buffers.SearchValues.Create("0123456789abcdef");
 
-	private static bool HasHashSuffixShape(string name) =>
+	internal static bool HasHashSuffixShape(string name) =>
 		name.Length >= 14 && name.AsSpan(name.Length - 14, 2).SequenceEqual("__") && name.AsSpan(name.Length - 12).IndexOfAnyExcept(s_lowerHex) < 0;
 
 	internal static string SafeName(string name)
@@ -58,6 +58,47 @@ public static partial class ResourceExportService
 		{
 			return "_";
 		}
+		var safe = FixUp(name, out var altered);
+		// A replaced character gets the hash too, so 'a:b' and 'a_b' do not share a folder.
+		// A name already shaped like a hashed result ('a_b__' plus 12 hex digits) is hashed again, so it cannot equal the folder of another name.
+		return !altered && safe == name && safe.Length <= 96 && !HasHashSuffixShape(safe) ? safe : AppendHash(safe, name);
+	}
+
+	/// <summary>The folder name with the hash of the exact name, for a resource whose <see cref="SafeName"/> another one uses, such as one that differs only in case.</summary>
+	internal static string HashedName(string name) => string.IsNullOrWhiteSpace(name) ? "_" : AppendHash(FixUp(name, out _), name);
+
+	/// <summary>The name a <see cref="HashedName"/> folder was made from, or null when the folder is not one or its name was altered.</summary>
+	internal static string? NameOfHashedFolder(string folder) =>
+		HasHashSuffixShape(folder) && folder[..^HashSuffixLength] is { Length: > 0 } name && HashedName(name) == folder ? name : null;
+
+	/// <summary>True when an export or patch may have used the folder for a resource of this name.</summary>
+	internal static bool IsFolderOf(string folder, string name)
+	{
+		return Matches(folder) || StripIndex(folder) is var stripped && stripped.Length != folder.Length && Matches(stripped);
+
+		bool Matches(string candidate) => candidate == name || candidate == SafeName(name) || candidate == LegacySafeName(name) || IsHashedFolderOf(candidate, name);
+	}
+
+	// The shape check first, so ordinary names cost no hash
+	internal static bool IsHashedFolderOf(string folder, string name) => HasHashSuffixShape(folder) && folder == HashedName(name);
+
+	/// <summary>The folder name without a <c>__idxNNNN</c> suffix.</summary>
+	internal static string StripIndex(string folder)
+	{
+		var marker = folder.LastIndexOf("__idx", StringComparison.Ordinal);
+		return marker > 0 && marker + 5 < folder.Length && !folder.AsSpan(marker + 5).ContainsAnyExceptInRange('0', '9') ? folder[..marker] : folder;
+	}
+
+	private const int HashSuffixLength = 14;
+
+	private static string AppendHash(string safe, string name)
+	{
+		var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..(HashSuffixLength - 2)];
+		return safe[..Math.Min(safe.Length, 96 - HashSuffixLength)] + "__" + hash;
+	}
+
+	private static string FixUp(string name, out bool altered)
+	{
 		var sb = new StringBuilder(name.Length);
 		foreach (var ch in name)
 		{
@@ -67,47 +108,64 @@ public static partial class ResourceExportService
 		var trimmed = safe.TrimEnd('.', ' ');
 		// "." and ".." would name the folder itself or its parent, and a device name such as CON cannot be a file on Windows.
 		// Such a name, like a name that is too long, gets a hash suffix so it cannot collide with a real resource that has the fixed-up name.
-		var altered = trimmed.Length != safe.Length || trimmed.Length == 0 || IsReservedDeviceName(trimmed);
+		altered = trimmed.Length != safe.Length || trimmed.Length == 0 || IsReservedDeviceName(trimmed);
 		if (altered)
 		{
 			safe = "_" + trimmed;
 		}
-
-		// A replaced character gets the hash too, so 'a:b' and 'a_b' do not share a folder.
-		// A name already shaped like a hashed result ('a_b__' plus 12 hex digits) is hashed again, so it cannot equal the folder of another name.
-		if (!altered && safe == name && safe.Length <= 96 && !HasHashSuffixShape(safe))
-		{
-			return safe;
-		}
-		var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..12];
-		var prefixLength = Math.Min(safe.Length, 96 - hash.Length - 2);
-		return safe[..prefixLength] + "__" + hash;
+		return safe;
 	}
 
 	// The keys of one list in sprite_frame_map.json: the name, with the place among the resources that share it
 	internal static Func<T, string> FrameMapKeys<T>(IList<T> list) where T : class, GameMakerNamedResource
 	{
-		var keyOf = NameKeys(list, name => name);
+		var keyOf = NameKeys(list, name => name, StringComparer.Ordinal);
 		return item => item.Name?.Content == null ? list.IndexOf(item).ToString(CultureInfo.InvariantCulture) : keyOf(item);
 	}
 
 	/// <summary>
 	/// The folder name of each resource of one list: <see cref="SafeName"/>, and for a name that several of them share also
-	/// the place among them (<c>name__idx0000</c>, <c>name__idx0001</c>), so no two use one folder.
+	/// the place among them (<c>name__idx0000</c>, <c>name__idx0001</c>), so no two use one folder. Folder names that differ
+	/// only in case are one folder on Windows and in a patch, so the later one is a <see cref="HashedName"/>.
 	/// </summary>
-	internal static Func<T, string> FolderNames<T>(IEnumerable<T?> items) where T : class, GameMakerNamedResource => NameKeys(items, SafeName);
+	internal static Func<T, string> FolderNames<T>(IEnumerable<T?> items) where T : class, GameMakerNamedResource => NameKeys(items, SafeName, StringComparer.OrdinalIgnoreCase);
 
-	private static Func<T, string> NameKeys<T>(IEnumerable<T?> items, Func<string, string> baseOf) where T : class, GameMakerNamedResource
+	private static Func<T, string> NameKeys<T>(IEnumerable<T?> items, Func<string, string> baseOf, StringComparer comparer) where T : class, GameMakerNamedResource
 	{
-		var shared = new Dictionary<T, string>(ReferenceEqualityComparer.Instance);
-		foreach (var group in items.OfType<T>().Where(item => item.Name?.Content != null).GroupBy(item => item.Name.Content, StringComparer.Ordinal).Where(group => group.Skip(1).Any()))
+		var keys = new Dictionary<T, string>(ReferenceEqualityComparer.Instance);
+		var used = new HashSet<string>(comparer);
+		List<IGrouping<string, T>> shared = [];
+		foreach (var group in items.OfType<T>().Where(item => item.Name?.Content != null).GroupBy(item => item.Name.Content, StringComparer.Ordinal))
 		{
+			if (group.Skip(1).Any())
+			{
+				shared.Add(group);
+				continue;
+			}
+			var key = baseOf(group.Key);
+			if (!used.Add(key))
+			{
+				key = HashedName(group.Key);
+				used.Add(key);
+			}
+			keys[group.First()] = key;
+		}
+		// Names that several share come last: a resource really named 'a__idx0000' keeps that folder
+		foreach (var group in shared)
+		{
+			var name = baseOf(group.Key);
+			if (group.Index().Any(entry => used.Contains($"{name}__idx{entry.Index:D4}")))
+			{
+				name = HashedName(group.Key);
+			}
 			foreach (var (place, item) in group.Index())
 			{
-				shared.TryAdd(item, $"{baseOf(group.Key)}__idx{place:D4}");
+				var key = $"{name}__idx{place:D4}";
+				used.Add(key);
+				keys.TryAdd(item, key);
 			}
 		}
-		return item => shared.GetValueOrDefault(item) ?? baseOf(item.Name.Content);
+		return item => keys.GetValueOrDefault(item) ?? baseOf(item.Name.Content);
 	}
 
 	/// <summary>
@@ -550,9 +608,7 @@ public static partial class ResourceExportService
 			return;
 		}
 		var dir = EnsureDir(outputDir, "Scripts");
-		List<(GameMakerScript, string)> entries = BuildUniqueExportNames((from script in data.Scripts
-																		  where script?.Name?.Content != null
-																		  select (script, script.Name.Content)).ToList());
+		var entries = UniqueScriptFolders(data);
 		if (filter != null)
 		{
 			entries = [.. entries.Where(((GameMakerScript Item, string ExportName) entry) => filter.Contains(entry.ExportName) || filter.Contains(entry.Item.Name?.Content ?? string.Empty))];
@@ -575,18 +631,25 @@ public static partial class ResourceExportService
 		});
 	}
 
-	private static List<(T Item, string ExportName)> BuildUniqueExportNames<T>(List<(T Item, string Name)> items)
+	// Scripts that share a name are 'name', 'name__2' and so on
+	internal static List<(GameMakerScript Item, string ExportName)> UniqueScriptFolders(GameMakerData data)
 	{
-		var used = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		var result = new List<(T, string)>(items.Count);
-		foreach (var (Item, Name) in items)
+		var used = new Dictionary<string, int>(StringComparer.Ordinal);
+		var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var result = new List<(GameMakerScript, string)>(data.Scripts.Count);
+		foreach (var item in data.Scripts)
 		{
-			var item = Item;
-			var safeName = SafeName(Name);
-			if (string.IsNullOrWhiteSpace(safeName))
+			if (item?.Name?.Content is not { } name)
 			{
-				safeName = "_";
+				continue;
 			}
+			var safeName = SafeName(name);
+			// Folders that differ only in case are one folder on Windows and in a patch
+			if (taken.TryGetValue(safeName, out var takenName) && takenName != safeName)
+			{
+				safeName = HashedName(name);
+			}
+			taken.Add(safeName);
 			if (!used.TryGetValue(safeName, out var count))
 			{
 				used[safeName] = 1;
@@ -599,7 +662,8 @@ public static partial class ResourceExportService
 				count++;
 				uniqueName = $"{safeName}__{count}";
 			}
-			while (used.ContainsKey(uniqueName));
+			while (taken.Contains(uniqueName));
+			taken.Add(uniqueName);
 			used[safeName] = count;
 			used[uniqueName] = 1;
 			result.Add((item, uniqueName));
@@ -2043,13 +2107,20 @@ public static partial class ResourceExportService
 		}
 		var dir = EnsureDir(outputDir, "ParticleSystemEmitters");
 		var emitterKeys = EmitterKeys(data);
+		var folderNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var folderOf = new Dictionary<GameMakerParticleSystemEmitter, string>(ReferenceEqualityComparer.Instance);
+		foreach (var (emitter, key) in emitterKeys)
+		{
+			var folder = SafeName(key);
+			folderOf[emitter] = folderNames.Add(folder) ? folder : HashedName(key);
+		}
 		CancellableParallel.ForEach(items, delegate (GameMakerParticleSystemEmitter emitter)
 		{
 			if (emitter != null && emitter.Name?.Content != null && (filter == null || filter.Contains(emitter.Name.Content)))
 			{
 				BatchRun.Guard(emitter.Name.Content, () =>
 				{
-					var text = SafeName(emitterKeys[emitter]);
+					var text = folderOf[emitter];
 					var text2 = Path.Combine(dir, text);
 					Directory.CreateDirectory(text2);
 					ExportText.WriteAllText(Path.Combine(text2, text + ".json"), JsonSerializer.Serialize(ToParticleEmitterPayload(emitter, emitterKeys), s_jsonOpts), Encoding.UTF8);
@@ -2939,6 +3010,14 @@ public static partial class ResourceExportService
 		return new Dictionary<string, (string, string, string, Dictionary<string, (string, string)>)>(result);
 	}
 
+	// Folder of each code entry whose key differs only in case from an earlier one's: both would be one folder on Windows
+	private static Dictionary<string, string> CaseOnlyCodeFolders(List<CodeArchiveEntryDescriptor> descriptors)
+	{
+		var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		return descriptors.Where(descriptor => !used.Add(descriptor.ArchiveKey))
+			.ToDictionary(descriptor => descriptor.ArchiveKey, descriptor => CodeEntryArchiveIdentity.BuildOccurrenceKey(HashedName(descriptor.LogicalName), descriptor.Occurrence), StringComparer.Ordinal);
+	}
+
 	private static void ExportCodeEntriesInternal(GameMakerData data, string outputDir, HashSet<string>? filterNames, int maxDegreeOfParallelism = -1)
 	{
 		var dir = EnsureDir(outputDir, "CodeEntries");
@@ -2958,6 +3037,7 @@ public static partial class ResourceExportService
 		{
 			MaxDegreeOfParallelism = maxDegreeOfParallelism
 		} : new ParallelOptions();
+		var folders = CaseOnlyCodeFolders(topLevelDescriptors);
 		CancellableParallel.ForEach(Enumerable.Range(0, Math.Min(topLevel.Count, topLevelDescriptors.Count)), opts, delegate (int index)
 		{
 			var gameMakerCode = topLevel[index];
@@ -2969,12 +3049,13 @@ public static partial class ResourceExportService
 			try
 			{
 				string? warning = null;
-				var text = Path.Combine(dir, codeArchiveEntryDescriptor.ArchiveKey);
+				var folder = folders.GetValueOrDefault(codeArchiveEntryDescriptor.ArchiveKey) ?? codeArchiveEntryDescriptor.ArchiveKey;
+				var text = Path.Combine(dir, folder);
 				Directory.CreateDirectory(text);
 				try
 				{
 					var contents = DisassembleRootEntry(data, gameMakerCode);
-					ExportText.WriteAllText(Path.Combine(text, codeArchiveEntryDescriptor.ArchiveKey + ".asm"), contents, Encoding.UTF8);
+					ExportText.WriteAllText(Path.Combine(text, folder + ".asm"), contents, Encoding.UTF8);
 				}
 				catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 				{
@@ -2983,7 +3064,7 @@ public static partial class ResourceExportService
 				try
 				{
 					var contents2 = new DecompileContext(context, gameMakerCode, decompilerSettings).DecompileToString();
-					ExportText.WriteAllText(Path.Combine(text, codeArchiveEntryDescriptor.ArchiveKey + ".gml"), contents2, Encoding.UTF8);
+					ExportText.WriteAllText(Path.Combine(text, folder + ".gml"), contents2, Encoding.UTF8);
 				}
 				catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
 				{

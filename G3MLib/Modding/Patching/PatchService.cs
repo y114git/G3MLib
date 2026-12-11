@@ -1827,18 +1827,16 @@ public partial class PatchService
 		};
 		var modifiedResDir = Path.Combine(modifiedExportDir, resourceType);
 		var folderMap = BuildBaseNameMap(modifiedResDir);
+		// Folders of resources whose plain folder name another resource uses
+		var hashedFolders = folderMap.Values.Where(folder => ResourceExportService.HasHashSuffixShape(ResourceExportService.StripIndex(folder))).ToLookup(ResourceExportService.StripIndex, StringComparer.Ordinal);
 		if (knownChangedOrNewNames != null)
 		{
 			foreach (var name in knownChangedOrNewNames)
 			{
-				List<string> folderNames = [];
-				if (folderMap.TryGetValue(name, out var mappedFolder))
+				var folderNames = HashedFoldersOf(name);
+				if (folderNames.Count == 0)
 				{
-					folderNames.Add(mappedFolder);
-				}
-				else
-				{
-					folderNames = GetFolderNamesForBaseName(modifiedResDir, name);
+					folderNames = folderMap.TryGetValue(name, out var mappedFolder) ? [mappedFolder] : GetFolderNamesForBaseName(modifiedResDir, name);
 				}
 				if (folderNames.Count == 0)
 				{
@@ -1864,14 +1862,10 @@ public partial class PatchService
 			{
 				continue;
 			}
-			List<string> folderNames2 = [];
-			if (folderMap.TryGetValue(name2, out var mappedFolder2))
+			var folderNames2 = HashedFoldersOf(name2);
+			if (folderNames2.Count == 0)
 			{
-				folderNames2.Add(mappedFolder2);
-			}
-			else
-			{
-				folderNames2 = GetFolderNamesForBaseName(modifiedResDir, name2);
+				folderNames2 = folderMap.TryGetValue(name2, out var mappedFolder2) ? [mappedFolder2] : GetFolderNamesForBaseName(modifiedResDir, name2);
 			}
 			if (folderNames2.Count == 0)
 			{
@@ -1887,6 +1881,8 @@ public partial class PatchService
 			changes.Deleted.Add(name3);
 		}
 		return changes;
+
+		List<string> HashedFoldersOf(string name) => hashedFolders.Count == 0 ? [] : [.. hashedFolders[ResourceExportService.HashedName(name)]];
 	}
 
 	private static List<string> GetFolderNamesForBaseName(string directory, string baseName)
@@ -1901,8 +1897,8 @@ public partial class PatchService
 		foreach (var subdirectory in directories)
 		{
 			var folderName = Path.GetFileName(subdirectory);
-			var stripped = StripIdxSuffix(folderName);
-			if (string.Equals(stripped, baseName, StringComparison.Ordinal) || string.Equals(stripped, safeBaseName, StringComparison.Ordinal))
+			var stripped = ResourceExportService.StripIndex(folderName);
+			if (stripped == baseName || stripped == safeBaseName || folderName == safeBaseName)
 			{
 				result.Add(folderName);
 			}
@@ -1986,7 +1982,7 @@ public partial class PatchService
 			}
 			return files;
 		}
-		if (!Directory.Exists(resourcePath))
+		if (!FolderExists(sourceDir, resourceName))
 		{
 			return files;
 		}
@@ -1999,6 +1995,11 @@ public partial class PatchService
 		}
 		return files;
 	}
+
+	// On Windows the folder of 'spr' would otherwise count as the one of 'SPR'
+	private static bool FolderExists(string parent, string name) =>
+		Directory.Exists(Path.Combine(parent, name))
+		&& !Directory.EnumerateDirectories(parent, name).Any(folder => Path.GetFileName(folder) is var found && found != name && found.Equals(name, StringComparison.OrdinalIgnoreCase));
 
 	private static Dictionary<string, string> BuildBaseNameMap(string directory)
 	{
@@ -2013,7 +2014,7 @@ public partial class PatchService
 		foreach (var subdirectory in directories)
 		{
 			var folderName = Path.GetFileName(subdirectory);
-			var baseName = StripIdxSuffix(folderName);
+			var baseName = ResourceExportService.StripIndex(folderName);
 			entries.Add((folderName, baseName));
 			baseNameCounts[baseName] = baseNameCounts.GetValueOrDefault(baseName) + 1;
 		}
@@ -2029,21 +2030,6 @@ public partial class PatchService
 			}
 		}
 		return map;
-	}
-
-	private static string StripIdxSuffix(string folderName)
-	{
-		var idxPos = folderName.LastIndexOf("__idx", StringComparison.Ordinal);
-		if (idxPos <= 0)
-		{
-			return folderName;
-		}
-		var after = folderName[(idxPos + 5)..];
-		if (after.Length > 0 && after.All(char.IsDigit))
-		{
-			return folderName[..idxPos];
-		}
-		return folderName;
 	}
 
 	private static async Task AddResourceToArchiveAsync(ZipArchive archive, string sourceDir, string resourceType, string resourceName, Dictionary<string, string>? filesToInclude = null)
@@ -2071,7 +2057,7 @@ public partial class PatchService
 		}
 		else
 		{
-			if (!Directory.Exists(resourcePath))
+			if (!FolderExists(sourceDir, resourceName))
 			{
 				return;
 			}
@@ -6167,7 +6153,7 @@ public partial class PatchService
 					continue;
 				}
 				HashSet<string> targetEventKeys = [];
-				var targetCollisionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				HashSet<string> targetCollisionNames = [];
 				foreach (var evt2 in targetEvents.EnumerateArray())
 				{
 					var t = evt2.GetProperty("t").GetInt32();
@@ -8289,7 +8275,7 @@ public partial class PatchService
 		var baseCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 		foreach (var item in names)
 		{
-			var baseName = StripIdxSuffix(item);
+			var baseName = ResourceExportService.StripIndex(item);
 			baseCounts[baseName] = baseCounts.GetValueOrDefault(baseName) + 1;
 			if (baseCounts[baseName] > 1)
 			{
