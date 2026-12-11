@@ -10,7 +10,7 @@
 
 ### Changed
 
-- The data cache layout changed (schema 9), so caches written by older versions are rebuilt once.
+- The data cache layout changed (schema 10), so caches written by older versions are rebuilt once.
 - Rooms of data files made before GameMaker Studio 2 have an empty layer list instead of none, as in UndertaleModTool, so scripts can go through the layers of any room.
 
 ### Fixed
@@ -31,6 +31,8 @@
 - A patch that deletes an asset that stays because an earlier patch still uses it rebuilds its own code, so the code points at the right assets.
 - A function that a patch moves to another script ends up only under that script, also when the patch carries the code as assembly only or is merged with other patches, including ones that change the same script. When two patches change a script they carry as assembly only, the last patch wins and the merge reports the conflict.
 - Resources of one type that share a name are exported to their own folders and read back to the right one. Before, they wrote over each other, and a patch missed a change in the first of them.
+- Resources, scripts and code whose names differ only in case (`foo` and `Foo`) stay apart in exports, patches and merges. Before, they shared a folder, so one wrote over the other.
+- A patch notices a change of any tileset setting, such as transparency, smoothing, tile separation or tile ids. Before, a patch that changed only these left the tileset out.
 - New code whose name ends like a hashed folder name (two underscores and 12 hex digits) is kept by the apply. Before, it was removed as code the patch does not list.
 - Asset tags stay on their assets when an apply moves or deletes assets, and tags of new assets resolve after the import.
 - Sounds are placed by audio group name, and a failed audio group write makes the apply fail.
