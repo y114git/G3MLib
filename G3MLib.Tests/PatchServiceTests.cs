@@ -1903,12 +1903,14 @@ public class PatchServiceTests
             ];
             foreach (var codeMerge in new[] { false, true })
             {
-                var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseCodeMerge = codeMerge }, TestContext.Current.CancellationToken);
+                var merged = await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseCodeMerge = codeMerge, UsePropertyMerge = codeMerge }, TestContext.Current.CancellationToken);
                 Assert.True(merged.Success, merged.Error);
-                if (originalLower != null && originalUpper != null)
-                    Assert.Equal(0, merged.TotalConflicts);
+                // Both patches add to the list of scripts that run at the start, which only a property merge joins; without it the last patch's list wins
+                var lastListWins = originalLower == null && originalUpper == null && !codeMerge;
+                Assert.Equal(lastListWins ? 1 : 0, merged.TotalConflicts);
                 using var result = Read(output);
                 AssertCaseOnlyScripts(result, lower, upper);
+                Assert.Equal(lastListWins ? ["gml_GlobalScript_SCR_CASE"] : ["gml_GlobalScript_SCR_CASE", "gml_GlobalScript_scr_case"], result.GlobalInitScripts.Select(script => script.Code.Name.Content).Order(StringComparer.Ordinal));
             }
 
             var exported = Path.Combine(directory, "export");
@@ -1951,6 +1953,49 @@ public class PatchServiceTests
                 Assert.True(applied.Success, applied.Error);
                 using var result = Read(output);
                 Assert.Equal(after, result.Scripts.Select(s => s.Name.Content));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ScriptsThatShareANameAndDifferInCaseStayApart()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-casesame-").FullName;
+        try
+        {
+            string[] names = ["scr_a", "scr_a", "SCR_A", "SCR_A", "SCR_A__2", "Scr_a"];
+            string Make(string file, int changed)
+            {
+                var path = Path.Combine(directory, file);
+                using var data = GameMakerData.CreateNew2026LTS();
+                for (var i = 0; i <= names.Length; i++)
+                    data.Code.Add(new GameMakerCode { Name = data.Strings.MakeString("code_" + i) });
+                for (var i = 0; i < names.Length; i++)
+                    data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString(names[i]), Code = data.Code[i == changed ? names.Length : i] });
+                Write(path, data);
+                return path;
+            }
+            var original = Make("original.win", -1);
+            for (var i = 0; i < names.Length; i++)
+            {
+                var expected = names.Select((name, j) => (name, "code_" + (j == i ? names.Length : j)));
+                var modified = Make("modified.win", i);
+                var output = Path.Combine(directory, "out.win");
+                var applied = await PatchService.ApplyPatchAsync(original, await PatchAsync(original, modified), output, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.True(applied.Success, applied.Error);
+                using (var result = Read(output))
+                    Assert.Equal(expected, result.Scripts.Select(script => (script.Name.Content, script.Code.Name.Content)));
+
+                var exported = Path.Combine(directory, "export" + i);
+                using (var data = Read(modified))
+                    ResourceExportService.ExportTypes(data, exported, modified, ["Scripts"], TestContext.Current.CancellationToken);
+                using var target = Read(original);
+                Assert.True(ResourceImportService.Import("Scripts", target, Path.Combine(exported, "Scripts"), TestContext.Current.CancellationToken));
+                Assert.Equal(expected, target.Scripts.Select(script => (script.Name.Content, script.Code.Name.Content)));
             }
         }
         finally
@@ -2074,6 +2119,126 @@ public class PatchServiceTests
             Assert.True(applied.Success, applied.Error);
             using var result = Read(output);
             Assert.Equal(expected, Value(result.Backgrounds.ByName("ts_a"), property));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // A mark of each tileset: its border, whether its tile ids and transparency changed, the colour of its picture
+    private static string TilesetMarks(GameMakerData data, string directory)
+    {
+        var exported = Path.Combine(directory, Guid.NewGuid().ToString("N"));
+        ResourceExportService.ExportTilesets(data, exported);
+        return string.Join(' ', data.Backgrounds.Select(tileset => $"{tileset.Name.Content}:{tileset.GMS2OutputBorderX}{(tileset.GMS2TileIds[0].ID != 0 ? "i" : "")}{(tileset.Transparent ? "t" : "")}{GMImage.FromPng(File.ReadAllBytes(Path.Combine(exported, "Tilesets", tileset.Name.Content + ".png"))).ConvertToRawBgra().GetRawImageData()[0]}"));
+    }
+
+    private static string WriteTilesets(string directory, string file, string from, Action<GameMakerData> change)
+    {
+        var path = Path.Combine(directory, file);
+        using var data = from == null ? GameMakerData.CreateNew2026LTS() : Read(from);
+        if (from == null)
+        {
+            var image = new GMImage(16, 16);
+            var pixels = image.GetRawImageData();
+            for (var i = 0; i < pixels.Length; i += 4)
+                (pixels[i], pixels[i + 3]) = ((byte)(i / 4 % 16 / 4), 255);
+            AddPage(data);
+            data.EmbeddedTextures[0].TextureData.Image = image.ConvertToPng();
+            data.TexturePageItems.Clear();
+            for (var i = 0; i < 2; i++)
+            {
+                data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceX = (ushort)(i * 4), SourceWidth = 4, SourceHeight = 4, TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4 });
+                var tileset = (GameMakerBackground)NewResource(data, "Tilesets");
+                (tileset.Name, tileset.Texture) = (data.Strings.MakeString(i == 0 ? "ts_x" : "ts_y"), data.TexturePageItems[i]);
+                data.Backgrounds.Add(tileset);
+            }
+        }
+        change(data);
+        Write(path, data);
+        return path;
+    }
+
+    // Older versions put all tilesets into a patch that changes one
+    private static void AddAllTilesets(string patch, string modified, string directory)
+    {
+        var exported = Path.Combine(directory, Guid.NewGuid().ToString("N"));
+        using (var data = Read(modified))
+            ResourceExportService.ExportTilesets(data, exported);
+        using var archive = ZipFile.Open(patch, ZipArchiveMode.Update);
+        var folder = Assert.Single(archive.Entries.Select(entry => Path.GetDirectoryName(entry.FullName).Replace('\\', '/')).Where(name => name.EndsWith("Tilesets", StringComparison.Ordinal)).Distinct());
+        foreach (var file in Directory.GetFiles(Path.Combine(exported, "Tilesets")))
+        {
+            archive.Entries.FirstOrDefault(entry => entry.FullName == folder + "/" + Path.GetFileName(file))?.Delete();
+            archive.CreateEntryFromFile(file, folder + "/" + Path.GetFileName(file));
+        }
+    }
+
+    public static TheoryData<bool, bool, bool, bool> TilesetMerges
+    {
+        get
+        {
+            TheoryData<bool, bool, bool, bool> rows = [];
+            for (var bits = 0; bits < 16; bits++)
+                rows.Add((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0);
+            return rows;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TilesetMerges))]
+    public async Task AMergeKeepsTheTilesetsThatEachPatchChanged(bool sequential, bool reverse, bool firstCarriesAll, bool secondCarriesAll)
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-tilemerge-").FullName;
+        try
+        {
+            var original = WriteTilesets(directory, "original.win", null, _ => { });
+            async Task<string> Make(string name, bool carriesAll, Action<GameMakerBackground, GameMakerBackground> change)
+            {
+                var modified = WriteTilesets(directory, name + ".win", original, data => change(data.Backgrounds.ByName("ts_x"), data.Backgrounds.ByName("ts_y")));
+                var patch = await PatchAsync(original, modified);
+                if (carriesAll)
+                    AddAllTilesets(patch, modified, directory);
+                return patch;
+            }
+            async Task<(string Marks, int Conflicts)> Merge(params string[] patches)
+            {
+                if (reverse)
+                    Array.Reverse(patches);
+                var output = Path.Combine(directory, "out.win");
+                var merged = await MergeService.MergePatchesAsync(original, [.. patches], new MergeOptions { ApplyPath = output, UseSequentialMerge = sequential }, TestContext.Current.CancellationToken);
+                Assert.True(merged.Success, merged.Error);
+                using var result = Read(output);
+                return (TilesetMarks(result, directory), merged.TotalConflicts);
+            }
+            var first = await Make("first", firstCarriesAll, (x, _) => (x.GMS2OutputBorderX, x.Texture.SourceX) = (3, 8));
+            var second = await Make("second", secondCarriesAll, (_, y) =>
+            {
+                y.GMS2TileIds[0].ID = 1;
+                // The texture list of a patch that changes this replaces the whole list when patches apply one after another
+                y.Transparent = !sequential;
+            });
+            var third = await Make("third", secondCarriesAll, (x, _) => x.GMS2OutputBorderX = 5);
+            Assert.Equal((sequential ? "ts_x:32 ts_y:2i1" : "ts_x:32 ts_y:2it1", 0), await Merge(first, second));
+            Assert.Equal((reverse ? "ts_x:32 ts_y:21" : sequential ? "ts_x:50 ts_y:21" : "ts_x:52 ts_y:21", sequential ? 0 : 1), await Merge(first, third));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task APatchCarriesOnlyTheTilesetsThatChanged()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-tilecarry-").FullName;
+        try
+        {
+            var original = WriteTilesets(directory, "original.win", null, _ => { });
+            var patch = PatchFileSystem.LoadFromZip(await PatchAsync(original, WriteTilesets(directory, "modified.win", original, data => data.Backgrounds.ByName("ts_y").GMS2TileIds[0].ID = 1)));
+            Assert.DoesNotContain(patch.GetAllFilePaths(), path => path.Contains("EmbeddedTextures", StringComparison.Ordinal));
+            Assert.Equal(["Tilesets/ts_y.json", "Tilesets/ts_y.png"], patch.GetAllFilePaths().Where(path => path.StartsWith("Tilesets/", StringComparison.Ordinal)).Order());
         }
         finally
         {

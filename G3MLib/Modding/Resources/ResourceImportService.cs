@@ -2351,7 +2351,7 @@ public static partial class ResourceImportService
 		{
 			return result;
 		}
-		foreach (var (script, folder) in ResourceExportService.UniqueScriptFolders(data))
+		foreach (var (script, _, folder) in ResourceExportService.UniqueScriptFolders(data))
 		{
 			if (!string.IsNullOrWhiteSpace(script.Name.Content))
 			{

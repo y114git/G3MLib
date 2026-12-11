@@ -611,9 +611,9 @@ public static partial class ResourceExportService
 		var entries = UniqueScriptFolders(data);
 		if (filter != null)
 		{
-			entries = [.. entries.Where(((GameMakerScript Item, string ExportName) entry) => filter.Contains(entry.ExportName) || filter.Contains(entry.Item.Name?.Content ?? string.Empty))];
+			entries = [.. entries.Where(entry => filter.Contains(entry.Key) || filter.Contains(entry.ExportName) || filter.Contains(entry.Item.Name?.Content ?? string.Empty))];
 		}
-		CancellableParallel.ForEach(entries, delegate ((GameMakerScript Item, string ExportName) entry)
+		CancellableParallel.ForEach(entries, delegate ((GameMakerScript Item, string Key, string ExportName) entry)
 		{
 			var item = entry.Item;
 			var listItem2 = entry.ExportName;
@@ -631,42 +631,21 @@ public static partial class ResourceExportService
 		});
 	}
 
-	// Scripts that share a name are 'name', 'name__2' and so on
-	internal static List<(GameMakerScript Item, string ExportName)> UniqueScriptFolders(GameMakerData data)
+	// Scripts that share a name are 'name', 'name__2' and so on, which is also the key of their hash
+	internal static List<(GameMakerScript Item, string Key, string ExportName)> UniqueScriptFolders(GameMakerData data)
 	{
-		var used = new Dictionary<string, int>(StringComparer.Ordinal);
 		var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		var result = new List<(GameMakerScript, string)>(data.Scripts.Count);
-		foreach (var item in data.Scripts)
+		var result = new List<(GameMakerScript, string, string)>(data.Scripts.Count);
+		foreach (var (item, key) in ResourceHashService.BuildUniqueResourceKeys([.. data.Scripts.Where(script => script?.Name?.Content != null)], script => script.Name.Content))
 		{
-			if (item?.Name?.Content is not { } name)
-			{
-				continue;
-			}
-			var safeName = SafeName(name);
+			var folder = SafeName(item.Name.Content) + key[item.Name.Content.Length..];
 			// Folders that differ only in case are one folder on Windows and in a patch
-			if (taken.TryGetValue(safeName, out var takenName) && takenName != safeName)
+			if (!taken.Add(folder))
 			{
-				safeName = HashedName(name);
+				folder = HashedName(key);
+				taken.Add(folder);
 			}
-			taken.Add(safeName);
-			if (!used.TryGetValue(safeName, out var count))
-			{
-				used[safeName] = 1;
-				result.Add((item, safeName));
-				continue;
-			}
-			string uniqueName;
-			do
-			{
-				count++;
-				uniqueName = $"{safeName}__{count}";
-			}
-			while (taken.Contains(uniqueName));
-			taken.Add(uniqueName);
-			used[safeName] = count;
-			used[uniqueName] = 1;
-			result.Add((item, uniqueName));
+			result.Add((item, key, folder));
 		}
 		return result;
 	}
