@@ -1784,7 +1784,8 @@ public static partial class MergeService
 				return PngBytesEqual(content, original);
 			// The sprite index shifts when a patch adds sprites, so it does not tell that the tileset changed
 			return ParseJsonObject(content) is { } properties && ParseJsonObject(original) is { } originalProperties &&
-				properties.All(property => property.Key == "gms2ExportedSpriteIndex" || JsonNodeDeepEquals(property.Value, originalProperties[property.Key]));
+				properties.All(property => property.Key == "gms2ExportedSpriteIndex" || (originalProperties.TryGetPropertyValue(property.Key, out var originalValue) && JsonNodeDeepEquals(property.Value, originalValue))) &&
+				originalProperties.All(property => property.Key == "gms2ExportedSpriteIndex" || properties.ContainsKey(property.Key));
 		}
 
 		private Dictionary<string, byte[]> Export()

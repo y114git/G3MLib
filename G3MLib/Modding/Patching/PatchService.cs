@@ -1632,8 +1632,8 @@ public partial class PatchService
 		if (!changedNamesPerType.ContainsKey("Tilesets"))
 			return;
 		var original = originalHashes.GetValueOrDefault("TilesetProperties") ?? [];
-		HashSet<string> changed = [.. (modifiedHashes.GetValueOrDefault("TilesetProperties") ?? []).Where(hash => original.GetValueOrDefault(hash.Key) != hash.Value).Select(hash => hash.Key)];
-		changed.UnionWith(changedNamesPerType.GetValueOrDefault("Backgrounds") ?? []);
+		HashSet<string> changed = [.. (modifiedHashes.GetValueOrDefault("TilesetProperties") ?? []).Where(hash => original.GetValueOrDefault(hash.Key) != hash.Value).Select(hash => ResourceExportService.StripIndex(hash.Key))];
+		changed.UnionWith((changedNamesPerType.GetValueOrDefault("Backgrounds") ?? []).Select(ResourceExportService.StripIndex));
 		var changedPages = changedNamesPerType.GetValueOrDefault("EmbeddedTextures") ?? [];
 		HashSet<GameMakerEmbeddedTexture> pages = [.. (modifiedData.EmbeddedTextures ?? []).Where((_, i) => changedPages.Contains($"texture_{i:D4}"))];
 		changedNamesPerType["Tilesets"] = [.. modifiedData.Backgrounds
