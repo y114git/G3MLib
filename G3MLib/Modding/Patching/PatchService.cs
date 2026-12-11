@@ -1168,6 +1168,7 @@ public partial class PatchService
 				}
 				LogService.Log(ref logMessage7);
 				ExpandChangedCodeEntriesForTopology(modifiedData, changedNamesPerType);
+				KeepChangedTilesets(modifiedData, originalHashes, modifiedHashes, changedNamesPerType);
 				phaseSw.Restart();
 				LogService.Log("[PatchService] Exporting modified resources (selective)...");
 				ResourceExportService.UnmoddedAudioGroups.Value = changedNamesPerType.GetValueOrDefault("Sounds") is { Count: > 0 } ? FindUnmoddedAudioGroups(modifiedData, originalPath, modifiedPath) : null;
@@ -1623,6 +1624,21 @@ public partial class PatchService
 			}
 		}
 		return true;
+	}
+
+	// All tilesets have one hash. A patch carries those that changed or lie on a changed page, so it leaves the edits of other patches to the rest alone
+	private static void KeepChangedTilesets(GameMakerData modifiedData, Dictionary<string, Dictionary<string, string>> originalHashes, Dictionary<string, Dictionary<string, string>> modifiedHashes, Dictionary<string, HashSet<string>> changedNamesPerType)
+	{
+		if (!changedNamesPerType.ContainsKey("Tilesets"))
+			return;
+		var original = originalHashes.GetValueOrDefault("TilesetProperties") ?? [];
+		HashSet<string> changed = [.. (modifiedHashes.GetValueOrDefault("TilesetProperties") ?? []).Where(hash => original.GetValueOrDefault(hash.Key) != hash.Value).Select(hash => hash.Key)];
+		changed.UnionWith(changedNamesPerType.GetValueOrDefault("Backgrounds") ?? []);
+		var changedPages = changedNamesPerType.GetValueOrDefault("EmbeddedTextures") ?? [];
+		HashSet<GameMakerEmbeddedTexture> pages = [.. (modifiedData.EmbeddedTextures ?? []).Where((_, i) => changedPages.Contains($"texture_{i:D4}"))];
+		changedNamesPerType["Tilesets"] = [.. modifiedData.Backgrounds
+			.Where(tileset => tileset?.Name?.Content != null && (changed.Contains(tileset.Name.Content) || tileset.Texture?.TexturePage is { } page && pages.Contains(page)))
+			.Select(tileset => tileset.Name.Content)];
 	}
 
 	private static void ExpandChangedCodeEntriesForTopology(GameMakerData modifiedData, Dictionary<string, HashSet<string>> changedNamesPerType)
@@ -2825,7 +2841,7 @@ public partial class PatchService
 		}
 	}
 
-	internal static async Task<PatchApplyResult> ApplyPatchInMemoryAsync(GameMakerData data, string patchPath, string workingDataPath)
+	internal static async Task<PatchApplyResult> ApplyPatchInMemoryAsync(GameMakerData data, string patchPath, string workingDataPath, IReadOnlyCollection<string>? skippedFiles = null)
 	{
 		if (!File.Exists(patchPath))
 		{
@@ -2841,6 +2857,12 @@ public partial class PatchService
 			var patchLoadSw = Stopwatch.StartNew();
 			LogService.Log("[PatchService] Loading .g3mpatch file into memory for in-memory apply...");
 			var pfs = await Task.Run(() => PatchFileSystem.LoadFromZip(patchPath, loadExactPayloads: false)).ConfigureAwait(false);
+			if (skippedFiles is { Count: > 0 })
+			{
+				foreach (var path in skippedFiles)
+					pfs.RemoveFile(path);
+				pfs.RebuildDirectoryIndex();
+			}
 			patchLoadSw.Stop();
 			try
 			{
@@ -8230,6 +8252,9 @@ public partial class PatchService
 				}
 			}
 		}
+		// Without a changed background, only properties that concern no texture changed
+		if (!resourceTypes.Contains("Backgrounds"))
+			resourceTypes.Remove("Tilesets");
 		return resourceTypes;
 	}
 

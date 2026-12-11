@@ -957,6 +957,7 @@ public static partial class MergeService
 			var codeOwner = new Dictionary<string, string>(StringComparer.Ordinal);
 			// Every patch whose code a kept payload holds: one, or several after a code merge
 			var codeOwners = new Dictionary<string, List<PatchFileSystem>>(StringComparer.Ordinal);
+			var originalTilesets = new OriginalTilesets(originalData);
 
 			for (var pi = 0; pi < patchFileSystems.Length; pi++)
 			{
@@ -1000,6 +1001,20 @@ public static partial class MergeService
 
 					if (existingData.AsSpan().SequenceEqual(fileData))
 						continue;
+
+					// A patch can carry tilesets that it did not change
+					if (OriginalTilesets.IsTilesetPath(filePath))
+					{
+						if (originalTilesets.Has(filePath, fileData))
+							continue;
+						if (originalTilesets.Has(filePath, existingData))
+						{
+							finalPfs.AddFile(filePath, fileData);
+							fileOwner[filePath] = patchName;
+							filesAdded++;
+							continue;
+						}
+					}
 
 					// Patches that each add a sound fill the same first free audio slot; the audioID remap
 					// after the loop gives every new sound its own slot and payload.
@@ -1581,6 +1596,7 @@ public static partial class MergeService
 				report.AppendLine("| ---: | :---- | ------------: | :--------- |");
 			}
 
+			var unchangedTilesets = await FindUnchangedTilesetsAsync(currentData, normalizedPatchPaths).ConfigureAwait(false);
 			applyLoopSw.Start();
 			for (var i = 0; i < patchPaths.Count; i++)
 			{
@@ -1631,7 +1647,8 @@ public static partial class MergeService
 					applyResult = await PatchService.ApplyPatchInMemoryAsync(
 						currentData,
 						normalizedPatchPath,
-						currentDataPath).ConfigureAwait(false);
+						currentDataPath,
+						unchangedTilesets[i]).ConfigureAwait(false);
 
 					if (applyResult.Success)
 						currentKnownMd5 = null;
@@ -1748,6 +1765,78 @@ public static partial class MergeService
 				try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
 		}
 	}
+
+	/// <summary>The tileset files of the original game, exported when first needed.</summary>
+	private sealed class OriginalTilesets(GameMakerData data)
+	{
+		private Dictionary<string, byte[]>? _files;
+
+		public static bool IsTilesetPath(string path) => path.StartsWith("Tilesets/", StringComparison.OrdinalIgnoreCase);
+
+		public bool Has(string path, byte[] content)
+		{
+			_files ??= Export();
+			if (!_files.TryGetValue(path, out var original))
+				return false;
+			if (content.AsSpan().SequenceEqual(original))
+				return true;
+			if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+				return PngBytesEqual(content, original);
+			// The sprite index shifts when a patch adds sprites, so it does not tell that the tileset changed
+			return ParseJsonObject(content) is { } properties && ParseJsonObject(original) is { } originalProperties &&
+				properties.All(property => property.Key == "gms2ExportedSpriteIndex" || JsonNodeDeepEquals(property.Value, originalProperties[property.Key]));
+		}
+
+		private Dictionary<string, byte[]> Export()
+		{
+			var directory = Directory.CreateTempSubdirectory("g3mlib-merge-tilesets-").FullName;
+			try
+			{
+				ResourceExportService.ExportTilesets(data, directory);
+				var folder = Path.Combine(directory, "Tilesets");
+				return Directory.Exists(folder)
+					? Directory.GetFiles(folder).ToDictionary(file => "Tilesets/" + Path.GetFileName(file), File.ReadAllBytes, StringComparer.Ordinal)
+					: [];
+			}
+			finally
+			{
+				try { Directory.Delete(directory, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+			}
+		}
+	}
+
+	// For each patch, the tileset files that equal the original game's and that an earlier patch changed
+	private static async Task<HashSet<string>[]> FindUnchangedTilesetsAsync(GameMakerData originalData, string[] patchPaths)
+	{
+		HashSet<string>[] result = [.. patchPaths.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))];
+		List<int> carriers = [];
+		for (var i = 0; i < patchPaths.Length; i++)
+		{
+			var manifest = await TryReadPatchManifestAsync(patchPaths[i]).ConfigureAwait(false);
+			if (manifest?.Resources?.ContainsKey("Tilesets") == true)
+				carriers.Add(i);
+		}
+		if (carriers.Count < 2)
+			return result;
+
+		var original = new OriginalTilesets(originalData);
+		HashSet<string> changed = new(StringComparer.OrdinalIgnoreCase);
+		foreach (var i in carriers)
+		{
+			var patch = PatchFileSystem.LoadFromZip(patchPaths[i], loadExactPayloads: false);
+			foreach (var (path, content) in patch.GetAllFiles())
+			{
+				if (!OriginalTilesets.IsTilesetPath(path))
+					continue;
+				if (!original.Has(path, content))
+					changed.Add(path);
+				else if (changed.Contains(path))
+					result[i].Add(path);
+			}
+		}
+		return result;
+	}
+
 	// Asset Order Merge (union approach - preserves original indices)
 	private static Dictionary<string, List<string>> ExtractAssetOrder(GameMakerData data)
 	{

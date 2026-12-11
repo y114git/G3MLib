@@ -47,6 +47,7 @@ public static partial class ResourceHashService
 			["Sounds"] = HashSounds(data, dataFilePath),
 			["Paths"] = HashPaths(data),
 			["Tilesets"] = HashTilesets(data),
+			["TilesetProperties"] = HashTilesetProperties(data),
 			["Shaders"] = HashShaders(data),
 			["Timelines"] = HashTimelines(data),
 			["GameObjects"] = HashGameObjects(data),
@@ -1176,7 +1177,7 @@ public static partial class ResourceHashService
 		return new Dictionary<string, string>(result);
 	}
 
-	private static List<(T Item, string Key)> BuildUniqueResourceKeys<T>(List<T> items, Func<T, string> getName)
+	internal static List<(T Item, string Key)> BuildUniqueResourceKeys<T>(List<T> items, Func<T, string> getName)
 	{
 		var used = new Dictionary<string, int>(StringComparer.Ordinal);
 		var result = new List<(T, string)>(items.Count);
@@ -1548,6 +1549,39 @@ public static partial class ResourceHashService
 		return HashesByName(data.Paths, result);
 	}
 
+	// What the hash of a background leaves out, for each tileset; not a resource type
+	private static Dictionary<string, string> HashTilesetProperties(GameMakerData data)
+	{
+		Dictionary<GameMakerBackground, string> result = new(ReferenceEqualityComparer.Instance);
+		foreach (var tileset in data.Backgrounds ?? [])
+		{
+			if (tileset?.Name?.Content != null)
+			{
+				result[tileset] = JsonHash(w =>
+				{
+					w.WriteStartObject();
+					WriteTileProperties(w, tileset);
+					w.WriteEndObject();
+				});
+			}
+		}
+		return HashesByName(data.Backgrounds ?? [], result);
+	}
+
+	private static void WriteTileProperties(Utf8JsonWriter w, GameMakerBackground tileset)
+	{
+		w.WriteNumber("unknownAlways2", tileset.GMS2UnknownAlways2);
+		w.WriteNumber("separationX", tileset.GMS2TileSeparationX);
+		w.WriteNumber("separationY", tileset.GMS2TileSeparationY);
+		w.WriteNumber("itemsPerTile", tileset.GMS2ItemsPerTileCount);
+		w.WriteStartArray("tileIds");
+		foreach (var id in tileset.GMS2TileIds ?? [])
+		{
+			w.WriteNumberValue(id.ID);
+		}
+		w.WriteEndArray();
+	}
+
 	private static Dictionary<string, string> HashTilesets(GameMakerData data)
 	{
 		if (data.Backgrounds == null)
@@ -1584,16 +1618,7 @@ public static partial class ResourceHashService
 				w.WriteBoolean("transparent", current.Transparent);
 				w.WriteBoolean("smooth", current.Smooth);
 				w.WriteBoolean("preload", current.Preload);
-				w.WriteNumber("unknownAlways2", current.GMS2UnknownAlways2);
-				w.WriteNumber("separationX", current.GMS2TileSeparationX);
-				w.WriteNumber("separationY", current.GMS2TileSeparationY);
-				w.WriteNumber("itemsPerTile", current.GMS2ItemsPerTileCount);
-				w.WriteStartArray("tileIds");
-				foreach (var id in current.GMS2TileIds ?? [])
-				{
-					w.WriteNumberValue(id.ID);
-				}
-				w.WriteEndArray();
+				WriteTileProperties(w, current);
 				var texture = current.Texture;
 				if (texture != null)
 				{
