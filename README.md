@@ -1,6 +1,6 @@
 # G3MLib
 
-G3MLib reads, writes, analyzes, decompiles, and modifies GameMaker data files.
+.NET library for reading, writing, analyzing, decompiling, patching, and merging GameMaker data.win files.
 
 <p align="center">
   <a href="https://g3m.gitbook.io/g3m-wiki/g3mlib/comparison">What is the difference between G3MLib and UndertaleModLib?</a>

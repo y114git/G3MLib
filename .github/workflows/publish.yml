@@ -19,7 +19,7 @@ jobs:
     environment: nuget
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,12 +30,23 @@ jobs:
       - name: Tagged commit must be on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
       - name: Tag must match the project version
+        id: version
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' G3MLib/G3MLib.csproj | head -n 1)
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} does not match version $version"; exit 1; }
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - run: dotnet pack G3MLib/G3MLib.csproj --configuration Release --output out
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
         with:
           user: ${{ vars.NUGET_USER }}
       - run: dotnet nuget push "out/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ steps.version.outputs.value }}
+          body: "NuGet package: https://www.nuget.org/packages/G3MLib/${{ steps.version.outputs.value }}"
+          draft: false
+          prerelease: false
+          make_latest: true
