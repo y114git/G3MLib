@@ -1,10 +1,13 @@
 name: Publish G3MLib
 
-# Runs when a version tag such as v1.1.4 is pushed: all six test runners must pass,
-# then the package goes to nuget.org through trusted publishing (no API key stored).
+# Runs when a version tag such as 1.1.10 is pushed: all six test runners must pass,
+# then the package goes to nuget.org through trusted publishing (no API key stored)
+# and a GitHub Release is created with the NuGet link.
 on:
   push:
-    tags: ['v*']
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
 
 permissions:
   contents: read
@@ -33,7 +36,8 @@ jobs:
         id: version
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' G3MLib/G3MLib.csproj | head -n 1)
-          test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} does not match version $version"; exit 1; }
+          tag_ver="${GITHUB_REF_NAME#v}"
+          test "$version" = "$tag_ver" || { echo "tag ${GITHUB_REF_NAME} does not match version $version"; exit 1; }
           echo "value=$version" >> "$GITHUB_OUTPUT"
       - run: dotnet pack G3MLib/G3MLib.csproj --configuration Release --output out
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
@@ -44,7 +48,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ steps.version.outputs.value }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.version.outputs.value }}
           body: "NuGet package: https://www.nuget.org/packages/G3MLib/${{ steps.version.outputs.value }}"
           draft: false
