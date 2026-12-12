@@ -1,9 +1,33 @@
-# G3MLib
+<!-- markdownlint-disable MD013 MD033 MD041 -->
 
-.NET library for reading, writing, analyzing, decompiling, patching, and merging GameMaker data.win files.
+<h1 align="center">G3MLib</h1>
+<p align="center">
+  .NET library for reading, writing, analyzing, decompiling, patching, and merging GameMaker data.win files.
+</p>
 
 <p align="center">
-  <a href="https://g3m.gitbook.io/g3m-wiki/g3mlib/comparison">What is the difference between G3MLib and UndertaleModLib?</a>
+  <a href="https://www.nuget.org/packages/G3MLib"><img src="https://img.shields.io/nuget/v/G3MLib?style=for-the-badge" alt="NuGet version"></a>
+  <a href="https://www.nuget.org/packages/G3MLib"><img src="https://img.shields.io/nuget/dt/G3MLib?style=for-the-badge" alt="NuGet downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/y114git/G3MLib?style=for-the-badge" alt="License"></a>
+  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10">
+</p>
+
+<p align="center">
+  <a href="https://www.nuget.org/packages/G3MLib">NuGet</a>
+  ·
+  <a href="https://g3m.gitbook.io/g3mwiki/main/g3mlib">Wiki</a>
+  ·
+  <a href="https://github.com/y114git/G3MLib/issues">Issues</a>
+  ·
+  <a href="CHANGELOG.md">Changelog</a>
+  ·
+  <a href="https://discord.gg/2MFdvFfD9a">Discord</a>
+  ·
+  <a href="https://t.me/y_maintg">Telegram</a>
+</p>
+
+<p align="center">
+  <a href="https://g3m.gitbook.io/g3mwiki/main/g3mlib/comparison">What is the difference between G3MLib and UndertaleModLib?</a>
 </p>
 
 The `G3MLib.Analyzer` namespaces provide GML compilation, decompilation, bytecode analysis, and game-specific macro resolution.
