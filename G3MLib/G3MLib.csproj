@@ -12,7 +12,7 @@
     <Authors>Y114</Authors>
     <Copyright>Copyright © 2026 Y114</Copyright>
     <Description>.NET library for reading, writing, analyzing, decompiling, patching, and merging GameMaker data files.</Description>
-    <PackageTags>gamemaker;gamemaker-studio;data-win;modding;patching;decompiler;compiler</PackageTags>
+    <PackageTags>gamemaker;gamemaker-studio;data-win;modding;patching;decompiler;compiler;undertalemodlib;deltarune;undertale;pizza-tower;gml;merging;g3mpatch;xdelta</PackageTags>
     <PackageProjectUrl>https://github.com/y114git/G3MLib</PackageProjectUrl>
     <RepositoryUrl>https://github.com/y114git/G3MLib.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
