@@ -8,6 +8,7 @@ using System.Text.Json;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
+using G3MLib.Modding.Resources;
 using ImageMagick;
 
 namespace G3MLib.Modding.Diffing;
@@ -133,13 +134,16 @@ public static class DiffService
 			TotalChanged = resourceSummary?.TotalChanged,
 			TotalNew = resourceSummary?.TotalNew,
 			TotalDeleted = resourceSummary?.TotalDeleted,
-			ByType = resourceSummary?.ByType.Where(kvp => kvp.Value.Changed.Count > 0 || kvp.Value.New.Count > 0 || kvp.Value.Deleted.Count > 0).ToDictionary(kvp => kvp.Key, kvp => new DiffTypeSummary
+			ByType = resourceSummary?.ByType.Where(kvp => kvp.Value.Changed.Count > 0 || kvp.Value.New.Count > 0 || kvp.Value.Deleted.Count > 0 || kvp.Value.NotCompared.Count > 0).ToDictionary(kvp => kvp.Key, kvp => new DiffTypeSummary
 			{
 				Changed = kvp.Value.Changed.Count,
 				New = kvp.Value.New.Count,
-				Deleted = kvp.Value.Deleted.Count
+				Deleted = kvp.Value.Deleted.Count,
+				NotCompared = kvp.Value.NotCompared.Count
 			}, StringComparer.OrdinalIgnoreCase),
-			TextDiffCount = resourceSummary?.TextDiffs.Count
+			TextDiffCount = resourceSummary?.TextDiffs.Count,
+			TotalNotCompared = resourceSummary?.TotalNotCompared,
+			Warnings = resourceSummary is null ? [] : [.. resourceSummary.Warnings]
 		};
 	}
 
@@ -219,9 +223,14 @@ public static class DiffService
 		sb.AppendLine();
 		if (hash1 == hash2)
 		{
-			sb.AppendLine("Files are **identical** (same MD5 hash).");
-			LogService.ProgressComplete();
-			return new ResourceDiffSummary();
+			if (sameFile)
+			{
+				sb.AppendLine("Files are **identical** (same MD5 hash).");
+				LogService.ProgressComplete();
+				return new ResourceDiffSummary();
+			}
+			sb.AppendLine("The data files are **identical** (same MD5 hash). Pictures and audio kept in files next to them can still differ, so they are compared below.");
+			sb.AppendLine();
 		}
 		var resourceDiffs = await CompareWinFilesAsync(new DiffSide(file1Path, hash1, cached1), new DiffSide(file2Path, hash2, cached2), reportMode, cacheOptions).ConfigureAwait(false);
 		_ = resourceDiffs.TotalChanged;
@@ -229,6 +238,7 @@ public static class DiffService
 		_ = resourceDiffs.TotalDeleted;
 		LogService.Progress(92, 100);
 		AppendSummaryTable(sb, resourceDiffs);
+		AppendNotCompared(sb, resourceDiffs);
 		AppendResourceDetails(sb, resourceDiffs, reportMode);
 		if (RequiresBinaryAnalysis(resourceDiffs))
 		{
@@ -536,6 +546,10 @@ public static class DiffService
 		sb.AppendLine("> - **Changed** = exists in both, but content differs");
 		sb.AppendLine("> - **New** = exists in File 2, not in File 1");
 		sb.AppendLine("> - **Deleted** = exists in File 1, not in File 2");
+		if (summary.TotalNotCompared > 0)
+		{
+			sb.AppendLine("> - **Not compared** = exists in both, but its pictures or audio could not be read in one of them, so it is not known whether it changed; not part of the total");
+		}
 		sb.AppendLine();
 		sb.AppendLine("| Category | Count |");
 		sb.AppendLine("|:---------|------:|");
@@ -567,14 +581,46 @@ public static class DiffService
 		handler.AppendFormatted(summary.TotalChanged + summary.TotalNew + summary.TotalDeleted);
 		handler.AppendLiteral("** |");
 		stringBuilder5.AppendLine(CultureInfo.InvariantCulture, ref handler);
+		if (summary.TotalNotCompared > 0)
+		{
+			sb.AppendLine(CultureInfo.InvariantCulture, $"| Not compared | {summary.TotalNotCompared} |");
+		}
 		sb.AppendLine();
 	}
+
+	private static void AppendNotCompared(StringBuilder sb, ResourceDiffSummary summary)
+	{
+		if (summary.Warnings.Count == 0 && summary.UnreadFiles.Count == 0)
+		{
+			return;
+		}
+		sb.AppendLine("## Not Compared");
+		sb.AppendLine();
+		foreach (var warning in summary.Warnings)
+		{
+			sb.AppendLine(CultureInfo.InvariantCulture, $"> **Warning:** {warning}");
+			sb.AppendLine();
+		}
+		if (summary.UnreadFiles.Count > 0)
+		{
+			sb.AppendLine("Files next to the data files that could not be read:");
+			sb.AppendLine();
+			foreach (var file in summary.UnreadFiles)
+			{
+				sb.AppendLine(CultureInfo.InvariantCulture, $"- {file}");
+			}
+			sb.AppendLine();
+		}
+	}
+
+	private static string Describe(NotComparedResource item) =>
+		$"{(item.Kind == ContentKind.Audio ? "audio" : "pictures")} could not be read in {(item.UnreadInFirst && item.UnreadInSecond ? "either file" : item.UnreadInFirst ? "File 1" : "File 2")}";
 
 	private static void AppendResourceList(StringBuilder sb, ResourceDiffSummary summary)
 	{
 		foreach (var (resourceType, changes) in summary.ByType)
 		{
-			if (changes.Changed.Count == 0 && changes.New.Count == 0 && changes.Deleted.Count == 0)
+			if (changes.Changed.Count == 0 && changes.New.Count == 0 && changes.Deleted.Count == 0 && changes.NotCompared.Count == 0)
 			{
 				continue;
 			}
@@ -626,6 +672,16 @@ public static class DiffService
 					handler.AppendFormatted(name2);
 					handler.AppendLiteral("`");
 					stringBuilder6.AppendLine(CultureInfo.InvariantCulture, ref handler);
+				}
+				sb.AppendLine();
+			}
+			if (changes.NotCompared.Count > 0)
+			{
+				sb.AppendLine(CultureInfo.InvariantCulture, $"### Not compared ({changes.NotCompared.Count})");
+				sb.AppendLine();
+				foreach (var item in changes.NotCompared)
+				{
+					sb.AppendLine(CultureInfo.InvariantCulture, $"- `{item.Name}`: {Describe(item)}");
 				}
 				sb.AppendLine();
 			}
@@ -761,7 +817,7 @@ public static class DiffService
 		sb.AppendLine();
 		if (ResourceTypeChanged(resourceDiffs, "Sprites"))
 		{
-			AppendSpriteFrameAnalysis(sb, firstData, secondData);
+			AppendSpriteFrameAnalysis(sb, firstData, secondData, resourceDiffs);
 		}
 		CompareNamedList("Variables", firstData.Variables, secondData.Variables, v => v?.Name?.Content);
 		CompareNamedList("Functions", firstData.Functions, secondData.Functions, f => f?.Name?.Content);
@@ -1118,25 +1174,34 @@ public static class DiffService
 		return refs.ToDictionary(kvp => kvp.Key, kvp => string.Join(", ", kvp.Value.OrderBy(v => v, StringComparer.Ordinal).Take(8)));
 	}
 
-	private static void AppendSpriteFrameAnalysis(StringBuilder sb, GameMakerData firstData, GameMakerData secondData)
+	private static void AppendSpriteFrameAnalysis(StringBuilder sb, GameMakerData firstData, GameMakerData secondData, ResourceDiffSummary summary)
 	{
 		if (firstData.Sprites == null || secondData.Sprites == null)
 		{
 			return;
 		}
-		var sprites1 = firstData.Sprites.Where(s => s?.Name?.Content != null).ToDictionary(s => s.Name.Content, StringComparer.Ordinal);
-		var sprites2 = secondData.Sprites.Where(s => s?.Name?.Content != null).ToDictionary(s => s.Name.Content, StringComparer.Ordinal);
+		var sprites1 = firstData.Sprites.Where(s => s?.Name?.Content != null).GroupBy(s => s.Name.Content, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+		var sprites2 = secondData.Sprites.Where(s => s?.Name?.Content != null).GroupBy(s => s.Name.Content, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+		var parts1 = summary.FirstContent?.GetValueOrDefault("Sprites");
+		var parts2 = summary.SecondContent?.GetValueOrDefault("Sprites");
 		List<string> rows = [];
-		using var worker = new TextureWorker();
 		foreach (var name in sprites1.Keys.Intersect(sprites2.Keys, StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal))
 		{
 			var left = sprites1[name];
 			var right = sprites2[name];
+			var leftParts = parts1?.GetValueOrDefault(name)?.Parts ?? [];
+			var rightParts = parts2?.GetValueOrDefault(name)?.Parts ?? [];
 			var minFrames = Math.Min(left.Textures.Count, right.Textures.Count);
 			var changedFrames = 0;
+			var unreadFrames = 0;
 			for (var i = 0; i < minFrames; i++)
 			{
-				if (SpriteFrameHash(worker, left, i) != SpriteFrameHash(worker, right, i))
+				var (l, r) = (leftParts.ElementAtOrDefault(i) ?? "", rightParts.ElementAtOrDefault(i) ?? "");
+				if (l.Length == 0 && left.Textures[i]?.Texture != null || r.Length == 0 && right.Textures[i]?.Texture != null)
+				{
+					unreadFrames++;
+				}
+				else if (l != r)
 				{
 					changedFrames++;
 				}
@@ -1144,9 +1209,9 @@ public static class DiffService
 			var addedFrames = Math.Max(0, right.Textures.Count - left.Textures.Count);
 			var removedFrames = Math.Max(0, left.Textures.Count - right.Textures.Count);
 			var metadataChanged = left.Width != right.Width || left.Height != right.Height || left.OriginX != right.OriginX || left.OriginY != right.OriginY || left.MarginLeft != right.MarginLeft || left.MarginTop != right.MarginTop || left.MarginRight != right.MarginRight || left.MarginBottom != right.MarginBottom || left.BBoxMode != right.BBoxMode || left.Transparent != right.Transparent || left.Smooth != right.Smooth || left.Preload != right.Preload;
-			if (changedFrames != 0 || addedFrames != 0 || removedFrames != 0 || metadataChanged)
+			if (changedFrames != 0 || addedFrames != 0 || removedFrames != 0 || metadataChanged || unreadFrames != 0)
 			{
-				rows.Add($"| `{name}` | {left.Textures.Count} -> {right.Textures.Count} | {changedFrames} | {addedFrames} | {removedFrames} | {metadataChanged} |");
+				rows.Add($"| `{name}` | {left.Textures.Count} -> {right.Textures.Count} | {changedFrames} | {addedFrames} | {removedFrames} | {unreadFrames} | {metadataChanged} |");
 				if (rows.Count >= 80)
 				{
 					break;
@@ -1159,31 +1224,13 @@ public static class DiffService
 		}
 		sb.AppendLine("### Sprite Frame Differences");
 		sb.AppendLine();
-		sb.AppendLine("| Sprite | Frames | Changed Frames | Added Frames | Removed Frames | Metadata Changed |");
-		sb.AppendLine("|:-------|:-------|---------------:|-------------:|---------------:|:-----------------|");
+		sb.AppendLine("| Sprite | Frames | Changed Frames | Added Frames | Removed Frames | Unread Frames | Metadata Changed |");
+		sb.AppendLine("|:-------|:-------|---------------:|-------------:|---------------:|--------------:|:-----------------|");
 		foreach (var row in rows)
 		{
 			sb.AppendLine(row);
 		}
 		sb.AppendLine();
-	}
-
-	private static string SpriteFrameHash(TextureWorker worker, GameMakerSprite sprite, int frameIndex)
-	{
-		var tpi = sprite.Textures.ElementAtOrDefault(frameIndex)?.Texture;
-		if (tpi == null)
-		{
-			return "<null>";
-		}
-		try
-		{
-			using var image = worker.GetTextureFor(tpi, $"{sprite.Name?.Content ?? "sprite"}_{frameIndex}");
-			return Convert.ToHexStringLower(SHA256.HashData(image.ToByteArray(MagickFormat.Png)));
-		}
-		catch
-		{
-			return "<decode-error>";
-		}
 	}
 
 	private static async Task CollectTextDiffsAsync(string dir1, string dir2, string resourceName, string resourceType, List<TextFileDiff> textDiffs, DiffReportMode reportMode)
@@ -1346,6 +1393,15 @@ public static class DiffService
 	{
 		var (file1Path, file1Md5, cached1) = first;
 		var (file2Path, file2Md5, cached2) = second;
+		// A cache written without the content checks cannot tell what was read, so such a file is hashed again.
+		var cachedContent1 = cached1?.Content;
+		var cachedContent2 = cached2?.Content;
+		cached1 = cachedContent1 is null ? null : cached1;
+		cached2 = cachedContent2 is null ? null : cached2;
+		Dictionary<string, Dictionary<string, ResourceContent>> content1;
+		Dictionary<string, Dictionary<string, ResourceContent>> content2;
+		IReadOnlyList<ExternalFile> files1;
+		IReadOnlyList<ExternalFile> files2;
 		var summary = new ResourceDiffSummary();
 		var tempDir = Path.Combine(TempRoot.Path, $"g3mlib_diff_{Guid.NewGuid():N}");
 		var export1Dir = Path.Combine(tempDir, "file1");
@@ -1362,6 +1418,8 @@ public static class DiffService
 			if (cached1 != null)
 			{
 				hashes1 = cached1.ResourceHashes;
+				content1 = cachedContent1 ?? [];
+				files1 = cached1.ExternalFiles ?? [];
 				var handler = new LogInterpolatedStringHandler(32, 2, out shouldAppend);
 				if (shouldAppend)
 				{
@@ -1379,7 +1437,8 @@ public static class DiffService
 				using var firstData = await GameMakerIO.ReadAsync(stream).ConfigureAwait(false);
 				var loadTime = diffPhaseSw.Elapsed;
 				diffPhaseSw.Restart();
-				hashes1 = ResourceHashService.HashAll(firstData, file1Path);
+				var set1 = ResourceHashService.HashAllWithContent(firstData, file1Path);
+				(hashes1, content1, files1) = (set1.Hashes, set1.Content, set1.ExternalFiles);
 				var info = new DataFileInfo
 				{
 					Filename = Path.GetFileName(file1Path),
@@ -1411,6 +1470,8 @@ public static class DiffService
 			if (cached2 != null)
 			{
 				hashes2 = cached2.ResourceHashes;
+				content2 = cachedContent2 ?? [];
+				files2 = cached2.ExternalFiles ?? [];
 				var logMessage3 = new LogInterpolatedStringHandler(32, 2, out shouldAppend);
 				if (shouldAppend)
 				{
@@ -1428,7 +1489,8 @@ public static class DiffService
 				using var firstData = await GameMakerIO.ReadAsync(stream).ConfigureAwait(false);
 				var loadTime = diffPhaseSw.Elapsed;
 				diffPhaseSw.Restart();
-				hashes2 = ResourceHashService.HashAll(firstData, file2Path);
+				var set2 = ResourceHashService.HashAllWithContent(firstData, file2Path);
+				(hashes2, content2, files2) = (set2.Hashes, set2.Content, set2.ExternalFiles);
 				var info2 = new DataFileInfo
 				{
 					Filename = Path.GetFileName(file2Path),
@@ -1473,17 +1535,25 @@ public static class DiffService
 				{
 					changes.Deleted.Add(name2);
 				}
+				var typeContent1 = content1.GetValueOrDefault(resourceType);
+				var typeContent2 = content2.GetValueOrDefault(resourceType);
 				foreach (var name3 in names1.Intersect(names2))
 				{
-					if (h1[name3] != h2[name3])
+					var (changed, notCompared) = CompareContent(name3, h1[name3], h2[name3], typeContent1?.GetValueOrDefault(name3), typeContent2?.GetValueOrDefault(name3));
+					if (changed)
 					{
 						changes.Changed.Add(name3);
+					}
+					else if (notCompared is not null)
+					{
+						changes.NotCompared.Add(notCompared);
 					}
 				}
 				summary.ByType[resourceType] = changes;
 				summary.TotalChanged += changes.Changed.Count;
 				summary.TotalNew += changes.New.Count;
 				summary.TotalDeleted += changes.Deleted.Count;
+				summary.TotalNotCompared += changes.NotCompared.Count;
 				if (changes.Changed.Count > 0 || changes.New.Count > 0 || changes.Deleted.Count > 0)
 				{
 					changedTypes.Add(resourceType);
@@ -1500,6 +1570,15 @@ public static class DiffService
 				logMessage5.AppendFormatted(ResourceTypes.Length);
 			}
 			LogService.Log(ref logMessage5);
+			summary.FirstContent = content1;
+			summary.SecondContent = content2;
+			summary.UnreadFiles.AddRange(UnreadFiles("File 1", files1).Concat(UnreadFiles("File 2", files2)));
+			if (summary.TotalNotCompared > 0)
+			{
+				var warning = $"{summary.TotalNotCompared} resource(s) in both files were not compared because their pictures or audio could not be read, so it is not known whether they changed. They are not counted as changes. To compare them, keep each data file in its game folder with the texture group folders, audio group files and streamed audio files that come with it, then compare again.";
+				summary.Warnings.Add(warning);
+				LogService.Warning(warning);
+			}
 			LogService.Progress(50, 100);
 			var textDiffTypes = (reportMode == DiffReportMode.Full) ? changedTypes.ToList() : [.. changedTypes.Where(type => !BinaryHeavyResourceTypes.Contains(type))];
 			if (textDiffTypes.Count > 0)
@@ -1605,6 +1684,24 @@ public static class DiffService
 			}
 		}
 	}
+
+	// Pictures and audio are compared by what they are, not where they are kept, and what either file could not read is not called the same or different.
+	private static (bool Changed, NotComparedResource? NotCompared) CompareContent(string name, string hash1, string hash2, ResourceContent? first, ResourceContent? second)
+	{
+		if (first is null || second is null)
+		{
+			return (hash1 != hash2, null);
+		}
+		return first.Matches(second) switch
+		{
+			false => (true, null),
+			true => (false, null),
+			null => (false, new NotComparedResource(name, (first.Unread ?? second.Unread).GetValueOrDefault(), first.Unread is not null, second.Unread is not null))
+		};
+	}
+
+	private static IEnumerable<string> UnreadFiles(string side, IReadOnlyList<ExternalFile> files) =>
+		files.Where(file => !file.Read).Select(file => $"{side}: `{file.Path}` ({(file.Size < 0 ? "missing" : "could not be read")})");
 
 	private static async Task<DiffResourceTypeChanges> CompareResourceTypeAsync(string dir1, string dir2)
 	{

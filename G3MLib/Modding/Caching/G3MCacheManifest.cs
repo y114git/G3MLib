@@ -4,7 +4,7 @@ namespace G3MLib.Modding.Caching;
 
 public sealed class G3MCacheManifest
 {
-	public const int CurrentSchema = 11;
+	public const int CurrentSchema = 12;
 
 	[JsonPropertyName("schema")]
 	public int Schema { get; set; } = CurrentSchema;
@@ -32,6 +32,10 @@ public sealed class G3MCacheManifest
 
 	[JsonPropertyName("audioGroups")]
 	public List<G3MCacheAudioGroupStamp>? AudioGroups { get; set; }
+
+	/// <summary>Texture group, audio group and streamed sound files the cached hashes were made from, as they were before they were read.</summary>
+	[JsonPropertyName("externalFiles")]
+	public List<Resources.ExternalFile>? ExternalFiles { get; set; }
 }
 
 public sealed class G3MCacheAudioGroupStamp
