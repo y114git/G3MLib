@@ -38,9 +38,9 @@
     <PackageReference Include="Fody" Version="6.9.3" PrivateAssets="all" />
     <!-- 15.x renames AlphaOption and drops Intel macOS builds; stay on 14.x until that move is planned. -->
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="14.17.2" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.12.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Scripting.Common" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.13.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Scripting.Common" Version="5.13.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="PropertyChanged.Fody" Version="4.1.0" PrivateAssets="all" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
