@@ -19,14 +19,14 @@ public static class ScriptingUtil
     /// </summary>
     public static ScriptOptions CreateDefaultScriptOptions()
     {
-        return ScriptOptions.Default
+        var options = ScriptOptions.Default
             .AddImports("G3MLib.DataFile", "G3MLib.DataFile.Models", "G3MLib.DataFile.Decompiler",
                         "G3MLib.DataFile.Scripting", "G3MLib.DataFile.Compiler",
                         "G3MLib.DataFile.Util",
                         "System", "System.IO", "System.Collections.Generic", "System.Linq", "System.Text",
                         "System.Text.Json", "System.Text.RegularExpressions", "System.Threading.Tasks",
-                        "ImageMagick")
-            .AddReferences(typeof(GameMakerObject).GetTypeInfo().Assembly,
+                        "ImageMagick");
+        Assembly[] references = [typeof(GameMakerObject).GetTypeInfo().Assembly,
                             typeof(Regex).GetTypeInfo().Assembly,
                             typeof(System.Text.Json.JsonSerializer).GetTypeInfo().Assembly,
                             typeof(ParallelEnumerable).GetTypeInfo().Assembly,
@@ -34,9 +34,22 @@ public static class ScriptingUtil
                             typeof(ImageMagick.MagickImage).GetTypeInfo().Assembly,
                             typeof(Analyzer.Decompiler.DecompileContext).Assembly,
                             // UndertaleModTool references Newtonsoft.Json for its scripts, and many community scripts read JSON with it
-                            typeof(Newtonsoft.Json.JsonConvert).Assembly)
-            .WithEmitDebugInformation(true); // When script throws an exception, adds an exception location (line number)
+                            typeof(Newtonsoft.Json.JsonConvert).Assembly];
+#if ANDROID
+        // The assemblies of an Android app have no file and the framework has no reference pack: every loaded assembly is referenced from its metadata in memory.
+        options = options.WithReferences(AppDomain.CurrentDomain.GetAssemblies().Concat(references).Distinct().Where(a => !a.IsDynamic).Select(InMemoryReference).OfType<Microsoft.CodeAnalysis.MetadataReference>());
+#else
+        options = options.AddReferences(references);
+#endif
+        return options.WithEmitDebugInformation(true); // When script throws an exception, adds an exception location (line number)
     }
+
+#if ANDROID
+    private static unsafe Microsoft.CodeAnalysis.MetadataReference? InMemoryReference(Assembly assembly) =>
+        System.Reflection.Metadata.AssemblyExtensions.TryGetRawMetadata(assembly, out var blob, out var length)
+            ? Microsoft.CodeAnalysis.AssemblyMetadata.Create(Microsoft.CodeAnalysis.ModuleMetadata.CreateFromMetadata((IntPtr)blob, length)).GetReference()
+            : null;
+#endif
 
     /// <summary>
     /// Prettifies/stringifies a scripting-caused exception object, dealing with script stack traces and aggregate exceptions.
