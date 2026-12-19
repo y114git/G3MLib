@@ -131,10 +131,13 @@ public partial class MagickImage
             var scaleX = geometry.Width > 0 ? (double)geometry.Width / Columns : double.PositiveInfinity;
             var scaleY = geometry.Height > 0 ? (double)geometry.Height / Rows : double.PositiveInfinity;
             var scale = Math.Min(scaleX, scaleY);
-            newWidth = Math.Max(1, (int)Math.Round(Columns * scale));
-            newHeight = Math.Max(1, (int)Math.Round(Rows * scale));
-            if ((long)newWidth * newHeight * 4 > Array.MaxLength)
+            var maxPixels = Array.MaxLength / 4;
+            var scaledWidth = Math.Max(1.0, Math.Round(Columns * scale));
+            var scaledHeight = Math.Max(1.0, Math.Round(Rows * scale));
+            if (scaledWidth > maxPixels || scaledHeight > maxPixels || (long)scaledWidth * (long)scaledHeight > maxPixels)
                 throw new MagickException("The resized picture is too large.");
+            newWidth = (int)scaledWidth;
+            newHeight = (int)scaledHeight;
         }
 
         if (newWidth == Columns && newHeight == Rows)

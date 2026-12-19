@@ -20,7 +20,7 @@ internal static class DdsCodec
             throw new MagickException("The data is not a DDS picture.");
         var height = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
         var width = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
-        if (width == 0 || height == 0 || (long)width * height * 4 > Array.MaxLength)
+        if (width == 0 || height == 0 || (ulong)width * height > (ulong)Array.MaxLength / 4)
             throw new MagickException("The DDS picture has no usable size.");
         return ((int)width, (int)height);
     }
@@ -125,8 +125,7 @@ internal static class DdsCodec
         BinaryPrimitives.WriteUInt32LittleEndian(header[108..], caps);
     }
 
-    // A block holds 16 RGBA pixels (64 bytes). Alpha is fitted between its smallest and largest value, color between the smallest and largest
-    // value of each channel.
+    // A block holds 16 RGBA pixels (64 bytes). Alpha is fitted between its smallest and largest value, color between the farthest pair of visible pixels.
     private static void EncodeBlock(ReadOnlySpan<byte> pixels, Span<byte> block)
     {
         int minAlpha = 255, maxAlpha = 0;
@@ -153,21 +152,37 @@ internal static class DdsCodec
         var anyVisible = false;
         for (var i = 0; i < 16; i++)
             anyVisible |= pixels[i * 4 + 3] != 0;
-        Span<int> low = [255, 255, 255];
-        Span<int> high = [0, 0, 0];
+        var first = 0;
+        var second = 0;
+        var maxDistance = -1;
         for (var i = 0; i < 16; i++)
         {
             if (anyVisible && pixels[i * 4 + 3] == 0)
                 continue;
-            for (var c = 0; c < 3; c++)
+            if (maxDistance < 0)
             {
-                low[c] = Math.Min(low[c], pixels[i * 4 + c]);
-                high[c] = Math.Max(high[c], pixels[i * 4 + c]);
+                first = second = i;
+                maxDistance = 0;
+            }
+
+            var r0 = pixels[i * 4];
+            var g0 = pixels[i * 4 + 1];
+            var b0 = pixels[i * 4 + 2];
+            for (var j = i + 1; j < 16; j++)
+            {
+                if (anyVisible && pixels[j * 4 + 3] == 0)
+                    continue;
+                var dr = r0 - pixels[j * 4];
+                var dg = g0 - pixels[j * 4 + 1];
+                var db = b0 - pixels[j * 4 + 2];
+                var distance = dr * dr + dg * dg + db * db;
+                if (distance > maxDistance)
+                    (first, second, maxDistance) = (i, j, distance);
             }
         }
 
-        var color0 = To565(high[0], high[1], high[2]);
-        var color1 = To565(low[0], low[1], low[2]);
+        var color0 = To565(pixels[first * 4], pixels[first * 4 + 1], pixels[first * 4 + 2]);
+        var color1 = To565(pixels[second * 4], pixels[second * 4 + 1], pixels[second * 4 + 2]);
         if (color0 < color1)
             (color0, color1) = (color1, color0);
         BinaryPrimitives.WriteUInt16LittleEndian(block[8..], color0);
