@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- A compare lists resources it could not compare under "Not compared", with the reason and the files next to each data file that are missing or could not be read, and says what to do. They are not counted as changes. `DiffResult` gives their count and the warnings.
+- `PatchCreateResult.Warnings` lists what a new patch could not carry or check, with what to do about it.
+
+### Changed
+
+- The data cache layout changed (schema 12), so caches written by older versions are rebuilt once. A cache is rebuilt when a texture group file, audio group file or streamed audio file next to its data file changes, appears or goes missing.
+
+### Fixed
+
+- A data file away from its texture group folders or audio group files no longer shows every sprite, background, font and sound on those pages or in those groups as changed. Before, a compare marked them all changed and a patch carried them all.
+- A patch made from a data file whose pictures or audio cannot be read carries only the resources with a real change, and says which ones it carries without their pictures or audio. The target keeps its own pictures for them.
+- Backgrounds, fonts and tilesets compare by their pictures. A picture redrawn in place shows as changed and is carried by a patch; a picture only moved on its texture page does not show as changed in a compare.
+- A streamed sound whose audio file changed shows as changed in a compare, and creating a patch warns that such files have to be shipped with the mod.
+- Two copies of the same data file in different folders are still compared when the files next to them differ. Before, the compare said they were identical.
+- The sprite frame table of a full compare comes from the same checks as the rest of the report and lists frames that could not be read, instead of decoding every frame again.
+
 ## [1.1.10] - 2026-12-11
 
 ### Added

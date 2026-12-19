@@ -24,6 +24,8 @@ public sealed class PatchCreateResult
 	public string? Error { get; set; }
 	public string? Message { get; set; }
 	public PatchStatistics? Statistics { get; set; }
+	/// <summary>What the patch could not carry or check, in words for the user, with what to do about it.</summary>
+	public IReadOnlyList<string> Warnings { get; set; } = [];
 }
 
 public sealed class PatchValidateResult

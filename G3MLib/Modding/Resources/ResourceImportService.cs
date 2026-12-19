@@ -5045,7 +5045,7 @@ public static partial class ResourceImportService
 					missing.Add(sound.Name.Content);
 				}
 			}
-			else if (sound.AudioID < 0 && sound.File?.Content is { Length: > 0 } file && !File.Exists(Path.Combine(dataDir, file)) && !File.Exists(Path.Combine(dataDir, file + ".ogg")))
+			else if (sound.AudioID < 0 && sound.File?.Content is { Length: > 0 } file && (ResourceAssetUtil.ResolveStreamedSoundPath(dataDir, file) is not { } streamed || !File.Exists(streamed)))
 			{
 				missing.Add(sound.Name.Content);
 			}

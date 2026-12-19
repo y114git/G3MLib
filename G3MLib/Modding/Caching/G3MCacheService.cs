@@ -123,6 +123,10 @@ public static class G3MCacheService
 		{
 			analysis.DataInfo.AudioGroupFiles = manifest?.AudioGroups?.Select(stamp => stamp.File).ToList();
 		}
+		if (analysis?.Content is { } content)
+		{
+			Resources.ResourceHashService.Remember(new Resources.ResourceHashSet { Hashes = analysis.ResourceHashes, Content = content, ExternalFiles = analysis.ExternalFiles ?? [] });
+		}
 		return analysis;
 	}
 
@@ -154,6 +158,10 @@ public static class G3MCacheService
 
 	public static async Task WriteDataCacheAsync(string sourcePath, DataFileInfo dataInfo, Dictionary<string, Dictionary<string, string>> resourceHashes, Dictionary<string, Dictionary<string, int>> resourceNameCounts, Dictionary<string, IReadOnlyList<string>> orderSensitiveNames, G3MCacheOptions? options, G3MDataInfoSnapshot? infoSnapshot = null)
 	{
+		// The content checks travel with the hashes they were made with (see ResourceHashService.SetOf).
+		var hashSet = Resources.ResourceHashService.SetOf(resourceHashes);
+		var content = hashSet?.Content;
+		var externalFiles = hashSet?.ExternalFiles;
 		ArgumentNullException.ThrowIfNull(dataInfo);
 		if (options == null || !options.CanWrite)
 		{
@@ -181,7 +189,8 @@ public static class G3MCacheService
 				SourceSize = info.Length,
 				SourceLastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
 				SourceMd5 = dataInfo.Md5,
-				AudioGroups = CollectAudioGroupStamps(sourcePath, dataInfo.AudioGroupFiles)
+				AudioGroups = CollectAudioGroupStamps(sourcePath, dataInfo.AudioGroupFiles),
+				ExternalFiles = externalFiles is null ? null : [.. externalFiles]
 			};
 			var analysis = new G3MDataAnalysisCache
 			{
@@ -189,7 +198,9 @@ public static class G3MCacheService
 				ResourceHashes = resourceHashes,
 				ResourceNameCounts = resourceNameCounts,
 				OrderSensitiveNames = orderSensitiveNames.ToDictionary<KeyValuePair<string, IReadOnlyList<string>>, string, List<string>>(kvp => kvp.Key, kvp => [.. kvp.Value], StringComparer.OrdinalIgnoreCase),
-				InfoSnapshot = infoSnapshot
+				InfoSnapshot = infoSnapshot,
+				Content = content,
+				ExternalFiles = externalFiles is null ? null : [.. externalFiles]
 			};
 			using (var zip = await ZipFile.OpenAsync(tempPath, ZipArchiveMode.Create).ConfigureAwait(false))
 			{
@@ -313,6 +324,11 @@ public static class G3MCacheService
 		{
 			return false;
 		}
+		// A texture page or sound file that changed, appeared or went away since the hashes were made leaves them out of date.
+		if (manifest.ExternalFiles?.Exists(file => !ExternalFileMatches(file)) == true)
+		{
+			return false;
+		}
 		var info = new FileInfo(sourcePath);
 		if (info.Length != manifest.SourceSize)
 		{
@@ -360,6 +376,20 @@ public static class G3MCacheService
 		}
 		stamps.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.File, b.File));
 		return stamps;
+	}
+
+	private static bool ExternalFileMatches(Resources.ExternalFile file)
+	{
+		try
+		{
+			var info = new FileInfo(file.Path);
+			return info.Exists ? info.Length == file.Size && info.LastWriteTimeUtc.Ticks == file.LastWriteUtcTicks : file.Size < 0;
+		}
+		catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+		{
+			// A path the cache cannot check means the hashes are made again.
+			return false;
+		}
 	}
 
 	private static bool AudioGroupsMatch(List<G3MCacheAudioGroupStamp> cached, List<G3MCacheAudioGroupStamp> current)

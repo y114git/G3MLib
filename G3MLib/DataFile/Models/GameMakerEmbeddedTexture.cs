@@ -331,6 +331,9 @@ public class GameMakerEmbeddedTexture : GameMakerNamedResource, IDisposable
         buffer.WriteTo(output);
     }
 
+    /// <summary>The texture group file this external page is read from, or null when it has none inside the game folder.</summary>
+    internal string ExternalTexturePath => GetExternalTexturePath();
+
     private string GetExternalTexturePath()
     {
         if (_2022_9_GameDirectory is null || TextureInfo?.Directory?.Content is not string directory ||

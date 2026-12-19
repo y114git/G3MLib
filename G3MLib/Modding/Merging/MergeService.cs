@@ -123,8 +123,9 @@ public static partial class MergeService
 
 	private static ValueTask<(Dictionary<string, Dictionary<string, string>> Hashes, DataFileInfo Info, Dictionary<string, Dictionary<string, int>> NameCounts, Dictionary<string, IReadOnlyList<string>> OrderedNames)> GetOriginalSnapshotAsync(GameMakerData data, string path, G3MCacheOptions? cacheOptions)
 	{
+		// A cache without the content checks is hashed again, so patches made from it can tell what they could read.
 		var cached = G3MCacheService.TryReadDataCache(path, cacheOptions);
-		if (cached != null)
+		if (cached?.Content != null)
 		{
 			return ValueTask.FromResult((cached.ResourceHashes, cached.DataInfo, cached.ResourceNameCounts, G3MCacheService.ToReadOnlyOrderNames(cached.OrderSensitiveNames)));
 		}
@@ -133,7 +134,8 @@ public static partial class MergeService
 
 	private static async ValueTask<(Dictionary<string, Dictionary<string, string>> Hashes, DataFileInfo Info, Dictionary<string, Dictionary<string, int>> NameCounts, Dictionary<string, IReadOnlyList<string>> OrderedNames)> GetUncachedOriginalSnapshotAsync(GameMakerData data, string path, G3MCacheOptions? cacheOptions)
 	{
-		var hashes = ResourceHashService.HashAll(data, path);
+		var set = ResourceHashService.HashAllWithContent(data, path);
+		var hashes = set.Hashes;
 		var nameCounts = PatchService.GetResourceNameCountsForReuse(data);
 		var orderedNames = PatchService.GetOrderSensitiveResourceNamesForReuse(data);
 		DataFileInfo info = new()

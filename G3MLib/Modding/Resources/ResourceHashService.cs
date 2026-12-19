@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,11 +22,44 @@ public static partial class ResourceHashService
 {
 
 	public static Dictionary<string, Dictionary<string, string>> HashAll(GameMakerData data, string? dataFilePath = null)
+		=> Hash(data, dataFilePath, null).Hashes;
+
+	/// <summary>
+	/// Hashes every resource as <see cref="HashAll"/> does and records what the pictures of sprites, backgrounds, tilesets and fonts and the audio of sounds are,
+	/// and which of them could not be read, such as pages and audio kept in files that are not next to the data file. Streamed sound files are read too.
+	/// </summary>
+	public static ResourceHashSet HashAllWithContent(GameMakerData data, string? dataFilePath = null)
+		=> Hash(data, dataFilePath, new ContentSink());
+
+	// Collects the content checks; only HashAllWithContent passes one, so HashAll does no more work than before.
+	private sealed class ContentSink
+	{
+		public readonly ConcurrentDictionary<string, ExternalFile> Files = new(StringComparer.Ordinal);
+		public readonly Dictionary<string, Dictionary<string, ResourceContent>> Content = new(StringComparer.Ordinal);
+	}
+
+	// Taken before the file is read: a file that changes while it is read gets a newer time than its stamp, so a cache made from it is not reused.
+	private static ExternalFile Stamp(string path)
+	{
+		// A full path, so the cache check does not depend on the working folder.
+		path = Path.GetFullPath(path);
+		var info = new FileInfo(path);
+		return info.Exists ? new ExternalFile(path, info.Length, info.LastWriteTimeUtc.Ticks, true) : new ExternalFile(path, -1, 0, false);
+	}
+
+	// The content checks travel with their hash dictionary, so hashes handed on (from a cache or a shared original) keep them without new parameters.
+	private static readonly ConditionalWeakTable<Dictionary<string, Dictionary<string, string>>, ResourceHashSet> Sets = new();
+
+	internal static ResourceHashSet? SetOf(Dictionary<string, Dictionary<string, string>> hashes) => Sets.TryGetValue(hashes, out var set) ? set : null;
+
+	internal static void Remember(ResourceHashSet set) => Sets.AddOrUpdate(set.Hashes, set);
+
+	private static ResourceHashSet Hash(GameMakerData data, string? dataFilePath, ContentSink? sink)
 	{
 		ArgumentNullException.ThrowIfNull(data);
 		var pageIndexMap = BuildPageIndexMap(data);
-		var pixels = HashTexturePixels(data, pageIndexMap);
-		return new Dictionary<string, Dictionary<string, string>>
+		var pixels = HashTexturePixels(data, pageIndexMap, sink);
+		var hashes = new Dictionary<string, Dictionary<string, string>>
 		{
 			["GeneralInfo"] = HashGeneralInfo(data),
 			["Options"] = HashOptions(data),
@@ -41,12 +75,12 @@ public static partial class ResourceHashService
 			["EmbeddedTextures"] = HashEmbeddedTextures(data),
 			["TexturePageItems"] = HashTexturePageItems(data),
 			["EmbeddedImages"] = HashEmbeddedImages(data),
-			["Sprites"] = HashSprites(data, pageIndexMap, pixels.Frames),
-			["Backgrounds"] = HashBackgrounds(data),
-			["Fonts"] = HashFonts(data, pixels.FontTextures),
-			["Sounds"] = HashSounds(data, dataFilePath),
+			["Sprites"] = HashSprites(data, pageIndexMap, pixels, sink),
+			["Backgrounds"] = HashBackgrounds(data, pageIndexMap, pixels, sink),
+			["Fonts"] = HashFonts(data, pixels, sink),
+			["Sounds"] = HashSounds(data, dataFilePath, sink),
 			["Paths"] = HashPaths(data),
-			["Tilesets"] = HashTilesets(data),
+			["Tilesets"] = HashTilesets(data, pageIndexMap, pixels, sink),
 			["TilesetProperties"] = HashTilesetProperties(data),
 			["Shaders"] = HashShaders(data),
 			["Timelines"] = HashTimelines(data),
@@ -59,7 +93,37 @@ public static partial class ResourceHashService
 			["CodeEntries"] = HashCodeEntries(data),
 			["Extensions"] = HashExtensions(data)
 		};
+		var set = new ResourceHashSet
+		{
+			Hashes = hashes,
+			Content = sink?.Content ?? [],
+			ExternalFiles = sink is null ? [] : [.. sink.Files.Values.OrderBy(file => file.Path, StringComparer.Ordinal)]
+		};
+		if (sink is not null)
+		{
+			Remember(set);
+		}
+		return set;
 	}
+
+	private static void AddContent<T>(ContentSink? sink, string type, IList<T>? items, IReadOnlyDictionary<T, ResourceContent> content) where T : class, GameMakerNamedResource
+	{
+		if (sink is null || items is null)
+		{
+			return;
+		}
+		// Resources that share a name are one entry, as in HashesByName.
+		sink.Content[type] = items.Where(item => item != null && content.ContainsKey(item)).GroupBy(item => item.Name.Content, StringComparer.Ordinal)
+			.ToDictionary(group => group.Key, group => group.Skip(1).Any() ? Combine([.. group.Select(item => content[item])]) : content[group.First()], StringComparer.Ordinal);
+	}
+
+	private static ResourceContent Combine(IReadOnlyList<ResourceContent> all) =>
+		new(HexHash(Encoding.UTF8.GetBytes(string.Join('\n', all.Select(c => c.Shape)))), [.. all.SelectMany(c => c.Parts)], all.Select(c => c.Unread).FirstOrDefault(unread => unread is not null));
+
+	// The pixels of a frame or picture, or "" when its page could not be read or it has no picture. A region outside a readable page keeps its "invalid" hash,
+	// which holds its place, so a frame moved there still compares.
+	private static string PicturePart(GameMakerTexturePageItem? tpi, string? hash, PixelHashes pixels) =>
+		tpi?.TexturePage is { } page && pixels.Readable.GetValueOrDefault(page) && !string.IsNullOrEmpty(hash) ? hash : "";
 
 	private static string HexHash(byte[] data)
 	{
@@ -526,20 +590,21 @@ public static partial class ResourceHashService
 		return new Dictionary<string, string> { ["TexturePageItems"] = hash };
 	}
 
-	private sealed record PixelHashes(ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> Frames, ConcurrentDictionary<GameMakerTexturePageItem, string> FontTextures);
+	private sealed record PixelHashes(ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> Frames, ConcurrentDictionary<GameMakerTexturePageItem, string> Textures, ConcurrentDictionary<GameMakerEmbeddedTexture, bool> Readable);
 
 	private sealed class PageWork
 	{
 		public int Index = -1;
 		public HashSet<(ushort X, ushort Y, ushort W, ushort H)>? Frames;
-		public List<GameMakerTexturePageItem>? FontTextures;
+		public List<GameMakerTexturePageItem>? Textures;
 	}
 
 	// Hashes the pixels of every sprite frame and font texture, decoding each texture page once.
-	private static PixelHashes HashTexturePixels(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap)
+	private static PixelHashes HashTexturePixels(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ContentSink? sink)
 	{
 		var frameHashes = new ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string>();
-		var fontHashes = new ConcurrentDictionary<GameMakerTexturePageItem, string>(ReferenceEqualityComparer.Instance);
+		var textureHashes = new ConcurrentDictionary<GameMakerTexturePageItem, string>(ReferenceEqualityComparer.Instance);
+		var readable = new ConcurrentDictionary<GameMakerEmbeddedTexture, bool>(ReferenceEqualityComparer.Instance);
 		var work = new Dictionary<GameMakerEmbeddedTexture, PageWork>(ReferenceEqualityComparer.Instance);
 		if (data.Sprites != null)
 		{
@@ -562,15 +627,21 @@ public static partial class ResourceHashService
 				entry.Frames = regions;
 			}
 		}
-		foreach (var font in data.Fonts ?? [])
+		// Font pictures are part of the font hash; background pictures only of the content checks.
+		IEnumerable<GameMakerTexturePageItem?> pictures = (data.Fonts ?? []).Where(font => font?.Name?.Content != null).Select(font => font.Texture);
+		if (sink is not null)
 		{
-			if (font?.Name?.Content != null && font.Texture?.TexturePage is { } page)
+			pictures = pictures.Concat((data.Backgrounds ?? []).Where(bg => bg?.Name?.Content != null).Select(bg => bg.Texture));
+		}
+		foreach (var tpi in pictures)
+		{
+			if (tpi?.TexturePage is { } page)
 			{
 				if (!work.TryGetValue(page, out var entry))
 				{
 					work[page] = entry = new PageWork();
 				}
-				(entry.FontTextures ??= []).Add(font.Texture);
+				(entry.Textures ??= []).Add(tpi);
 			}
 		}
 		CancellableParallel.ForEach(work, new ParallelOptions
@@ -579,8 +650,7 @@ public static partial class ResourceHashService
 		}, delegate (KeyValuePair<GameMakerEmbeddedTexture, PageWork> item)
 		{
 			var (page, entry) = item;
-			var image = page.TextureData?.Image;
-			var (width, height, bgra) = image is null ? (0, 0, null) : GetBgraPixels(image);
+			var (width, height, bgra) = ReadPage(page, readable, sink);
 			foreach (var (x, y, w, h) in entry.Frames ?? [])
 			{
 				var hash = "";
@@ -590,66 +660,105 @@ public static partial class ResourceHashService
 				}
 				frameHashes[(entry.Index, x, y, w, h)] = hash;
 			}
-			foreach (var tpi in entry.FontTextures ?? [])
+			foreach (var tpi in entry.Textures ?? [])
 			{
-				fontHashes[tpi] = bgra is null ? "" : HashTextureRegion(tpi, width, height, bgra);
+				textureHashes[tpi] = bgra is null ? "" : HashTextureRegion(tpi, width, height, bgra);
 			}
 		});
-		return new PixelHashes(frameHashes, fontHashes);
+		return new PixelHashes(frameHashes, textureHashes, readable);
 	}
 
-	private static Dictionary<string, string> HashSprites(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes)
+	// An external page that cannot be loaded gives a blank placeholder: it is hashed as before, but its pixels do not count as read.
+	private static (int Width, int Height, byte[]? Pixels) ReadPage(GameMakerEmbeddedTexture page, ConcurrentDictionary<GameMakerEmbeddedTexture, bool> readable, ContentSink? sink)
+	{
+		var stamp = sink is not null && page.TextureExternal && page.ExternalTexturePath is { } path ? Stamp(path) : null;
+		var ok = false;
+		var result = (0, 0, (byte[]?)null);
+		try
+		{
+			if (page.TextureData?.Image is { } image)
+			{
+				result = GetBgraPixels(image);
+				ok = !page.TextureExternal || page.TextureLoaded;
+			}
+		}
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
+		{
+			LogService.Log($"Texture page {page.Name?.Content} could not be read: {ex.Message}");
+		}
+		readable[page] = ok;
+		if (stamp is not null && sink is not null)
+		{
+			sink.Files[stamp.Path] = stamp with { Read = ok };
+		}
+		return result;
+	}
+
+	private static Dictionary<string, string> HashSprites(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, PixelHashes pixels, ContentSink? sink)
 	{
 		if (data.Sprites == null)
 		{
 			return [];
 		}
+		var frameHashes = pixels.Frames;
 		var result = new ConcurrentDictionary<GameMakerSprite, string>(ReferenceEqualityComparer.Instance);
+		var content = new ConcurrentDictionary<GameMakerSprite, ResourceContent>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Sprites, delegate (GameMakerSprite gameMakerSprite)
 		{
 			if (gameMakerSprite?.Name?.Content != null)
 			{
-				var value = JsonHash(delegate (Utf8JsonWriter w)
+				result[gameMakerSprite] = JsonHash(w => WriteSprite(w, gameMakerSprite, pageIndexMap, frameHashes, shape: false));
+				if (sink is not null)
 				{
-					w.WriteStartObject();
-					w.WriteString("name", gameMakerSprite.Name.Content);
-					w.WriteNumber("width", gameMakerSprite.Width);
-					w.WriteNumber("height", gameMakerSprite.Height);
-					w.WriteBoolean("transparent", gameMakerSprite.Transparent);
-					w.WriteBoolean("smooth", gameMakerSprite.Smooth);
-					w.WriteBoolean("preload", gameMakerSprite.Preload);
-					w.WriteNumber("marginLeft", gameMakerSprite.MarginLeft);
-					w.WriteNumber("marginRight", gameMakerSprite.MarginRight);
-					w.WriteNumber("marginTop", gameMakerSprite.MarginTop);
-					w.WriteNumber("marginBottom", gameMakerSprite.MarginBottom);
-					w.WriteNumber("originX", gameMakerSprite.OriginX);
-					w.WriteNumber("originY", gameMakerSprite.OriginY);
-					w.WriteNumber("sepMasks", (int)gameMakerSprite.SepMasks);
-					w.WriteNumber("bboxMode", gameMakerSprite.BBoxMode);
-					w.WriteNumber("specialOrGMS2PlaybackSpeed", gameMakerSprite.GMS2PlaybackSpeed);
-					w.WriteNumber("specialOrGMS2PlaybackSpeedType", (int)gameMakerSprite.GMS2PlaybackSpeedType);
-					w.WriteBoolean("isSpecialType", gameMakerSprite.IsSpecialType);
-				w.WriteNumber("sVersion", gameMakerSprite.SVersion);
-				w.WriteNumber("sSpriteType", (int)gameMakerSprite.SSpriteType);
-					w.WriteNumber("spineVersion", gameMakerSprite.SpineVersion);
-					if (gameMakerSprite.SpineJSON != null)
-					{
-						w.WriteString("spineJSON", gameMakerSprite.SpineJSON);
-					}
-					if (gameMakerSprite.SpineAtlas != null)
-					{
-						w.WriteString("spineAtlas", gameMakerSprite.SpineAtlas);
-					}
-					w.WriteNumber("sWFVersion", gameMakerSprite.SWFVersion);
-					WriteSpriteNineSliceHash(w, gameMakerSprite);
-					WriteSpriteTexturesHash(w, gameMakerSprite, pageIndexMap, frameHashes);
-					WriteSpriteCollisionMasksHash(w, gameMakerSprite);
-					w.WriteEndObject();
-				});
-				result[gameMakerSprite] = value;
+					var parts = (gameMakerSprite.Textures ?? []).Select(texture => PicturePart(texture?.Texture, FrameHash(texture?.Texture, pageIndexMap, frameHashes), pixels)).ToArray();
+					var unread = (gameMakerSprite.Textures ?? []).Zip(parts).Any(pair => pair.First?.Texture != null && pair.Second.Length == 0);
+					content[gameMakerSprite] = new ResourceContent(JsonHash(w => WriteSprite(w, gameMakerSprite, pageIndexMap, frameHashes, shape: true)), parts, unread ? ContentKind.Pictures : null);
+				}
 			}
 		});
+		AddContent(sink, "Sprites", data.Sprites, content);
 		return HashesByName(data.Sprites, result);
+	}
+
+	private static string? FrameHash(GameMakerTexturePageItem? tpi, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes) =>
+		tpi?.TexturePage != null && pageIndexMap.TryGetValue(tpi.TexturePage, out var page) && frameHashes.TryGetValue((page, tpi.SourceX, tpi.SourceY, tpi.SourceWidth, tpi.SourceHeight), out var hash) ? hash : null;
+
+	private static void WriteSprite(Utf8JsonWriter w, GameMakerSprite gameMakerSprite, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes, bool shape)
+	{
+		w.WriteStartObject();
+		w.WriteString("name", gameMakerSprite.Name.Content);
+		w.WriteNumber("width", gameMakerSprite.Width);
+		w.WriteNumber("height", gameMakerSprite.Height);
+		w.WriteBoolean("transparent", gameMakerSprite.Transparent);
+		w.WriteBoolean("smooth", gameMakerSprite.Smooth);
+		w.WriteBoolean("preload", gameMakerSprite.Preload);
+		w.WriteNumber("marginLeft", gameMakerSprite.MarginLeft);
+		w.WriteNumber("marginRight", gameMakerSprite.MarginRight);
+		w.WriteNumber("marginTop", gameMakerSprite.MarginTop);
+		w.WriteNumber("marginBottom", gameMakerSprite.MarginBottom);
+		w.WriteNumber("originX", gameMakerSprite.OriginX);
+		w.WriteNumber("originY", gameMakerSprite.OriginY);
+		w.WriteNumber("sepMasks", (int)gameMakerSprite.SepMasks);
+		w.WriteNumber("bboxMode", gameMakerSprite.BBoxMode);
+		w.WriteNumber("specialOrGMS2PlaybackSpeed", gameMakerSprite.GMS2PlaybackSpeed);
+		w.WriteNumber("specialOrGMS2PlaybackSpeedType", (int)gameMakerSprite.GMS2PlaybackSpeedType);
+		w.WriteBoolean("isSpecialType", gameMakerSprite.IsSpecialType);
+		w.WriteNumber("sVersion", gameMakerSprite.SVersion);
+		w.WriteNumber("sSpriteType", (int)gameMakerSprite.SSpriteType);
+		w.WriteNumber("spineVersion", gameMakerSprite.SpineVersion);
+		if (gameMakerSprite.SpineJSON != null)
+		{
+			w.WriteString("spineJSON", gameMakerSprite.SpineJSON);
+		}
+		if (gameMakerSprite.SpineAtlas != null)
+		{
+			w.WriteString("spineAtlas", gameMakerSprite.SpineAtlas);
+		}
+		w.WriteNumber("sWFVersion", gameMakerSprite.SWFVersion);
+		WriteSpriteNineSliceHash(w, gameMakerSprite);
+		WriteSpriteTexturesHash(w, gameMakerSprite, pageIndexMap, frameHashes, shape);
+		WriteSpriteCollisionMasksHash(w, gameMakerSprite);
+		w.WriteEndObject();
 	}
 
 	private static Dictionary<GameMakerEmbeddedTexture, int> BuildPageIndexMap(GameMakerData data)
@@ -715,7 +824,7 @@ public static partial class ResourceHashService
 		}
 	}
 
-	private static void WriteSpriteTexturesHash(Utf8JsonWriter w, GameMakerSprite sprite, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes)
+	private static void WriteSpriteTexturesHash(Utf8JsonWriter w, GameMakerSprite sprite, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, ConcurrentDictionary<(int, ushort, ushort, ushort, ushort), string> frameHashes, bool shape)
 	{
 		w.WriteStartArray("textures");
 		if (sprite.Textures != null)
@@ -734,7 +843,7 @@ public static partial class ResourceHashService
 					}
 					// A frame that moved to another spot or page (a repacked atlas) is the same frame while its pixels match.
 					var pixelsKnown = !string.IsNullOrEmpty(itemValue4) && !itemValue4.StartsWith("invalid", StringComparison.Ordinal);
-					if (!pixelsKnown)
+					if (!pixelsKnown && !shape)
 					{
 						w.WriteNumber("srcX", gameMakerTexturePageItem.SourceX);
 						w.WriteNumber("srcY", gameMakerTexturePageItem.SourceY);
@@ -748,7 +857,10 @@ public static partial class ResourceHashService
 					w.WriteNumber("tgtH", gameMakerTexturePageItem.TargetHeight);
 					w.WriteNumber("bndX", gameMakerTexturePageItem.BoundingWidth);
 					w.WriteNumber("bndY", gameMakerTexturePageItem.BoundingHeight);
-					w.WriteString("frameHash", itemValue4 ?? "");
+					if (!shape)
+					{
+						w.WriteString("frameHash", itemValue4 ?? "");
+					}
 					w.WriteEndObject();
 				}
 				else
@@ -884,181 +996,273 @@ public static partial class ResourceHashService
 		}
 	}
 
-	private static Dictionary<string, string> HashBackgrounds(GameMakerData data)
+	private static Dictionary<string, string> HashBackgrounds(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, PixelHashes pixels, ContentSink? sink)
 	{
 		if (data.Backgrounds == null)
 		{
 			return [];
 		}
-		Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap = [];
-		if (data.EmbeddedTextures != null)
-		{
-			for (var i = 0; i < data.EmbeddedTextures.Count; i++)
-			{
-				pageIndexMap[data.EmbeddedTextures[i]] = i;
-			}
-		}
 		var result = new ConcurrentDictionary<GameMakerBackground, string>(ReferenceEqualityComparer.Instance);
+		var content = new ConcurrentDictionary<GameMakerBackground, ResourceContent>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Backgrounds, delegate (GameMakerBackground bg)
 		{
 			if (bg?.Name?.Content != null)
 			{
-				var value = JsonHash(delegate (Utf8JsonWriter w)
+				result[bg] = JsonHash(w => WriteBackground(w, bg, pageIndexMap, shape: false));
+				if (sink is not null)
 				{
-					w.WriteStartObject();
-					w.WriteString("name", bg.Name.Content);
-					w.WriteBoolean("transparent", bg.Transparent);
-					w.WriteBoolean("smooth", bg.Smooth);
-					w.WriteBoolean("preload", bg.Preload);
-					w.WriteNumber("gmsWidth", bg.GMS2OutputBorderX);
-					w.WriteNumber("gmsHeight", bg.GMS2OutputBorderY);
-					w.WriteNumber("tileWidth", bg.GMS2TileWidth);
-					w.WriteNumber("tileHeight", bg.GMS2TileHeight);
-					w.WriteNumber("tileColumns", bg.GMS2TileColumns);
-					w.WriteNumber("tileCount", bg.GMS2TileCount);
-					w.WriteNumber("frameLength", bg.GMS2FrameLength);
-					var texture = bg.Texture;
-					if (texture != null)
-					{
-						w.WriteNumber("texSrcX", texture.SourceX);
-						w.WriteNumber("texSrcY", texture.SourceY);
-						w.WriteNumber("texSrcW", texture.SourceWidth);
-						w.WriteNumber("texSrcH", texture.SourceHeight);
-						w.WriteNumber("texPage", (texture.TexturePage != null && pageIndexMap.TryGetValue(texture.TexturePage, out var itemValue2)) ? itemValue2 : (-1));
-					}
-					w.WriteEndObject();
-				});
-				result[bg] = value;
+					content[bg] = PictureContent(JsonHash(w => WriteBackground(w, bg, pageIndexMap, shape: true)), bg.Texture, pixels);
+				}
 			}
 		});
+		AddContent(sink, "Backgrounds", data.Backgrounds, content);
 		return HashesByName(data.Backgrounds, result);
 	}
 
-	private static Dictionary<string, string> HashFonts(GameMakerData data, ConcurrentDictionary<GameMakerTexturePageItem, string> textureHashes)
+	// The hash of a background has always named the place of its picture and not its pixels; the content checks compare the pixels.
+	private static void WriteBackground(Utf8JsonWriter w, GameMakerBackground bg, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, bool shape)
+	{
+		w.WriteStartObject();
+		w.WriteString("name", bg.Name.Content);
+		w.WriteBoolean("transparent", bg.Transparent);
+		w.WriteBoolean("smooth", bg.Smooth);
+		w.WriteBoolean("preload", bg.Preload);
+		w.WriteNumber("gmsWidth", bg.GMS2OutputBorderX);
+		w.WriteNumber("gmsHeight", bg.GMS2OutputBorderY);
+		w.WriteNumber("tileWidth", bg.GMS2TileWidth);
+		w.WriteNumber("tileHeight", bg.GMS2TileHeight);
+		w.WriteNumber("tileColumns", bg.GMS2TileColumns);
+		w.WriteNumber("tileCount", bg.GMS2TileCount);
+		w.WriteNumber("frameLength", bg.GMS2FrameLength);
+		if (bg.Texture is { } texture)
+		{
+			WriteTexturePlace(w, texture, pageIndexMap, shape);
+		}
+		w.WriteEndObject();
+	}
+
+	private static void WriteTexturePlace(Utf8JsonWriter w, GameMakerTexturePageItem texture, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, bool shape)
+	{
+		if (!shape)
+		{
+			w.WriteNumber("texSrcX", texture.SourceX);
+			w.WriteNumber("texSrcY", texture.SourceY);
+		}
+		w.WriteNumber("texSrcW", texture.SourceWidth);
+		w.WriteNumber("texSrcH", texture.SourceHeight);
+		if (!shape)
+		{
+			w.WriteNumber("texPage", (texture.TexturePage != null && pageIndexMap.TryGetValue(texture.TexturePage, out var page)) ? page : (-1));
+		}
+	}
+
+	private static ResourceContent PictureContent(string shape, GameMakerTexturePageItem? tpi, PixelHashes pixels)
+	{
+		var part = tpi is null ? "" : PicturePart(tpi, pixels.Textures.GetValueOrDefault(tpi), pixels);
+		return new ResourceContent(shape, [part], tpi is not null && part.Length == 0 ? ContentKind.Pictures : null);
+	}
+
+	private static Dictionary<string, string> HashFonts(GameMakerData data, PixelHashes pixels, ContentSink? sink)
 	{
 		if (data.Fonts == null)
 		{
 			return [];
 		}
+		var textureHashes = pixels.Textures;
 		var result = new ConcurrentDictionary<GameMakerFont, string>(ReferenceEqualityComparer.Instance);
+		var content = new ConcurrentDictionary<GameMakerFont, ResourceContent>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Fonts, delegate (GameMakerFont font)
 		{
 			if (font?.Name?.Content != null)
 			{
-				var value = JsonHash(delegate (Utf8JsonWriter w)
+				result[font] = JsonHash(w => WriteFont(w, font, textureHashes, shape: false));
+				if (sink is not null)
+				{
+					content[font] = PictureContent(JsonHash(w => WriteFont(w, font, textureHashes, shape: true)), font.Texture, pixels);
+				}
+			}
+		});
+		AddContent(sink, "Fonts", data.Fonts, content);
+		return HashesByName(data.Fonts, result);
+	}
+
+	private static void WriteFont(Utf8JsonWriter w, GameMakerFont font, ConcurrentDictionary<GameMakerTexturePageItem, string> textureHashes, bool shape)
+	{
+		w.WriteStartObject();
+		w.WriteString("name", font.Name.Content);
+		w.WriteString("displayName", font.DisplayName?.Content ?? "");
+		w.WriteBoolean("emSizeIsFloat", font.EmSizeIsFloat);
+		w.WriteNumber("emSize", font.EmSize);
+		w.WriteBoolean("bold", font.Bold);
+		w.WriteBoolean("italic", font.Italic);
+		w.WriteNumber("charset", font.Charset);
+		w.WriteNumber("antiAliasing", font.AntiAliasing);
+		w.WriteNumber("rangeStart", font.RangeStart);
+		w.WriteNumber("rangeEnd", font.RangeEnd);
+		w.WriteNumber("scaleX", font.ScaleX);
+		w.WriteNumber("scaleY", font.ScaleY);
+		w.WriteNumber("ascenderOffset", font.AscenderOffset);
+		w.WriteNumber("ascender", font.Ascender);
+		w.WriteNumber("sdfSpread", font.SDFSpread);
+		w.WriteNumber("lineHeight", font.LineHeight);
+		w.WriteNumber("glyphCount", font.Glyphs?.Count ?? 0);
+		var texture = font.Texture;
+		if (texture != null)
+		{
+			if (!shape)
+			{
+				w.WriteNumber("texSrcX", texture.SourceX);
+				w.WriteNumber("texSrcY", texture.SourceY);
+			}
+			w.WriteNumber("texSrcW", texture.SourceWidth);
+			w.WriteNumber("texSrcH", texture.SourceHeight);
+			if (!shape)
+			{
+				w.WriteString("textureHash", textureHashes.GetValueOrDefault(texture, ""));
+			}
+		}
+		w.WriteStartArray("glyphs");
+		if (font.Glyphs != null)
+		{
+			foreach (var current in font.Glyphs.OrderBy(g => g.Character))
+			{
+				if (current == null)
+				{
+					w.WriteNullValue();
+				}
+				else
 				{
 					w.WriteStartObject();
-					w.WriteString("name", font.Name.Content);
-					w.WriteString("displayName", font.DisplayName?.Content ?? "");
-					w.WriteBoolean("emSizeIsFloat", font.EmSizeIsFloat);
-					w.WriteNumber("emSize", font.EmSize);
-					w.WriteBoolean("bold", font.Bold);
-					w.WriteBoolean("italic", font.Italic);
-					w.WriteNumber("charset", font.Charset);
-					w.WriteNumber("antiAliasing", font.AntiAliasing);
-					w.WriteNumber("rangeStart", font.RangeStart);
-					w.WriteNumber("rangeEnd", font.RangeEnd);
-					w.WriteNumber("scaleX", font.ScaleX);
-					w.WriteNumber("scaleY", font.ScaleY);
-					w.WriteNumber("ascenderOffset", font.AscenderOffset);
-					w.WriteNumber("ascender", font.Ascender);
-					w.WriteNumber("sdfSpread", font.SDFSpread);
-					w.WriteNumber("lineHeight", font.LineHeight);
-					w.WriteNumber("glyphCount", font.Glyphs?.Count ?? 0);
-					var texture = font.Texture;
-					if (texture != null)
+					w.WriteNumber("character", current.Character);
+					w.WriteNumber("sourceX", current.SourceX);
+					w.WriteNumber("sourceY", current.SourceY);
+					w.WriteNumber("sourceWidth", current.SourceWidth);
+					w.WriteNumber("sourceHeight", current.SourceHeight);
+					w.WriteNumber("shift", current.Shift);
+					w.WriteNumber("offset", current.Offset);
+					w.WriteNumber("unknownAlwaysZero", current.UnknownAlwaysZero);
+					w.WriteStartArray("kerning");
+					if (current.Kerning != null)
 					{
-						w.WriteNumber("texSrcX", texture.SourceX);
-						w.WriteNumber("texSrcY", texture.SourceY);
-						w.WriteNumber("texSrcW", texture.SourceWidth);
-						w.WriteNumber("texSrcH", texture.SourceHeight);
-						w.WriteString("textureHash", textureHashes.GetValueOrDefault(texture, ""));
-					}
-					w.WriteStartArray("glyphs");
-					if (font.Glyphs != null)
-					{
-						foreach (var current in font.Glyphs.OrderBy(g => g.Character))
+						foreach (var current2 in current.Kerning.OrderBy(k => k.Character))
 						{
-							if (current == null)
-							{
-								w.WriteNullValue();
-							}
-							else
-							{
-								w.WriteStartObject();
-								w.WriteNumber("character", current.Character);
-								w.WriteNumber("sourceX", current.SourceX);
-								w.WriteNumber("sourceY", current.SourceY);
-								w.WriteNumber("sourceWidth", current.SourceWidth);
-								w.WriteNumber("sourceHeight", current.SourceHeight);
-								w.WriteNumber("shift", current.Shift);
-								w.WriteNumber("offset", current.Offset);
-								w.WriteNumber("unknownAlwaysZero", current.UnknownAlwaysZero);
-								w.WriteStartArray("kerning");
-								if (current.Kerning != null)
-								{
-									foreach (var current2 in current.Kerning.OrderBy(k => k.Character))
-									{
-										w.WriteStartObject();
-										w.WriteNumber("character", current2.Character);
-										w.WriteNumber("shiftModifier", current2.ShiftModifier);
-										w.WriteEndObject();
-									}
-								}
-								w.WriteEndArray();
-								w.WriteEndObject();
-							}
+							w.WriteStartObject();
+							w.WriteNumber("character", current2.Character);
+							w.WriteNumber("shiftModifier", current2.ShiftModifier);
+							w.WriteEndObject();
 						}
 					}
 					w.WriteEndArray();
 					w.WriteEndObject();
-				});
-				result[font] = value;
+				}
 			}
-		});
-		return HashesByName(data.Fonts, result);
+		}
+		w.WriteEndArray();
+		w.WriteEndObject();
 	}
 
-	private static Dictionary<string, string> HashSounds(GameMakerData data, string? dataFilePath = null)
+	private static Dictionary<string, string> HashSounds(GameMakerData data, string? dataFilePath, ContentSink? sink)
 	{
 		if (data.Sounds == null)
 		{
 			return [];
 		}
-		var externalAudioHashes = LoadExternalAudioHashes(data, dataFilePath);
+		var externalAudioHashes = LoadExternalAudioHashes(data, dataFilePath, sink);
+		var dataDir = string.IsNullOrWhiteSpace(dataFilePath) ? null : Path.GetDirectoryName(Path.GetFullPath(dataFilePath));
 		var result = new ConcurrentDictionary<GameMakerSound, string>(ReferenceEqualityComparer.Instance);
+		var content = new ConcurrentDictionary<GameMakerSound, ResourceContent>(ReferenceEqualityComparer.Instance);
 		CancellableParallel.ForEach(data.Sounds, delegate (GameMakerSound snd)
 		{
 			if (snd?.Name?.Content != null)
 			{
-				var value = JsonHash(delegate (Utf8JsonWriter w)
+				var audioHash = GetSoundAudioHash(snd, externalAudioHashes);
+				result[snd] = JsonHash(w => WriteSound(w, snd, audioHash, shape: false));
+				if (sink is not null)
 				{
-					w.WriteStartObject();
-					w.WriteString("name", snd.Name.Content);
-					w.WriteNumber("flags", (uint)snd.Flags);
-					w.WriteString("type", snd.Type?.Content ?? "");
-					w.WriteString("file", snd.File?.Content ?? "");
-					w.WriteNumber("effects", snd.Effects);
-					w.WriteNumber("volume", snd.Volume);
-					w.WriteBoolean("preload", snd.Preload);
-					w.WriteNumber("pitch", snd.Pitch);
-					w.WriteString("audioGroup", snd.AudioGroup?.Name?.Content ?? "");
-					w.WriteNumber("groupID", snd.GroupID);
-					w.WriteNumber("audioLength", snd.AudioLength);
-					var audioHash = GetSoundAudioHash(snd, externalAudioHashes);
-					// An embedded audio slot moves when sounds are added or removed, so it only matters when the audio cannot be hashed.
-					// An entry of an external group file is what the game plays: a mod that renumbers its group files changes the sound.
-					if (audioHash.Length == 0 || snd.GroupID > 0)
-					{
-						w.WriteNumber("audioID", snd.AudioID);
-					}
-					w.WriteString("audioHash", audioHash);
-					w.WriteEndObject();
-				});
-				result[snd] = value;
+					content[snd] = SoundContent(snd, audioHash, JsonHash(w => WriteSound(w, snd, audioHash, shape: true)), dataDir, sink);
+				}
 			}
 		});
+		AddContent(sink, "Sounds", data.Sounds, content);
 		return HashesByName(data.Sounds, result);
+	}
+
+	private static ResourceContent SoundContent(GameMakerSound snd, string audioHash, string shape, string? dataDir, ContentSink sink)
+	{
+		if (audioHash.Length > 0)
+		{
+			return new ResourceContent(shape, [audioHash], null);
+		}
+		// A streamed sound has no entry in the data file or its audio group file, whatever group it belongs to.
+		if (snd.AudioID < 0)
+		{
+			// A streamed sound plays a file next to the data file; one without a file has no audio to compare.
+			if (snd.File?.Content is not { Length: > 0 } file)
+			{
+				return new ResourceContent(shape, [""], null);
+			}
+			var streamed = dataDir is null ? "" : HashStreamedSound(ResourceAssetUtil.ResolveStreamedSoundPath(dataDir, file), sink);
+			return new ResourceContent(shape, [streamed], streamed.Length == 0 ? ContentKind.Audio : null);
+		}
+		// Audio kept in the data file or in an audio group file that could not be read.
+		return new ResourceContent(shape, [""], ContentKind.Audio);
+	}
+
+	private static string HashStreamedSound(string? path, ContentSink sink)
+	{
+		if (path is null)
+		{
+			return "";
+		}
+		var stamp = Stamp(path);
+		var hash = "";
+		if (stamp.Read)
+		{
+			try
+			{
+				using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+				hash = Convert.ToHexStringLower(SHA256.HashData(stream));
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				LogService.Log($"Streamed sound {path} could not be read: {ex.Message}");
+			}
+		}
+		sink.Files[stamp.Path] = stamp with { Read = hash.Length > 0 };
+		// The game plays the name, or the name with .ogg when only that exists: the other one appearing would change which file plays.
+		var other = Stamp(stamp.Size >= 0 && path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) && !File.Exists(path[..^4]) ? path[..^4] : path + ".ogg");
+		if (other.Size < 0)
+		{
+			sink.Files.TryAdd(other.Path, other with { Read = true });
+		}
+		return hash;
+	}
+
+	private static void WriteSound(Utf8JsonWriter w, GameMakerSound snd, string audioHash, bool shape)
+	{
+		w.WriteStartObject();
+		w.WriteString("name", snd.Name.Content);
+		w.WriteNumber("flags", (uint)snd.Flags);
+		w.WriteString("type", snd.Type?.Content ?? "");
+		w.WriteString("file", snd.File?.Content ?? "");
+		w.WriteNumber("effects", snd.Effects);
+		w.WriteNumber("volume", snd.Volume);
+		w.WriteBoolean("preload", snd.Preload);
+		w.WriteNumber("pitch", snd.Pitch);
+		w.WriteString("audioGroup", snd.AudioGroup?.Name?.Content ?? "");
+		w.WriteNumber("groupID", snd.GroupID);
+		w.WriteNumber("audioLength", snd.AudioLength);
+		// An embedded audio slot moves when sounds are added or removed, so it only matters when the audio cannot be hashed.
+		// An entry of an external group file is what the game plays: a mod that renumbers its group files changes the sound.
+		if (shape ? snd.GroupID > 0 : audioHash.Length == 0 || snd.GroupID > 0)
+		{
+			w.WriteNumber("audioID", snd.AudioID);
+		}
+		if (!shape)
+		{
+			w.WriteString("audioHash", audioHash);
+		}
+		w.WriteEndObject();
 	}
 
 	private static string GetSoundAudioHash(GameMakerSound sound, Dictionary<int, Dictionary<int, string>> externalAudioHashes)
@@ -1074,7 +1278,7 @@ public static partial class ResourceHashService
 		return "";
 	}
 
-	private static Dictionary<int, Dictionary<int, string>> LoadExternalAudioHashes(GameMakerData data, string? dataFilePath)
+	private static Dictionary<int, Dictionary<int, string>> LoadExternalAudioHashes(GameMakerData data, string? dataFilePath, ContentSink? sink)
 	{
 		if (data.Sounds == null || string.IsNullOrWhiteSpace(dataFilePath))
 		{
@@ -1093,6 +1297,11 @@ public static partial class ResourceHashService
 		foreach (var groupId in array2)
 		{
 			var audioGroupPath = ResourceAssetUtil.ResolveAudioGroupPath(data, dataDir, groupId);
+			var stamp = audioGroupPath is null || sink is null ? null : Stamp(audioGroupPath);
+			if (stamp is not null && sink is not null)
+			{
+				sink.Files[stamp.Path] = stamp with { Read = false };
+			}
 			if (audioGroupPath == null || !File.Exists(audioGroupPath))
 			{
 				continue;
@@ -1116,6 +1325,10 @@ public static partial class ResourceHashService
 				if (hashes.Count > 0)
 				{
 					result[groupId] = hashes;
+				}
+				if (stamp is not null && sink is not null)
+				{
+					sink.Files[stamp.Path] = stamp;
 				}
 			}
 			catch (Exception ex)
@@ -1582,57 +1795,53 @@ public static partial class ResourceHashService
 		w.WriteEndArray();
 	}
 
-	private static Dictionary<string, string> HashTilesets(GameMakerData data)
+	private static Dictionary<string, string> HashTilesets(GameMakerData data, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, PixelHashes pixels, ContentSink? sink)
 	{
 		if (data.Backgrounds == null)
 		{
 			return [];
 		}
-		List<GameMakerBackground> tilesets = [.. data.Backgrounds.Where(bg => bg != null && bg.Name?.Content != null && bg.GMS2TileWidth != 0 && bg.GMS2TileHeight != 0)];
+		List<GameMakerBackground> tilesets = [.. data.Backgrounds.Where(bg => bg != null && bg.Name?.Content != null && bg.GMS2TileWidth != 0 && bg.GMS2TileHeight != 0).OrderBy(t => t.Name.Content)];
 		if (tilesets.Count == 0)
 		{
 			return [];
 		}
-		Dictionary<GameMakerEmbeddedTexture, int> tsPageIndexMap = [];
-		if (data.EmbeddedTextures != null)
+		if (sink is not null)
 		{
-			for (var i = 0; i < data.EmbeddedTextures.Count; i++)
+			var parts = tilesets.Select(t => PictureContent("", t.Texture, pixels)).ToList();
+			sink.Content["Tilesets"] = new(StringComparer.Ordinal)
 			{
-				tsPageIndexMap[data.EmbeddedTextures[i]] = i;
-			}
+				["Tilesets"] = new ResourceContent(JsonHash(w => WriteTilesets(w, tilesets, pageIndexMap, shape: true)), [.. parts.SelectMany(c => c.Parts)], parts.Any(c => c.Unread is not null) ? ContentKind.Pictures : null)
+			};
 		}
-		var combinedHash = JsonHash(delegate (Utf8JsonWriter w)
+		return new Dictionary<string, string> { ["Tilesets"] = JsonHash(w => WriteTilesets(w, tilesets, pageIndexMap, shape: false)) };
+	}
+
+	private static void WriteTilesets(Utf8JsonWriter w, List<GameMakerBackground> tilesets, Dictionary<GameMakerEmbeddedTexture, int> pageIndexMap, bool shape)
+	{
+		w.WriteStartArray();
+		foreach (var current in tilesets)
 		{
-			w.WriteStartArray();
-			foreach (var current in tilesets.OrderBy(t => t.Name.Content))
+			w.WriteStartObject();
+			w.WriteString("name", current.Name.Content);
+			w.WriteNumber("tileWidth", current.GMS2TileWidth);
+			w.WriteNumber("tileHeight", current.GMS2TileHeight);
+			w.WriteNumber("tileColumns", current.GMS2TileColumns);
+			w.WriteNumber("tileCount", current.GMS2TileCount);
+			w.WriteNumber("outputBorderX", current.GMS2OutputBorderX);
+			w.WriteNumber("outputBorderY", current.GMS2OutputBorderY);
+			w.WriteNumber("frameLength", current.GMS2FrameLength);
+			w.WriteBoolean("transparent", current.Transparent);
+			w.WriteBoolean("smooth", current.Smooth);
+			w.WriteBoolean("preload", current.Preload);
+			WriteTileProperties(w, current);
+			if (current.Texture is { } texture)
 			{
-				w.WriteStartObject();
-				w.WriteString("name", current.Name.Content);
-				w.WriteNumber("tileWidth", current.GMS2TileWidth);
-				w.WriteNumber("tileHeight", current.GMS2TileHeight);
-				w.WriteNumber("tileColumns", current.GMS2TileColumns);
-				w.WriteNumber("tileCount", current.GMS2TileCount);
-				w.WriteNumber("outputBorderX", current.GMS2OutputBorderX);
-				w.WriteNumber("outputBorderY", current.GMS2OutputBorderY);
-				w.WriteNumber("frameLength", current.GMS2FrameLength);
-				w.WriteBoolean("transparent", current.Transparent);
-				w.WriteBoolean("smooth", current.Smooth);
-				w.WriteBoolean("preload", current.Preload);
-				WriteTileProperties(w, current);
-				var texture = current.Texture;
-				if (texture != null)
-				{
-					w.WriteNumber("texSrcX", texture.SourceX);
-					w.WriteNumber("texSrcY", texture.SourceY);
-					w.WriteNumber("texSrcW", texture.SourceWidth);
-					w.WriteNumber("texSrcH", texture.SourceHeight);
-					w.WriteNumber("texPage", (texture.TexturePage != null && tsPageIndexMap.TryGetValue(texture.TexturePage, out var value)) ? value : (-1));
-				}
-				w.WriteEndObject();
+				WriteTexturePlace(w, texture, pageIndexMap, shape);
 			}
-			w.WriteEndArray();
-		});
-		return new Dictionary<string, string> { ["Tilesets"] = combinedHash };
+			w.WriteEndObject();
+		}
+		w.WriteEndArray();
 	}
 
 	private static Dictionary<string, string> HashShaders(GameMakerData data)

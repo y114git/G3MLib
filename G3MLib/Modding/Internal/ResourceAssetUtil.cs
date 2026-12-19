@@ -134,6 +134,25 @@ internal static class ResourceAssetUtil
 		}
 	}
 
+	/// <summary>The file a streamed sound plays, as the game finds it: the name as given, or with ".ogg" added; null when it points outside the folder.</summary>
+	public static string? ResolveStreamedSoundPath(string dataDir, string file)
+	{
+		try
+		{
+			var baseDir = Path.GetFullPath(dataDir);
+			var fullPath = Path.GetFullPath(Path.Combine(baseDir, file));
+			if (!Paths.IsWithinDirectory(baseDir, fullPath))
+			{
+				return null;
+			}
+			return File.Exists(fullPath) || !File.Exists(fullPath + ".ogg") ? fullPath : fullPath + ".ogg";
+		}
+		catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+		{
+			return null;
+		}
+	}
+
 	public static string? ResolveAudioGroupPathFromDataFile(GameMakerData data, string dataPath, int groupId)
 	{
 		var baseDir = Path.GetDirectoryName(Path.GetFullPath(dataPath));

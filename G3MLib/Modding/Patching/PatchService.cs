@@ -935,6 +935,7 @@ public partial class PatchService
 	{
 		using var cancellationScope = ModdingCancellation.Begin(cancellationToken);
 		using var progressScope = LogService.BeginMonotonicProgress();
+		using var warningScope = LogService.CollectWarnings(out var createWarnings);
 		cancellationToken.ThrowIfCancellationRequested();
 		if (!File.Exists(originalPath))
 		{
@@ -989,7 +990,7 @@ public partial class PatchService
 			}
 			else
 			{
-				var cachedOriginal = G3MCacheService.TryReadDataCache(originalPath, cacheOptions);
+				var cachedOriginal = G3MCacheService.TryReadDataCache(originalPath, cacheOptions) is { Content: not null } usable ? usable : null;
 				if (cachedOriginal != null)
 				{
 					originalInfo = cachedOriginal.DataInfo;
@@ -1043,7 +1044,8 @@ public partial class PatchService
 					originalInfo = dataFileInfo;
 					phaseSw.Restart();
 					LogService.Log("[PatchService] Hashing original resources in memory...");
-					originalHashes = ResourceHashService.HashAll(originalData, originalPath);
+					var originalSet = ResourceHashService.HashAllWithContent(originalData, originalPath);
+					originalHashes = originalSet.Hashes;
 					originalNameCounts = GetResourceNameCounts(originalData);
 					originalOrderedNames = GetOrderSensitiveResourceNames(originalData);
 					await G3MCacheService.WriteDataCacheAsync(originalPath, originalInfo, originalHashes, originalNameCounts, originalOrderedNames, cacheOptions).ConfigureAwait(false);
@@ -1089,6 +1091,7 @@ public partial class PatchService
 			Dictionary<string, Dictionary<string, string>> modifiedHashes;
 			string key2;
 			Dictionary<string, HashSet<string>> manifestChangedNamesPerType;
+			HashSet<(string Type, string Name)> leftOut = [];
 			Dictionary<string, (string LogicalName, string? gml, string? asm, Dictionary<string, (string LogicalName, string Asm)>? childAsms)> codeEntriesInMemory;
 			using (var stream = (precomputedModifiedData == null) ? OpenDataReadStream(modifiedPath) : null)
 			{
@@ -1103,7 +1106,7 @@ public partial class PatchService
 					logMessage6.AppendFormatted(modifiedData.GeneralInfo?.DisplayName?.Content ?? "Unknown");
 				}
 				LogService.Log(ref logMessage6);
-				var cachedModified = G3MCacheService.TryReadDataCache(modifiedPath, modifiedCacheOptions);
+				var cachedModified = G3MCacheService.TryReadDataCache(modifiedPath, modifiedCacheOptions) is { Content: not null } usableModified ? usableModified : null;
 				if (cachedModified != null)
 				{
 					modifiedInfo = cachedModified.DataInfo;
@@ -1125,7 +1128,8 @@ public partial class PatchService
 					modifiedInfo = dataFileInfo2;
 					phaseSw.Restart();
 					LogService.Log("[PatchService] Hashing modified resources in memory...");
-					modifiedHashes = ResourceHashService.HashAll(modifiedData, modifiedPath);
+					var modifiedSet = ResourceHashService.HashAllWithContent(modifiedData, modifiedPath);
+					modifiedHashes = modifiedSet.Hashes;
 					await G3MCacheService.WriteDataCacheAsync(modifiedPath, modifiedInfo, modifiedHashes, GetResourceNameCounts(modifiedData), GetOrderSensitiveResourceNames(modifiedData), modifiedCacheOptions).ConfigureAwait(false);
 				}
 				LogCreateCompatibilityWarnings(originalInfo, modifiedInfo);
@@ -1155,6 +1159,7 @@ public partial class PatchService
 						changedNamesPerType[resourceType] = changedNames;
 					}
 				}
+				leftOut = CheckContent(originalHashes, modifiedHashes, changedNamesPerType);
 				manifestChangedNamesPerType = CloneChangedNameMap(changedNamesPerType);
 				AddDuplicateCountChanges(originalNameCounts, modifiedData, changedNamesPerType);
 				PromoteOrderSensitiveExportsIfNeeded(originalOrderedNames, modifiedData, modifiedHashes, changedNamesPerType, helperForcedResourceTypes);
@@ -1169,6 +1174,13 @@ public partial class PatchService
 				LogService.Log(ref logMessage7);
 				ExpandChangedCodeEntriesForTopology(modifiedData, changedNamesPerType);
 				KeepChangedTilesets(modifiedData, originalHashes, modifiedHashes, changedNamesPerType);
+				foreach (var (type, name) in leftOut)
+				{
+					if (changedNamesPerType.GetValueOrDefault(type) is { } names && names.Remove(name) && names.Count == 0)
+					{
+						changedNamesPerType.Remove(type);
+					}
+				}
 				phaseSw.Restart();
 				LogService.Log("[PatchService] Exporting modified resources (selective)...");
 				ResourceExportService.UnmoddedAudioGroups.Value = changedNamesPerType.GetValueOrDefault("Sounds") is { Count: > 0 } ? FindUnmoddedAudioGroups(modifiedData, originalPath, modifiedPath) : null;
@@ -1254,7 +1266,7 @@ public partial class PatchService
 				{
 					var originalHashes2 = originalHashes.GetValueOrDefault(resourceType2) ?? [];
 					var modTypeHashes = modifiedHashes.GetValueOrDefault(resourceType2) ?? [];
-					var changes = BuildResourceTypeChangesFromKnownDifferences(originalHashes2, modTypeHashes, modifiedExportDir, resourceType2, manifestChangedNamesPerType.GetValueOrDefault(resourceType2));
+					var changes = BuildResourceTypeChangesFromKnownDifferences(originalHashes2, modTypeHashes, modifiedExportDir, resourceType2, manifestChangedNamesPerType.GetValueOrDefault(resourceType2), leftOut);
 					if (resourceType2 == "CodeEntries")
 					{
 						PopulateCodeEntryFiles(changes, codeEntriesInMemory);
@@ -1438,7 +1450,8 @@ public partial class PatchService
 				{
 					Success = true,
 					Statistics = manifest.Statistics,
-					Message = FormatPatchStats(manifest.Statistics)
+					Message = FormatPatchStats(manifest.Statistics),
+					Warnings = [.. createWarnings]
 				};
 			}
 			finally
@@ -1491,7 +1504,8 @@ public partial class PatchService
 			return new PatchCreateResult
 			{
 				Success = false,
-				Error = "Failed to create patch: " + ex.Message
+				Error = "Failed to create patch: " + ex.Message,
+				Warnings = [.. createWarnings]
 			};
 		}
 		finally
@@ -1555,6 +1569,107 @@ public partial class PatchService
 		}
 		return counts;
 	}
+
+	// What a hash does not see decides too. A picture edited in place counts as a change, and a resource whose pictures or audio could not be read counts only
+	// when something that could be read changed. Every case the patch cannot get right is a warning that says what to do.
+	private static HashSet<(string Type, string Name)> CheckContent(Dictionary<string, Dictionary<string, string>> originalHashes, Dictionary<string, Dictionary<string, string>> modifiedHashes, Dictionary<string, HashSet<string>> changedNamesPerType)
+	{
+		HashSet<(string Type, string Name)> leftOut = [];
+		var modified = ResourceHashService.SetOf(modifiedHashes);
+		if (modified is null)
+		{
+			LogService.Log("[PatchService] The modified hashes come without content checks, so pictures and audio are compared by hash only.");
+			return leftOut;
+		}
+		var original = ResourceHashService.SetOf(originalHashes);
+		List<string> unreadPictures = [], unreadAudio = [], uncompared = [], streamed = [];
+		var unreadUnchanged = 0;
+		foreach (var (type, byName) in modified.Content)
+		{
+			// Tilesets is one summary of the backgrounds, which are checked one by one.
+			if (type == "Tilesets")
+			{
+				continue;
+			}
+			var originalContent = original?.Content.GetValueOrDefault(type);
+			var originalTypeHashes = originalHashes.GetValueOrDefault(type);
+			foreach (var (name, content) in byName)
+			{
+				var names = changedNamesPerType.GetValueOrDefault(type);
+				var inNames = names?.Contains(name) == true;
+				var known = originalTypeHashes?.ContainsKey(name) == true;
+				var before = known ? originalContent?.GetValueOrDefault(name) : null;
+				// A hash cannot tell an unread picture or sound from a changed one, so the content check decides when there is one.
+				bool? changed = !known ? true : before is null ? inNames : !before.Matches(content);
+				if (content.Unread is { } unread)
+				{
+					if (changed != true)
+					{
+						names?.Remove(name);
+						leftOut.Add((type, name));
+						unreadUnchanged++;
+						continue;
+					}
+					if (unread == ContentKind.Pictures)
+					{
+						unreadPictures.Add($"{type}/{name}{(known ? "" : " (new)")}");
+					}
+					else
+					{
+						unreadAudio.Add($"{name}{(known ? "" : " (new)")}");
+					}
+					continue;
+				}
+				if (changed is null)
+				{
+					// The original could not be read: the patch carries it as the modified file has it, which is right either way.
+					if (!inNames)
+					{
+						(names ?? (changedNamesPerType[type] = [])).Add(name);
+					}
+					uncompared.Add($"{type}/{name}");
+				}
+				else if (changed == true && !inNames)
+				{
+					if (type == "Sounds")
+					{
+						// Only a streamed sound's audio is outside its hash, and a patch does not carry streamed audio files.
+						streamed.Add(name);
+						continue;
+					}
+					(names ?? (changedNamesPerType[type] = [])).Add(name);
+				}
+			}
+		}
+		foreach (var type in changedNamesPerType.Where(pair => pair.Value.Count == 0).Select(pair => pair.Key).ToList())
+		{
+			changedNamesPerType.Remove(type);
+		}
+		if (unreadPictures.Count > 0)
+		{
+			LogService.Warning($"The pictures of {unreadPictures.Count} changed resource(s) could not be read in the modified file, so the patch carries their other changes without their pictures: {NameList(unreadPictures)}. Their frames keep the target's pictures, and new ones use texture group files the mod has to ship. To carry their pictures, keep the modified data file in its game folder with its texture group folders, then create the patch again.");
+		}
+		if (unreadUnchanged > 0)
+		{
+			LogService.Warning($"The pictures or audio of {unreadUnchanged} other resource(s) could not be read in the modified file. Nothing else about them changed, but an edit to only their pictures or audio would not be seen, so such an edit is not in the patch. Keep the modified data file in its game folder with its texture group folders and audio group files to include it.");
+		}
+		if (unreadAudio.Count > 0)
+		{
+			LogService.Warning($"The audio of {unreadAudio.Count} sound(s) could not be read in the modified file, so the patch carries their settings without their audio: {NameList(unreadAudio)}. Keep the modified data file in its game folder with its audio group files, then create the patch again.");
+		}
+		if (uncompared.Count > 0)
+		{
+			LogService.Warning($"{uncompared.Count} resource(s) could not be compared because their pictures or audio could not be read in the original file, so the patch carries them as the modified file has them: {NameList(uncompared)}. For a smaller patch, keep the original data file in its game folder with its texture group folders and audio group files, then create the patch again.");
+		}
+		if (streamed.Count > 0)
+		{
+			LogService.Warning($"{streamed.Count} sound(s) play audio files next to the data file that differ from the original's: {NameList(streamed)}. A patch does not carry those files: ship them with the mod.");
+		}
+		return leftOut;
+	}
+
+	private static string NameList(List<string> names) =>
+		string.Join(", ", names.Order(StringComparer.Ordinal).Take(20)) + (names.Count > 20 ? $" and {names.Count - 20} more" : "");
 
 	private static void AddDuplicateCountChanges(Dictionary<string, Dictionary<string, int>> originalNameCounts, GameMakerData modifiedData, Dictionary<string, HashSet<string>> changedNamesPerType)
 	{
@@ -1833,7 +1948,7 @@ public partial class PatchService
 		return GetOrderSensitiveResourceNames(data);
 	}
 
-	private static ResourceTypeChanges BuildResourceTypeChangesFromKnownDifferences(Dictionary<string, string> originalHashes, Dictionary<string, string> modifiedHashes, string modifiedExportDir, string resourceType, HashSet<string>? knownChangedOrNewNames)
+	private static ResourceTypeChanges BuildResourceTypeChangesFromKnownDifferences(Dictionary<string, string> originalHashes, Dictionary<string, string> modifiedHashes, string modifiedExportDir, string resourceType, HashSet<string>? knownChangedOrNewNames, HashSet<(string Type, string Name)> leftOut)
 	{
 		var changes = new ResourceTypeChanges
 		{
@@ -1874,7 +1989,8 @@ public partial class PatchService
 		}
 		foreach (var name2 in originalHashes.Keys.Intersect(modifiedHashes.Keys))
 		{
-			if (knownChangedOrNewNames != null && knownChangedOrNewNames.Contains(name2) || originalHashes[name2] == modifiedHashes[name2])
+			// A resource the content check left out differs only in what could not be read, so it is not exported and not listed.
+			if (knownChangedOrNewNames != null && knownChangedOrNewNames.Contains(name2) || originalHashes[name2] == modifiedHashes[name2] || leftOut.Contains((resourceType, name2)))
 			{
 				continue;
 			}
