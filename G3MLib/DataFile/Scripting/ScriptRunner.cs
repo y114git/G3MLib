@@ -34,6 +34,39 @@ public static class ScriptRunner
             .WithMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory));
     }
 
+#if ANDROID
+    /// <summary>Compiles a script without running it and returns what runs it. Throws <see cref="CompilationErrorException"/> when it does not compile.</summary>
+    /// <remarks>
+    /// Roslyn's script API always references the core library through its file, and the assemblies of an Android app have none,
+    /// so the script is compiled as a script compilation over the in-memory references and run through its submission factory.
+    /// </remarks>
+    public static Func<ScriptGlobals, Task<object>> Compile(string scriptPath)
+    {
+        var options = CreateOptions(scriptPath);
+        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(UTMTScriptTranslator.Translate(File.ReadAllText(scriptPath, Encoding.UTF8)),
+            new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Latest, kind: SourceCodeKind.Script), scriptPath, Encoding.UTF8);
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.CreateScriptCompilation(Path.GetFileNameWithoutExtension(scriptPath), tree, options.MetadataReferences,
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, usings: options.Imports,
+                sourceReferenceResolver: options.SourceResolver, metadataReferenceResolver: options.MetadataResolver, allowUnsafe: options.AllowUnsafe),
+            returnType: typeof(object), globalsType: typeof(ScriptGlobals));
+        using var image = new MemoryStream();
+        using var symbols = new MemoryStream();
+        var emitted = compilation.Emit(image, symbols);
+        ImmutableArray<Diagnostic> errors = [.. emitted.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)];
+        if (!errors.IsEmpty)
+        {
+            throw new CompilationErrorException(string.Join(Environment.NewLine, errors), errors);
+        }
+
+        const string broken = "The compiled script has no submission factory.";
+        var entry = compilation.GetEntryPoint(CancellationToken.None) ?? throw new InvalidOperationException(broken);
+        var factory = System.Reflection.Assembly.Load(image.ToArray(), symbols.ToArray()).GetType(entry.ContainingType.MetadataName, throwOnError: true)?
+            .GetMethod(entry.MetadataName, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(broken);
+        // The submission array holds the globals first, then one slot for this submission
+        return globals => factory.Invoke(null, [new object?[] { globals, null }]) as Task<object> ?? throw new InvalidOperationException(broken);
+    }
+#else
     /// <summary>Compiles a script without running it. Throws <see cref="CompilationErrorException"/> when it does not compile.</summary>
     public static Script<object> Compile(string scriptPath)
     {
@@ -46,6 +79,7 @@ public static class ScriptRunner
 
         return script;
     }
+#endif
 
     /// <summary>
     /// Runs a script and reports failures as a result instead of throwing. Cancellation is cooperative: the script sees the token as <see cref="ScriptGlobals.CancellationToken"/>,
@@ -100,7 +134,11 @@ public static class ScriptRunner
                 try
                 {
                     // Roslyn has no synchronous run and MainThreadAction takes a synchronous Action: the script must end before the gate is released
+#if ANDROID
+                    script(globals).GetAwaiter().GetResult();
+#else
                     script.RunAsync(globals, token).GetAwaiter().GetResult();
+#endif
                 }
                 finally
                 {
@@ -186,8 +224,10 @@ public static class ScriptRunner
             : "Compilation error:") + Environment.NewLine + details;
     }
 
+#if !ANDROID
     private static Script<object> Create(string scriptPath) =>
         CSharpScript.Create(UTMTScriptTranslator.Translate(File.ReadAllText(scriptPath, Encoding.UTF8)), CreateOptions(scriptPath), typeof(ScriptGlobals));
+#endif
 }
 
 /// <summary>Resolves <c>#load</c> like the default resolver and translates the loaded file, so helpers written for UndertaleModTool compile as the main script does.</summary>
