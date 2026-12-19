@@ -102,7 +102,9 @@ public sealed class TexturePageRepacker
             .GroupBy(t => t.TextureInfo, ReferenceEqualityComparer.Instance as IEqualityComparer<GameMakerTextureGroupInfo>)];
         var plans = new GroupPlan[groups.Count];
         var done = 0;
-        Parallel.For(0, groups.Count, new ParallelOptions { CancellationToken = cancellationToken }, index =>
+        // Each group holds its decoded pictures while it is planned: one group per gigabyte of memory keeps a phone from running out.
+        var workers = (int)Math.Clamp(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024L * 1024 * 1024), 1, Environment.ProcessorCount);
+        Parallel.For(0, groups.Count, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = workers }, index =>
         {
             plans[index] = PlanGroup(groups[index].Key, [.. groups[index]], existing, options);
             progress?.Report(new BatchProgress(Interlocked.Increment(ref done), groups.Count, groups[index].Key?.Name?.Content ?? string.Empty));
