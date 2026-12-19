@@ -58,6 +58,12 @@ public static class ScriptRunner
             throw new CompilationErrorException(string.Join(Environment.NewLine, errors), errors);
         }
 
+        // A #r file beside the script is loaded up front: only the in-memory references come from the app, and those have no path
+        foreach (var path in compilation.References.OfType<PortableExecutableReference>().Select(reference => reference.FilePath).OfType<string>())
+        {
+            System.Reflection.Assembly.LoadFrom(path);
+        }
+
         const string broken = "The compiled script has no submission factory.";
         var entry = compilation.GetEntryPoint(CancellationToken.None) ?? throw new InvalidOperationException(broken);
         var factory = System.Reflection.Assembly.Load(image.ToArray(), symbols.ToArray()).GetType(entry.ContainingType.MetadataName, throwOnError: true)?
