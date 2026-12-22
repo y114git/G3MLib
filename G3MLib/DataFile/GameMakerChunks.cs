@@ -1557,10 +1557,17 @@ public class GameMakerChunkOBJT : GameMakerListChunk<GameMakerGameObject>
         var managedFieldPresent = false;
         var hasObjects = false;
 
-        if (reader.ReadUInt32() > 0) // Object count
+        // A removed object leaves a null pointer, so the first real one is looked at
+        var objectCount = reader.ReadUInt32();
+        uint firstObjectPointer = 0;
+        for (uint i = 0; i < objectCount && firstObjectPointer == 0; i++)
+        {
+            firstObjectPointer = reader.ReadUInt32();
+        }
+
+        if (firstObjectPointer != 0)
         {
             hasObjects = true;
-            var firstObjectPointer = reader.ReadUInt32();
             reader.AbsPosition = firstObjectPointer + 64;
             var vertexCount = reader.ReadUInt32();
 

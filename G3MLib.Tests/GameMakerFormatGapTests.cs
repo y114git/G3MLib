@@ -410,6 +410,21 @@ public sealed class GameMakerFormatGapTests
         });
     }
 
+    [Theory]
+    [InlineData(2024, 14)]
+    [InlineData(2026, 1)]
+    public void ObjectsReadPastARemovedFirstObject(uint major, uint minor)
+    {
+        using var data = FreshDataFor(major, minor, false);
+        data.GameObjects.Add(null);
+        data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_probe") });
+        AssertRoundTripsStable(data, read =>
+        {
+            Assert.Equal([null, "obj_probe"], read.GameObjects.Select(o => o?.Name.Content));
+            Assert.Equal(major >= 2026, read.IsVersionAtLeast(2026, 1));
+        });
+    }
+
     [Fact]
     public void GlyphLayoutIsDetectedPastAFirstFontWithoutGlyphs()
     {
