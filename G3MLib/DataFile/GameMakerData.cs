@@ -871,7 +871,12 @@ public class GameMakerData : IDisposable
         data.Options.Constants.Add(new GameMakerOptions.Constant() { Name = data.Strings.MakeString("@@DrawColour"), Value = data.Strings.MakeString(0xFFFFFFFF.ToString(CultureInfo.InvariantCulture)) });
         data.Rooms.Add(new GameMakerRoom() { Name = data.Strings.MakeString("room0"), Caption = data.Strings.MakeString("") });
         if (latestLts)
+        {
             data.SetGMS2Version(2026, 1, isLTS: true);
+            // The runner stops at a room with the backgrounds of the older layout and runs no Create event without the version flags
+            data.Rooms[0].Backgrounds.Clear();
+            data.Rooms[0].Flags |= GameMakerRoom.RoomEntryFlags.IsGMS2 | GameMakerRoom.RoomEntryFlags.IsGMS2_3 | GameMakerRoom.RoomEntryFlags.IsGM2024_13;
+        }
         data.BuiltinList = new BuiltinList(data);
         Decompiler.GameSpecificResolver.Initialize(data);
         return data;
