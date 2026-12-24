@@ -1,5 +1,8 @@
 using System.Collections;
 using G3MLib.DataFile;
+using G3MLib.Analyzer.Decompiler;
+using G3MLib.DataFile.Decompiler;
+using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.References;
 
@@ -225,6 +228,103 @@ public sealed class ResourceCloneServiceTests
 
         Assert.Same(custom, Assert.Single(roomClone.SharedCode));
     }
+
+    [Fact]
+    public void GlobalScriptCloneDeclaresAndCallsFunctionsOfItsOwn()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        Compile(data, "gml_GlobalScript_src", "function src(a) { var g = helper; return helper(a) + g(1); }\nfunction helper(a) { var f = function(b) { return b * 2; }; return f(a); }\nfunction Thing() constructor { x = src(1); }");
+        data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("src"), Code = data.Code.ByName("gml_GlobalScript_src") });
+        Compile(data, "gml_GlobalScript_caller", "global.a = src(1) + helper(2);");
+        var source = Names(data.Code.ByName("gml_GlobalScript_src")).ToList();
+        var before = State(data);
+
+        var clone = ResourceCloneService.Clone(data, data.Scripts.ByName("src"), "cpy", cancellationToken: TestContext.Current.CancellationToken);
+
+        AssertEveryFunctionExists(data);
+        Assert.Equal(source, Names(data.Code.ByName("gml_GlobalScript_src")));
+        Assert.DoesNotContain(Names(data.Code.ByName("gml_GlobalScript_cpy")), source.Where(n => n.StartsWith("gml_Script_", StringComparison.Ordinal)).Contains);
+        Assert.DoesNotContain("helper", Names(data.Code.ByName("gml_GlobalScript_cpy")));
+        Assert.Contains(data.GlobalInitScripts, g => g.Code.Name.Content == "gml_GlobalScript_cpy");
+        Assert.True(data.Scripts.ByName("gml_Script_Thing_cpy").IsConstructor);
+        Compile(data, "gml_GlobalScript_caller", "global.a = cpy(1) + helper_cpy(2);");
+        Assert.Equal(["gml_Script_cpy", "gml_Script_helper_cpy"], Names(data.Code.ByName("gml_GlobalScript_caller")).Where(n => n.StartsWith("gml_Script_", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        var text = new DecompileContext(new GlobalDecompileContext(data), data.Code.ByName("gml_GlobalScript_cpy")).DecompileToString();
+        Assert.Contains("function cpy(", text, StringComparison.Ordinal);
+        Assert.Contains("function helper_cpy(", text, StringComparison.Ordinal);
+
+        Compile(data, "gml_GlobalScript_caller", "global.a = src(1) + helper(2);");
+        clone.Undo();
+        Assert.Equal(before, State(data));
+    }
+
+    [Fact]
+    public void CloneOfAnObjectWithFunctionsInItsEventsOwnsThem()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        Compile(data, "gml_Object_obj_a_Create_0", "foo = function(a) { return a * 2; };\nfunction bar() { return 7; }\nx = foo(1) + bar();");
+        var before = State(data);
+
+        var clone = ResourceCloneService.Clone(data, data.GameObjects.ByName("obj_a"), "obj_b", cancellationToken: TestContext.Current.CancellationToken);
+
+        AssertEveryFunctionExists(data);
+        var copy = data.Code.ByName("gml_Object_obj_b_Create_0");
+        Assert.Equal(2, copy.ChildEntries.Count);
+        Assert.All(copy.ChildEntries, c => Assert.Contains(c.Name.Content, Names(copy)));
+        clone.Undo();
+        Assert.Equal(before, State(data));
+    }
+
+    [Fact]
+    public void ScriptCloneLeavesTheFunctionsOfScriptsWithASimilarNameAlone()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        Compile(data, "gml_Script_foo", "return argument0;");
+        Compile(data, "gml_Script_foo_2", "return argument0;");
+        data.Functions.EnsureDefined("gml_Script_foo_2", data.Strings);
+
+        ResourceCloneService.Clone(data, data.Scripts.ByName("foo"), "bar", cancellationToken: TestContext.Current.CancellationToken);
+
+        AssertEveryFunctionExists(data);
+    }
+
+    [Fact]
+    public void ScriptCloneNeverDeclaresAFunctionThatExistsAlready()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        Compile(data, "gml_GlobalScript_tools", "function taken() { return 1; } function copy_2() { return 2; }");
+        Compile(data, "gml_GlobalScript_src", "function src() { return src_2() + src_3(); } function src_2() { return 3; } function src_3() { return 4; }");
+        data.Sprites.Add(new GameMakerSprite { Name = data.Strings.MakeString("copy_3") });
+        data.Scripts.Add(new GameMakerScript { Name = data.Strings.MakeString("src"), Code = data.Code.ByName("gml_GlobalScript_src") });
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.Throws<RenameException>(() => ResourceCloneService.Clone(data, data.Scripts.ByName("src"), "taken", cancellationToken: token));
+        ResourceCloneService.Clone(data, data.Scripts.ByName("src"), "copy", cancellationToken: token);
+
+        Assert.Distinct(data.Code.Select(code => code.Name.Content));
+        Assert.Null(data.Scripts.ByName("gml_Script_copy_3"));
+        Assert.Distinct(data.Functions.Select(function => function.Name.Content));
+        AssertEveryFunctionExists(data);
+    }
+
+    private static void Compile(GameMakerData data, string entry, string text)
+    {
+        CodeImportGroup group = new(data);
+        group.QueueReplace(entry, text);
+        group.Import();
+    }
+
+    private static IEnumerable<string> Names(GameMakerCode code) => code.Instructions.SelectMany(i => new[] { i.ValueFunction?.Name.Content, i.ValueVariable?.Name.Content }).OfType<string>();
+
+    // The game stops at its start with "Unable to find function" otherwise
+    private static void AssertEveryFunctionExists(GameMakerData data) =>
+        Assert.All(data.Functions.Select(f => f.Name.Content).Where(n => n.StartsWith("gml_Script_", StringComparison.Ordinal)), n => Assert.True(data.Scripts.ByName(n) is not null || data.Code.ByName(n) is { ParentEntry: null }, n));
+
+    private static string[] State(GameMakerData data) =>
+    [
+        .. data.Code.Select(c => c.Name.Content), .. data.Scripts.Select(s => s.Name.Content), .. data.Functions.Select(f => f.Name.Content), .. data.Variables.Select(v => v.Name.Content),
+        .. data.GlobalInitScripts.Select(g => g.Code.Name.Content), $"{data.VarCount1} {data.VarCount2}"
+    ];
 
     [Fact]
     public void RoomCloneWithStaleLastObjKeepsEveryInstanceCodeAndItsLocalsApart()

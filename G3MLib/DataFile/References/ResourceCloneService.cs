@@ -80,6 +80,8 @@ public sealed class ResourceClone
 /// replaces them), variables, functions and strings. Code entries and code locals whose names are derived from the resource name
 /// (<c>gml_Object_name_Create_0</c>, <c>gml_Script_name</c>, <c>gml_RoomCC_name_1_Create</c>) are copied and renamed with the
 /// <see cref="RenameService"/> rules, as are the function entries of those names (so a copied script can be called), embedded sound audio is copied, and the instances of a room get new instance ids.
+/// Functions inside the copied code belong to the copy: they get script and function entries of their own, and the code of the copy calls them. The function a global script declares
+/// under its own name takes the new name; its other functions get the new name as an ending, since two scripts cannot declare one function.
 /// </remarks>
 public static class ResourceCloneService
 {
@@ -121,7 +123,7 @@ public static class ResourceCloneService
         {
             throw new RenameException(RenameFailure.InvalidName, $"'{newName}' is not a valid name.");
         }
-        if (RenameService.IsNameInUse(data, newName))
+        if (RenameService.IsNameInUse(data, newName) || (source is GameMakerScript && RenameService.IsNameInUse(data, FunctionPrefix + newName)))
         {
             throw new RenameException(RenameFailure.NameInUse, $"'{newName}' is already in use.");
         }
@@ -132,6 +134,9 @@ public static class ResourceCloneService
 
         return new Run(data, source, oldName, newName, list).Execute();
     }
+
+    private const string FunctionPrefix = "gml_Script_";
+    private const string GlobalPrefix = "gml_GlobalScript_";
 
     private sealed class Run
     {
@@ -154,6 +159,7 @@ public static class ResourceCloneService
         private HashSet<string>? _codeNames;
         private readonly List<GameMakerCode> _sharedCode = [];
         private readonly HashSet<GameMakerCode> _sharedSeen = new(ReferenceEqualityComparer.Instance);
+        private readonly List<(GameMakerCode Source, GameMakerCode Copy)> _copiedCode = [];
 
         public Run(GameMakerData data, GameMakerNamedResource source, string oldName, string newName, IList list)
         {
@@ -264,6 +270,7 @@ public static class ResourceCloneService
             {
                 code.Name = NewString(UniqueCodeName(original.Name.Content));
                 CopyLocals(original, code);
+                _copiedCode.Add((original, code));
             }
             else if (copy is GameMakerParticleSystemEmitter emitter && source is GameMakerParticleSystemEmitter sourceEmitter)
             {
@@ -279,40 +286,136 @@ public static class ResourceCloneService
         private string UniqueCodeName(string name)
         {
             var renamed = Embedded(name);
-            if (renamed != name)
+            _codeNames ??= [.. (_data.Code ?? []).Select(code => code?.Name?.Content).OfType<string>()];
+            if (renamed != name && !(renamed.StartsWith(FunctionPrefix, StringComparison.Ordinal) && FunctionName(renamed) != _newName && RenameService.IsNameInUse(_data, FunctionName(renamed)))
+                && _codeNames.Add(renamed))
             {
                 return renamed;
             }
-            _codeNames ??= [.. (_data.Code ?? []).Select(code => code?.Name?.Content).OfType<string>()];
-            renamed = name + "_" + _newName;
-            for (var n = 2; !_codeNames.Add(renamed); n++)
+            var stem = renamed == name ? name + "_" + _newName : renamed;
+            renamed = stem;
+            for (var n = 2; !_codeNames.Add(renamed) || RenameService.IsNameInUse(_data, FunctionName(renamed)); n++)
             {
-                renamed = name + "_" + _newName + "_" + n;
+                renamed = stem + "_" + n;
             }
             return renamed;
         }
 
-        // The functions RenameService renames with the resource: the ones named like its code entries and, for a script, the script function itself
-        private void CopyFunctions()
+        private static string FunctionName(string codeName) => codeName.StartsWith(FunctionPrefix, StringComparison.Ordinal) ? codeName[FunctionPrefix.Length..] : codeName;
+
+        // The functions named like the copied code entries and, for a script, the script function itself. An entry without code or script of its name would stop the game at its start.
+        private Dictionary<GameMakerFunction, GameMakerFunction> CopyFunctions()
         {
+            Dictionary<GameMakerFunction, GameMakerFunction> copies = new(ReferenceEqualityComparer.Instance);
             if (_data.Functions is not { } functions)
             {
-                return;
+                return copies;
+            }
+            Dictionary<string, string> names = new(StringComparer.Ordinal);
+            foreach (var (original, copy) in _copiedCode)
+            {
+                names.TryAdd(original.Name.Content, copy.Name.Content);
+            }
+            if (_source is GameMakerScript)
+            {
+                names.TryAdd(_oldName, _newName);
             }
             foreach (var function in functions.ToList())
             {
-                if (function?.Name?.Content is not { } name)
+                if (function?.Name?.Content is { } name && names.TryGetValue(name, out var renamed))
                 {
-                    continue;
+                    var made = NewString(renamed);
+                    GameMakerFunction copy = new() { Name = made, NameStringID = _data.Strings.IndexOf(made), Classification = function.Classification };
+                    Add((IList)functions, copy);
+                    copies[function] = copy;
                 }
-                var renamed = Embedded(name);
-                if (renamed == name && !(_source is GameMakerScript && name == _oldName))
+            }
+            return copies;
+        }
+
+        // The functions inside the copied code: without a script entry the game does not find them, and without new links the copy runs the functions of the source
+        private void FinishFunctions(Dictionary<GameMakerFunction, GameMakerFunction> functions)
+        {
+            Dictionary<GameMakerCode, GameMakerCode> copies = new(ReferenceEqualityComparer.Instance);
+            foreach (var (original, copy) in _copiedCode)
+            {
+                copies[original] = copy;
+            }
+            if (_data.Scripts is { } scripts)
+            {
+                foreach (var script in scripts.ToList())
                 {
-                    continue;
+                    if (script?.Code is { ParentEntry: not null } code && !ReferenceEquals(script, _source) && copies.TryGetValue(code, out var copy))
+                    {
+                        Add((IList)scripts, new GameMakerScript { Name = copy.Name, Code = copy, IsConstructor = script.IsConstructor });
+                    }
                 }
-                renamed = renamed == name ? _newName : renamed;
-                var made = NewString(renamed);
-                Add((IList)functions, new GameMakerFunction { Name = made, NameStringID = _data.Strings.IndexOf(made), Classification = function.Classification });
+            }
+            foreach (var list in new[] { _data.GlobalInitScripts, _data.GameEndScripts }.OfType<IList<GameMakerGlobalInit>>())
+            {
+                foreach (var entry in list.ToList())
+                {
+                    if (entry?.Code is { } code && copies.TryGetValue(code, out var copy))
+                    {
+                        Add((IList)list, new GameMakerGlobalInit { Code = copy });
+                    }
+                }
+            }
+            foreach (var copy in copies.Values)
+            {
+                string? declared = null, renamed = null;
+                foreach (var instruction in copy.Instructions)
+                {
+                    if (instruction.ValueFunction is { } called && functions.TryGetValue(called, out var function))
+                    {
+                        instruction.ValueFunction = function;
+                        if (instruction.Kind != GameMakerInstruction.Opcode.Call)
+                        {
+                            (declared, renamed) = (FunctionName(called.Name.Content), FunctionName(function.Name.Content));
+                        }
+                    }
+                    else if (instruction is { Kind: GameMakerInstruction.Opcode.Pop, ValueVariable: { } variable })
+                    {
+                        // A global script stores each function it declares in a variable of the function's name
+                        if (copy.Name.Content.StartsWith(GlobalPrefix, StringComparison.Ordinal) && variable.Name?.Content == declared && renamed is not null)
+                        {
+                            instruction.ValueVariable = NewVariable(renamed, variable);
+                            DefineGlobalFunction(renamed);
+                        }
+                        declared = null;
+                    }
+                }
+            }
+        }
+
+        private GameMakerVariable NewVariable(string name, GameMakerVariable like)
+        {
+            var (count, instances, globals) = (_data.Variables.Count, _data.VarCount1, _data.VarCount2);
+            var text = NewString(name);
+            var made = _data.Variables.EnsureDefined(text, _data.Strings.IndexOf(text), like.InstanceType, false, _data);
+            if (_data.Variables.Count > count)
+            {
+                _added.Add(((IList)_data.Variables, made));
+                var set = (_data.VarCount1, _data.VarCount2);
+                // Last in, first out. A save or an edit after the clone can have raised the counters; then they go down only as far as the other variables allow
+                _restore.Insert(0, () =>
+                {
+                    _data.Variables.Remove(made);
+                    var needed = (_data.VarCount1, _data.VarCount2) == set ? default : DataRepair.RecomputeVariableCounters(_data);
+                    _data.VarCount1 = Math.Max(instances, needed.VarCount1);
+                    _data.VarCount2 = Math.Max(globals, needed.VarCount2);
+                });
+            }
+            return made;
+        }
+
+        // Code compiled or decompiled later in the session finds the new function
+        private void DefineGlobalFunction(string name)
+        {
+            if (_data.GlobalFunctions is { } known && _data.Functions.ByName(FunctionPrefix + name) is { } function)
+            {
+                known.DefineFunction(name, function);
+                _restore.Add(() => _data.GlobalFunctions?.UndefineFunction(name, function)); // a decompile since then can have replaced the table
             }
         }
 
@@ -383,7 +486,7 @@ public static class ResourceCloneService
                         FinishRoom(room);
                         break;
                 }
-                CopyFunctions();
+                FinishFunctions(CopyFunctions());
             }
             catch
             {
