@@ -216,4 +216,13 @@ public sealed class GameMakerDataTests
         var item = Assert.Single(reread.FORM.EXTN.productIdData);
         Assert.Equal(16, item.Length);
     }
+
+    [Fact("GameMakerDataTests.cs", 220)]
+    public void TheRoomOfANewDataFileHasTheShapeOfItsVersion()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        var room = Assert.Single(data.Rooms);
+        Assert.Empty(room.Backgrounds);
+        Assert.True(room.Flags.HasFlag(GameMakerRoom.RoomEntryFlags.IsGMS2 | GameMakerRoom.RoomEntryFlags.IsGMS2_3 | GameMakerRoom.RoomEntryFlags.IsGM2024_13));
+    }
 }

@@ -22,6 +22,7 @@
 - The sprite frame table of a full compare comes from the same checks as the rest of the report and lists frames that could not be read, instead of decoding every frame again.
 - Code compiled before a global script declared a function calls that function once the script is imported. Before, the call ran the script itself and always returned 0.
 - A copied script, object, room or timeline whose code has functions inside gets functions of its own, and a copied global script declares them under new names. Before, the game stopped at its start because it could not find the copied functions, and the copy called the functions of the source.
+- The room of a new empty data file has the flags and layout of its GameMaker version. Before, the game stopped at it.
 
 ## [1.1.10] - 2026-12-11
 
