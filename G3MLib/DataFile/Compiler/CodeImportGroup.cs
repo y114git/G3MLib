@@ -54,6 +54,16 @@ public sealed class CodeImportGroup
     public bool ThrowOnNoOpFindReplace { get; set; }
 
     /// <summary>
+    /// Whether code compiled before a global script declared a function follows it: such a call is linked to the script asset
+    /// of the same name, which runs the declarations again and returns 0. After a successful compile it is linked to the function.
+    /// </summary>
+    /// <remarks>
+    /// <see langword="true"/> by default. This changes instructions of code entries that are not queued, so turn it off when
+    /// an import is undone by restoring only the queued entries.
+    /// </remarks>
+    public bool RelinkScriptCalls { get; set; } = true;
+
+    /// <summary>
     /// Whether new object event actions are written the way GameMaker writes them, with an empty action name.
     /// </summary>
     /// <remarks>
@@ -686,6 +696,7 @@ public sealed class CodeImportGroup
             CompileGroup = new(Data, GlobalContext)
             {
                 PersistLinkingLookups = true,
+                RelinkScriptCalls = RelinkScriptCalls,
                 MainThreadAction = MainThreadAction
             };
             foreach (var macro in Macros)

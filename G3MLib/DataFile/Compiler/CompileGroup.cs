@@ -53,6 +53,16 @@ public sealed class CompileGroup
     public bool PersistLinkingLookups { get; set; }
 
     /// <summary>
+    /// Whether code compiled before a global script declared a function follows it: such a call is linked to the script asset
+    /// of the same name, which runs the declarations again and returns 0. After a successful compile it is linked to the function.
+    /// </summary>
+    /// <remarks>
+    /// <see langword="true"/> by default. This changes instructions of code entries that are not queued, so turn it off when
+    /// an import is undone by restoring only the queued entries.
+    /// </remarks>
+    public bool RelinkScriptCalls { get; set; } = true;
+
+    /// <summary>
     /// Hash code of the name of the current code entry being compiled.
     /// </summary>
     internal int CurrentCodeEntryNameHash { get; private set; }
@@ -1088,6 +1098,11 @@ public sealed class CompileGroup
             }
         }
 
+        else if (newlyDefinedGlobalFunctions is not null && RelinkScriptCalls)
+        {
+            MainThreadAction(() => RelinkCallsToGlobalFunctions(newlyDefinedGlobalFunctions.Select(f => f.Name).ToHashSet(StringComparer.Ordinal)));
+        }
+
         // Unreference other structures
         UnreferenceLinkingLookups();
 
@@ -1096,6 +1111,50 @@ public sealed class CompileGroup
             return CompileResult.SuccessfulResult;
         }
         return new CompileResult(false, errors);
+    }
+
+    /// <summary>
+    /// Links the calls of script assets named like a declared global function to that function, and removes the function entries of the assets.
+    /// </summary>
+    private void RelinkCallsToGlobalFunctions(HashSet<string> functionNames)
+    {
+        Dictionary<GameMakerFunction, GameMakerFunction> targets = [];
+        // The lookup misses a function entry that a call added in an earlier pass, so the list itself is searched
+        foreach (var stale in Data.Functions)
+        {
+            if (stale?.Name?.Content is string name && functionNames.Contains(name) &&
+                _linkingFunctionLookup.TryGetValue($"gml_Script_{name}", out var function) &&
+                IsGlobalScriptCall(name))
+            {
+                targets[stale] = function;
+            }
+        }
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var code in Data.Code)
+        {
+            foreach (var instruction in code?.Instructions ?? [])
+            {
+                if (instruction.ValueFunction is { } called && targets.TryGetValue(called, out var function))
+                {
+                    instruction.ValueFunction = function;
+                }
+            }
+        }
+        foreach (var stale in targets.Keys)
+        {
+            Data.Functions.Remove(stale);
+            _linkingFunctionLookup.Remove(stale.Name.Content);
+        }
+
+        // A call by the name can also mean a built-in function, an extension function or a script asset with plain code of its own
+        bool IsGlobalScriptCall(string name) =>
+            Data.Scripts.ByName(name)?.Code?.Name?.Content?.StartsWith("gml_GlobalScript_", StringComparison.Ordinal) == true &&
+            GlobalContext.Builtins.LookupBuiltinFunction(name) is null &&
+            !(Data.Extensions ?? []).Any(e => (e?.Files ?? []).Any(f => (f?.Functions ?? []).Any(x => x?.Name?.Content == name)));
     }
 
     /// <summary>

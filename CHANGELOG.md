@@ -6,6 +6,7 @@
 
 - A compare lists resources it could not compare under "Not compared", with the reason and the files next to each data file that are missing or could not be read, and says what to do. They are not counted as changes. `DiffResult` gives their count and the warnings.
 - `PatchCreateResult.Warnings` lists what a new patch could not carry or check, with what to do about it.
+- `CodeImportGroup.RelinkScriptCalls` and `CompileGroup.RelinkScriptCalls` turn off the linking of earlier calls to a new global function, for a tool that undoes an import by itself.
 
 ### Changed
 
@@ -19,6 +20,7 @@
 - A streamed sound whose audio file changed shows as changed in a compare, and creating a patch warns that such files have to be shipped with the mod.
 - Two copies of the same data file in different folders are still compared when the files next to them differ. Before, the compare said they were identical.
 - The sprite frame table of a full compare comes from the same checks as the rest of the report and lists frames that could not be read, instead of decoding every frame again.
+- Code compiled before a global script declared a function calls that function once the script is imported. Before, the call ran the script itself and always returned 0.
 
 ## [1.1.10] - 2026-12-11
 
