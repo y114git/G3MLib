@@ -5586,6 +5586,7 @@ public partial class PatchService
 			importGroup = new CodeImportGroup(data, ctx)
 			{
 				AutoCreateGlobalInitScripts = false,
+				RelinkScriptCalls = false, // the patch brings its own calls, and assembly may still name the old function
 				AutoCreateAssets = true
 			};
 			codeLookup = new Dictionary<string, GameMakerCode>(data.Code.Count);
@@ -7108,6 +7109,7 @@ public partial class PatchService
 				var singleGroup = new CodeImportGroup(data, ctx)
 				{
 					AutoCreateGlobalInitScripts = false,
+					RelinkScriptCalls = false, // the patch brings its own calls, and assembly may still name the old function
 					AutoCreateAssets = true
 				};
 				if (IsCollision)
