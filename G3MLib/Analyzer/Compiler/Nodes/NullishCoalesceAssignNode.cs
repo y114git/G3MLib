@@ -59,6 +59,11 @@ internal sealed class NullishCoalesceAssignNode : IASTNode
     /// <inheritdoc/>
     public IASTNode PostProcess(ParseContext context)
     {
+        if (Destination is AccessorNode { IsNonArrayAccessor: true } accessor)
+        {
+            return accessor.LowerCompoundAssignment(context, current => new NullishCoalesceNode(accessor.NearbyToken, current, Expression));
+        }
+
         Destination = Destination.PostProcess(context) as IAssignableASTNode ?? throw new InvalidOperationException("Destination no longer assignable");
         Expression = Expression.PostProcess(context);
         if (context.CompileContext.GameContext.UsingNewNullishAssignSideEffects)

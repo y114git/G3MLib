@@ -155,7 +155,7 @@ internal sealed class SimpleVariableNode : IAssignableASTNode, IVariableASTNode
     {
         // Check if this is a function and generate code accordingly
         var gameContext = context.CompileContext.GameContext;
-        var isGlobalFunction = context.IsGlobalFunctionName(VariableName);
+        var isGlobalFunction = context.IsGlobalFunctionName(VariableName, isCall: false);
         var isLocalGlobalFunction = context.CompileContext.ScriptKind == CompileScriptKind.GlobalScript && context.RootScope.IsFunctionDeclaredImmediately(VariableName);
         if (ExplicitInstanceType == InstanceType.Self && !CollapsedFromDot && (isGlobalFunction || isLocalGlobalFunction || context.IsFunctionDeclaredInCurrentScope(VariableName)))
         {

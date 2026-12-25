@@ -21,6 +21,12 @@ internal abstract class PrePostfixNode(IToken? nearbyToken, IAssignableASTNode e
 
     public IASTNode PostProcess(ParseContext context)
     {
+        if (IsStatement && Expression is AccessorNode { IsNonArrayAccessor: true } accessor)
+        {
+            return accessor.LowerCompoundAssignment(context, current => new BinaryChainNode(NearbyToken, [current, new NumberNode(1, NearbyToken)],
+                [IsIncrement ? BinaryChainNode.BinaryOperation.Add : BinaryChainNode.BinaryOperation.Subtract]));
+        }
+
         Expression = Expression.PostProcess(context) as IAssignableASTNode ?? throw new InvalidOperationException("Destination no longer assignable");
         return this;
     }

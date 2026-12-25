@@ -115,6 +115,10 @@ internal sealed class LexContext : ISubCompileContext
             {
                 pos = Numbers.ParseHex(this, pos, false);
             }
+            else if (currChar == '0' && nextChar == 'b' && CompileContext.GameContext.UsingGMLv2)
+            {
+                pos = Numbers.ParseBinary(this, pos);
+            }
             else if (char.IsDigit(currChar) || currChar == '.' && char.IsDigit(nextChar))
             {
                 pos = Numbers.ParseDecimal(this, pos);

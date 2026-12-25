@@ -101,6 +101,103 @@ public class BuiltinList : IBuiltins
         LoadFunctionsFromData(data);
     }
 
+    // Functions of the old runtimes that no GMS 2.3+ runtime has. They stay in the list so that calls to them compile.
+    private static readonly HashSet<string> RemovedFunctions =
+    [
+        "file_open_read", "file_open_write", "file_open_append", "file_close", "file_read_string", "file_read_real",
+        "file_readln", "file_eof", "file_write_string", "file_write_real", "file_writeln", "move_contact",
+        "move_bounce", "collision_shape", "instance_sprite", "instance_deactivate_region_special",
+        "display_get_windows_vertex_buffer_method", "display_get_windows_alternate_sync",
+        "display_set_windows_vertex_buffer_method", "make_color", "make_colour", "texture_exists", "draw_shape",
+        "draw_shape_string", "surface_create_special", "random_use_old_version", "min3", "max3", "part_type_color",
+        "part_type_colour", "part_type_alpha", "sprite_name", "sprite_get_transparent", "sprite_get_smooth",
+        "sprite_get_preload", "sprite_get_precise", "sprite_set_precise", "sprite_add_alpha", "sprite_replace_alpha",
+        "audio_delete", "font_name", "font_set_dynamic_texture_size", "font_get_dynamic_texture_size", "path_name",
+        "path_get_time", "timeline_name", "object_name", "object_set_collisions", "room_name", "gpu_set_alphatestfunc",
+        "gpu_get_alphatestfunc",
+    ];
+
+    // Functions of the 2026 runtime that the version checks below do not cover
+    private static readonly string[] Functions2026 =
+    [
+        "application_surface_is_draw_enabled", "audio_sound_get_asset", "audio_throw_on_error",
+        "buffer_get_surface_depth", "buffer_get_used_size", "buffer_set_surface_depth", "dbg_control_delete",
+        "dbg_control_exists", "dbg_get_gamepad_input", "dbg_section_exists", "dbg_set_section", "dbg_set_view",
+        "dbg_sprite_button", "dbg_text_separator", "dbg_view_exists", "debug_input_playback", "debug_input_record",
+        "debug_input_save", "draw_clear_depth", "draw_clear_ext", "draw_clear_stencil",
+        "draw_enable_skeleton_blend_override", "draw_enable_svg_aa", "draw_get_circle_precision",
+        "draw_get_enable_skeleton_blend_override", "draw_get_svg_aa_level", "draw_set_svg_aa_level",
+        "flexpanel_calculate_layout", "flexpanel_create_node", "flexpanel_delete_node", "flexpanel_get_rounding_scale",
+        "flexpanel_node_get_child", "flexpanel_node_get_child_hash", "flexpanel_node_get_data",
+        "flexpanel_node_get_measure_function", "flexpanel_node_get_name", "flexpanel_node_get_num_children",
+        "flexpanel_node_get_parent", "flexpanel_node_get_struct", "flexpanel_node_insert_child",
+        "flexpanel_node_layout_get_position", "flexpanel_node_remove_all_children", "flexpanel_node_remove_child",
+        "flexpanel_node_set_measure_function", "flexpanel_node_set_name", "flexpanel_node_style_get_align_content",
+        "flexpanel_node_style_get_align_items", "flexpanel_node_style_get_align_self",
+        "flexpanel_node_style_get_aspect_ratio", "flexpanel_node_style_get_border",
+        "flexpanel_node_style_get_direction", "flexpanel_node_style_get_display", "flexpanel_node_style_get_flex",
+        "flexpanel_node_style_get_flex_basis", "flexpanel_node_style_get_flex_direction",
+        "flexpanel_node_style_get_flex_grow", "flexpanel_node_style_get_flex_shrink",
+        "flexpanel_node_style_get_flex_wrap", "flexpanel_node_style_get_gap", "flexpanel_node_style_get_height",
+        "flexpanel_node_style_get_justify_content", "flexpanel_node_style_get_margin",
+        "flexpanel_node_style_get_max_height", "flexpanel_node_style_get_max_width",
+        "flexpanel_node_style_get_min_height", "flexpanel_node_style_get_min_width", "flexpanel_node_style_get_padding",
+        "flexpanel_node_style_get_position", "flexpanel_node_style_get_position_type", "flexpanel_node_style_get_width",
+        "flexpanel_node_style_set_align_content", "flexpanel_node_style_set_align_items",
+        "flexpanel_node_style_set_align_self", "flexpanel_node_style_set_aspect_ratio",
+        "flexpanel_node_style_set_border", "flexpanel_node_style_set_direction", "flexpanel_node_style_set_display",
+        "flexpanel_node_style_set_flex", "flexpanel_node_style_set_flex_basis",
+        "flexpanel_node_style_set_flex_direction", "flexpanel_node_style_set_flex_grow",
+        "flexpanel_node_style_set_flex_shrink", "flexpanel_node_style_set_flex_wrap", "flexpanel_node_style_set_gap",
+        "flexpanel_node_style_set_height", "flexpanel_node_style_set_justify_content",
+        "flexpanel_node_style_set_margin", "flexpanel_node_style_set_max_height", "flexpanel_node_style_set_max_width",
+        "flexpanel_node_style_set_min_height", "flexpanel_node_style_set_min_width", "flexpanel_node_style_set_padding",
+        "flexpanel_node_style_set_position", "flexpanel_node_style_set_position_type", "flexpanel_node_style_set_width",
+        "flexpanel_set_rounding_scale", "gamepad_enumerate", "gpu_get_blendequation", "gpu_get_blendequation_sepalpha",
+        "gpu_get_scissor", "gpu_get_sprite_cull", "gpu_get_stencil_depth_fail", "gpu_get_stencil_enable",
+        "gpu_get_stencil_fail", "gpu_get_stencil_func", "gpu_get_stencil_pass", "gpu_get_stencil_read_mask",
+        "gpu_get_stencil_ref", "gpu_get_stencil_write_mask", "gpu_set_blendequation", "gpu_set_blendequation_sepalpha",
+        "gpu_set_scissor", "gpu_set_sprite_cull", "gpu_set_stencil_depth_fail", "gpu_set_stencil_enable",
+        "gpu_set_stencil_fail", "gpu_set_stencil_func", "gpu_set_stencil_pass", "gpu_set_stencil_read_mask",
+        "gpu_set_stencil_ref", "gpu_set_stencil_write_mask", "gx_share", "handle_parse", "http_get_connect_timeout",
+        "http_set_connect_timeout", "is_keyboard_used_debug_overlay", "is_mouse_over_debug_overlay",
+        "keyboard_virtual_set_position", "layer_get_flexpanel_node", "layer_get_type", "layer_particle_alpha",
+        "layer_particle_angle", "layer_particle_blend", "layer_particle_get_alpha", "layer_particle_get_angle",
+        "layer_particle_get_blend", "layer_particle_get_id", "layer_particle_get_instance", "layer_particle_get_system",
+        "layer_particle_get_x", "layer_particle_get_xscale", "layer_particle_get_y", "layer_particle_get_yscale",
+        "layer_particle_x", "layer_particle_xscale", "layer_particle_y", "layer_particle_yscale",
+        "layer_sequence_alpha", "layer_sequence_blend", "layer_sequence_get_alpha", "layer_sequence_get_blend",
+        "layer_text_alpha", "layer_text_angle", "layer_text_blend", "layer_text_charspacing", "layer_text_create",
+        "layer_text_destroy", "layer_text_exists", "layer_text_font", "layer_text_frameh", "layer_text_framew",
+        "layer_text_get_alpha", "layer_text_get_angle", "layer_text_get_blend", "layer_text_get_charspacing",
+        "layer_text_get_font", "layer_text_get_frameh", "layer_text_get_framew", "layer_text_get_halign",
+        "layer_text_get_id", "layer_text_get_linespacing", "layer_text_get_origin", "layer_text_get_paragraphspacing",
+        "layer_text_get_text", "layer_text_get_valign", "layer_text_get_wrap", "layer_text_get_wrapmode",
+        "layer_text_get_x", "layer_text_get_xorigin", "layer_text_get_xscale", "layer_text_get_y",
+        "layer_text_get_yorigin", "layer_text_get_yscale", "layer_text_halign", "layer_text_linespacing",
+        "layer_text_origin", "layer_text_paragraphspacing", "layer_text_text", "layer_text_valign", "layer_text_wrap",
+        "layer_text_wrapmode", "layer_text_x", "layer_text_xorigin", "layer_text_xscale", "layer_text_y",
+        "layer_text_yorigin", "layer_text_yscale", "layer_tilemap_get_colmask", "layer_tilemap_set_colmask",
+        "mac_refresh_receipt_validation", "matrix_inverse", "os_respect_silent_switch", "particle_add",
+        "particle_delete", "physics_debug", "physics_raycast", "sphere_is_visible", "sprite_get_convex_hull",
+        "struct_exists", "struct_exists_from_hash", "struct_foreach", "struct_get", "struct_get_from_hash",
+        "struct_get_names", "struct_names_count", "struct_remove", "struct_remove_from_hash", "struct_set",
+        "struct_set_from_hash", "surface_get_target_depth", "surface_get_texture_depth", "surface_has_depth",
+        "texturegroup_add", "texturegroup_delete", "texturegroup_exists", "vector_sprite_cache_get_limit",
+        "vector_sprite_cache_get_max_used", "vector_sprite_cache_get_oldest_entry_age",
+        "vector_sprite_cache_get_prune_age", "vector_sprite_cache_get_prune_fraction", "vector_sprite_cache_get_used",
+        "vector_sprite_cache_limit", "vector_sprite_cache_prune_age", "vector_sprite_cache_prune_fraction",
+        "vertex_buffer_exists", "vertex_format_exists", "vertex_submit_ext", "window_enable_borderless_fullscreen",
+        "window_get_borderless_fullscreen", "window_minimise", "window_minimize", "window_post_message",
+        "window_restore",
+    ];
+
+    /// <summary>
+    /// Returns whether the name belongs to a function that was removed before GMS 2.3.
+    /// Newer games are free to use such a name for a variable.
+    /// </summary>
+    public static bool IsRemovedFunction(string name) => RemovedFunctions.Contains(name);
+
     /// <summary>
     /// Loads builtin functions purely based on functions used by game data already.
     /// </summary>
@@ -369,6 +466,14 @@ public class BuiltinList : IBuiltins
         DefineFunction("@@NewGMLArray@@");
         DefineFunction("@@SetStatic@@", 0);
         DefineFunction("@@CopyStatic@@", 1);
+        DefineFunction("@@string@@");
+        if (v.Major >= 2026)
+        {
+            foreach (var name in Functions2026)
+            {
+                DefineFunction(name);
+            }
+        }
         DefineFunction("static_get", 1);
         DefineFunction("@@throw@@", 1);
         DefineFunction("@@try_hook@@", 2);
@@ -3870,7 +3975,7 @@ public class BuiltinList : IBuiltins
         var gms2 = v.Gms2;
         if (gms2)
         {
-            Constants["ev_cleanup"] = 11.0;
+            Constants["ev_cleanup"] = 12.0;
             Constants["ev_gesture"] = 13.0;
             Constants["ev_pre_create"] = 14.0;
         }
