@@ -69,7 +69,37 @@ internal sealed class AccessorNode : IAssignableASTNode
         AccessorExpression2 = accessorExpression2;
     }
 
-    private bool IsNonArrayAccessor => Kind is AccessorKind.List or AccessorKind.Map or AccessorKind.Grid or AccessorKind.Struct;
+    // Functions that give the same result when they are called twice in a row
+    private static readonly HashSet<string> RepeatableFunctions =
+    [
+        "string", "real", "int64", "floor", "ceil", "round", "abs", "sign", "min", "max", "clamp", "chr", "ord",
+        "string_lower", "string_upper", "array_length", "ds_list_size", VMConstants.ModernTemplateStringFunction,
+        VMConstants.SelfFunction, VMConstants.OtherFunction, VMConstants.GlobalFunction,
+    ];
+
+    internal bool IsNonArrayAccessor => Kind is AccessorKind.List or AccessorKind.Map or AccessorKind.Grid or AccessorKind.Struct;
+
+    /// <summary>
+    /// Returns a normal assignment that reads this non-array accessor, combines the value, and stores the result.
+    /// These accessors are function calls, so there is no reference on the stack to read from and write to.
+    /// </summary>
+    internal IASTNode LowerCompoundAssignment(ParseContext context, Func<IASTNode, IASTNode> combine)
+    {
+        if (HasSideEffect(this))
+        {
+            context.CompileContext.PushError(
+                "This accessor calls a function or changes a variable, which would happen twice. Store the result in a variable first", NearbyToken);
+        }
+
+        return new AssignNode(AssignNode.AssignKind.Normal, this, combine(Duplicate(context))).PostProcess(context);
+    }
+
+    private static bool HasSideEffect(IASTNode node)
+    {
+        return node is FunctionCallNode or NewObjectNode or AssignNode or PrePostfixNode ||
+               node is SimpleFunctionCallNode call && !RepeatableFunctions.Contains(call.FunctionName) ||
+               node.EnumerateChildren().Any(HasSideEffect);
+    }
 
     private string GetAccessorFunctionName(bool isSetter)
     {
@@ -552,7 +582,11 @@ internal sealed class AccessorNode : IAssignableASTNode
     {
         if (IsNonArrayAccessor)
         {
-            context.CompileContext.PushError("Increment and decrement on non-array accessors are not supported", NearbyToken);
+            context.CompileContext.PushError("Increment and decrement on non-array accessors only work as a statement of their own", NearbyToken);
+            if (!isStatement)
+            {
+                context.PushDataType(DataType.Variable);
+            }
             return;
         }
 

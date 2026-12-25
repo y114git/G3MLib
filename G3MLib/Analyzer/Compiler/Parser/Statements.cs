@@ -59,6 +59,10 @@ internal static class Statements
                 return WithLoopNode.Parse(context);
             case TokenKeyword { Kind: KeywordKind.Var }:
                 return LocalVarDeclNode.Parse(context);
+            case TokenKeyword { Kind: KeywordKind.Globalvar }:
+                context.Position++;
+                context.CompileContext.PushError("globalvar is not supported. Use global. in front of the variable name", token);
+                return null;
             case TokenKeyword { Kind: KeywordKind.Enum }:
                 // Enum declarations don't directly create a statement, so parse and return empty node
                 EnumDeclaration.Parse(context);

@@ -51,6 +51,36 @@ public sealed class CompilerSyntaxTests
         AssertCompiles("var n = 3;\nvar s = $\"WAVE {n}\";");
     }
 
+    [Theory]
+    [InlineData("string_from_template", "$\"<{a}>\"", "@@string@@")]
+    [InlineData("panel", "flexpanel_create_node({})", "flexpanel_create_node")]
+    public void NewFunctionsAreCalledByNameInsideAMethod(string script, string expression, string function)
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        CodeImportGroup group = new(data);
+        group.QueueReplace($"gml_GlobalScript_{script}", $"function {script}(a) constructor {{ get = function() {{ return {expression}; }}; }}");
+        group.Import();
+
+        Assert.Contains(data.Code.SelectMany(code => code.Instructions), i => i.ValueFunction?.Name.Content == function);
+    }
+
+    [Theory]
+    [InlineData("0b101", 5)]
+    [InlineData("0b1111_0000", 240)]
+    [InlineData("1_000_000", 1000000)]
+    public void NumberLiteralHasItsValue(string literal, int value)
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        CodeImportGroup group = new(data);
+        group.QueueReplace("gml_Script_probe", $"return {literal};");
+        group.QueueReplace("gml_Script_plain", $"return {value};");
+        group.Import();
+
+        Assert.Equal(
+            data.Code.ByName("gml_Script_plain").Instructions.Select(i => i.ToString()),
+            data.Code.ByName("gml_Script_probe").Instructions.Select(i => i.ToString()));
+    }
+
     [Fact]
     public void NestedTernaryAndChainedNullishCompile()
     {

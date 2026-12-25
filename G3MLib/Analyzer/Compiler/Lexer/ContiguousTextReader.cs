@@ -134,6 +134,11 @@ internal static class ContiguousTextReader
                 usedDot |= c == '.';
                 pos++;
             }
+            else if (c == '_' && pos > startPosition && char.IsDigit(text[pos - 1]) && pos + 1 < text.Length && char.IsDigit(text[pos + 1]))
+            {
+                // Digit separator, such as in 1_000
+                pos++;
+            }
             else
             {
                 // No longer number characters, so stop

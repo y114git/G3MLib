@@ -156,6 +156,12 @@ public interface ICodeBuilder
     bool IsGlobalFunctionName(string name);
 
     /// <summary>
+    /// Returns whether a builtin function of the given name no longer exists in the game's runtime, so that code
+    /// which uses the name without calling it means a variable.
+    /// </summary>
+    bool IsRemovedBuiltinFunctionName(string name) => false;
+
+    /// <summary>
     /// Generates an ID to be used for local variable names used by a try statement.
     /// </summary>
     /// <remarks>

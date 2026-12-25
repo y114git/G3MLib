@@ -404,6 +404,12 @@ internal class CodeBuilder : ICodeBuilder
     }
 
     /// <inheritdoc/>
+    public bool IsRemovedBuiltinFunctionName(string name)
+    {
+        return _globalContext.UsingGMLv2 && BuiltinList.IsRemovedFunction(name) && _globalContext.Data.Functions.ByName(name) is null;
+    }
+
+    /// <inheritdoc/>
     public int GenerateTryVariableID(int internalIndex)
     {
         return _globalContext.CurrentCompileGroup.NextTryVariableIndex++;

@@ -60,7 +60,21 @@ internal sealed class AssignNode : IASTNode
     /// <inheritdoc/>
     public IASTNode PostProcess(ParseContext context)
     {
-        // Awaiting official Underminers resolution: compound non-array accessor lowering requires exact side-effect ordering.
+        if (Kind != AssignKind.Normal && Destination is AccessorNode { IsNonArrayAccessor: true } accessor)
+        {
+            return accessor.LowerCompoundAssignment(context, current => new BinaryChainNode(NearbyToken, [current, Expression], [Kind switch
+            {
+                AssignKind.CompoundPlus => BinaryChainNode.BinaryOperation.Add,
+                AssignKind.CompoundMinus => BinaryChainNode.BinaryOperation.Subtract,
+                AssignKind.CompoundTimes => BinaryChainNode.BinaryOperation.Multiply,
+                AssignKind.CompoundDivide => BinaryChainNode.BinaryOperation.Divide,
+                AssignKind.CompoundMod => BinaryChainNode.BinaryOperation.GMLModulo,
+                AssignKind.CompoundBitwiseAnd => BinaryChainNode.BinaryOperation.BitwiseAnd,
+                AssignKind.CompoundBitwiseOr => BinaryChainNode.BinaryOperation.BitwiseOr,
+                AssignKind.CompoundBitwiseXor => BinaryChainNode.BinaryOperation.BitwiseXor,
+                _ => throw new InvalidOperationException("Unknown compound assignment")
+            }]));
+        }
 
         Destination = Destination.PostProcess(context) as IAssignableASTNode ?? throw new InvalidOperationException("Destination no longer assignable");
         Expression = Expression.PostProcess(context);

@@ -630,10 +630,13 @@ internal sealed class BytecodeContext : ISubCompileContext
     /// <summary>
     /// Returns whether the given name is a global function name of any kind.
     /// </summary>
-    public bool IsGlobalFunctionName(string name)
+    /// <param name="name">Name to look up.</param>
+    /// <param name="isCall">Whether the name is called, rather than used as a value.</param>
+    public bool IsGlobalFunctionName(string name, bool isCall = true)
     {
         // Check builtin functions
-        if (_gameContext.Builtins.LookupBuiltinFunction(name) is not null)
+        if (_gameContext.Builtins.LookupBuiltinFunction(name) is not null &&
+            (isCall || !_codeBuilder.IsRemovedBuiltinFunctionName(name)))
         {
             return true;
         }

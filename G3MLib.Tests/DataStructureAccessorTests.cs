@@ -36,9 +36,28 @@ public class DataStructureAccessorTests
         });
     }
 
-    [Fact]
-    public void CompoundNonArrayAccessorAssignmentReportsAnError()
+    [Theory]
+    [InlineData("list[| i] += 2;", "list[| i] = list[| i] + 2;")]
+    [InlineData("map[? \"key\"] -= 1 + b;", "map[? \"key\"] = map[? \"key\"] - (1 + b);")]
+    [InlineData("grid[# x, y]++;", "grid[# x, y] = grid[# x, y] + 1;")]
+    [InlineData("--data_struct[$ \"key\"];", "data_struct[$ \"key\"] = data_struct[$ \"key\"] - 1;")]
+    [InlineData("map[? string(i)] |= 4;", "map[? string(i)] = map[? string(i)] | 4;")]
+    [InlineData("map[? \"key\"] ??= 5;", "map[? \"key\"] = map[? \"key\"] ?? 5;")]
+    public void CompoundNonArrayAccessorAssignmentReadsAndStores(string compound, string plain)
     {
-        Assert.Throws<TestCompileErrorException>(() => TestUtil.CompileCode("list[| 0] += 1;"));
+        Assert.Equal(
+            TestUtil.CompileCode(plain).Item1.Instructions.Select(i => i.ToString()),
+            TestUtil.CompileCode(compound).Item1.Instructions.Select(i => i.ToString()));
+    }
+
+    [Theory]
+    [InlineData("list[| irandom(3)] += 1;")]
+    [InlineData("map[? next_key()]++;")]
+    [InlineData("list[| i++] *= 3;")]
+    [InlineData("lists[i++][| 0] += 1;")]
+    [InlineData("value = list[| 0]++;")]
+    public void CompoundNonArrayAccessorAssignmentWithSideEffectsReportsAnError(string code)
+    {
+        Assert.Throws<TestCompileErrorException>(() => TestUtil.CompileCode(code));
     }
 }

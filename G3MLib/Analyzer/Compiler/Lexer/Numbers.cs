@@ -18,27 +18,28 @@ internal static class Numbers
     /// </summary>
     public static int ParseDecimal(LexContext context, int startPosition)
     {
-        var pos = ContiguousTextReader.ReadWhileNumber(context.Text, startPosition, out var number);
+        var pos = ContiguousTextReader.ReadWhileNumber(context.Text, startPosition, out var literal);
+        var number = literal.ToString().Replace("_", "", StringComparison.Ordinal);
 
         if (long.TryParse(number, NumberStyles.Integer, CultureInfo.InvariantCulture, out var intValue))
         {
             // Check if the integer can be represented losslessly as a double
             if ((long)(double)intValue == intValue)
             {
-                context.Tokens.Add(new TokenNumber(context, startPosition, number.ToString(), intValue));
+                context.Tokens.Add(new TokenNumber(context, startPosition, literal.ToString(), intValue));
             }
             else
             {
-                context.Tokens.Add(new TokenInt64(context, startPosition, number.ToString(), intValue));
+                context.Tokens.Add(new TokenInt64(context, startPosition, literal.ToString(), intValue));
             }
         }
         else if (double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatValue))
         {
-            context.Tokens.Add(new TokenNumber(context, startPosition, number.ToString(), floatValue));
+            context.Tokens.Add(new TokenNumber(context, startPosition, literal.ToString(), floatValue));
         }
         else
         {
-            context.CompileContext.PushError($"Invalid number \"{number}\"", context, startPosition);
+            context.CompileContext.PushError($"Invalid number \"{literal}\"", context, startPosition);
         }
 
         return pos;
@@ -66,6 +67,32 @@ internal static class Numbers
         else
         {
             context.CompileContext.PushError("Invalid hex literal", context, startPosition);
+        }
+
+        return pos;
+    }
+
+    /// <summary>
+    /// Parses a binary literal from the given text position.
+    /// </summary>
+    public static int ParseBinary(LexContext context, int startPosition)
+    {
+        var pos = startPosition + 2;
+        while (pos < context.Text.Length && (char.IsAsciiLetterOrDigit(context.Text[pos]) || context.Text[pos] == '_'))
+        {
+            pos++;
+        }
+
+        var literal = context.Text[startPosition..pos].ToString();
+        if (long.TryParse(literal[2..].Replace("_", "", StringComparison.Ordinal), NumberStyles.BinaryNumber, CultureInfo.InvariantCulture, out var value))
+        {
+            context.Tokens.Add(value is >= int.MinValue and <= int.MaxValue
+                ? new TokenNumber(context, startPosition, literal, value)
+                : new TokenInt64(context, startPosition, literal, value));
+        }
+        else
+        {
+            context.CompileContext.PushError("Invalid binary literal", context, startPosition);
         }
 
         return pos;
