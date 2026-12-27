@@ -53,9 +53,7 @@ public class XDeltaService
 		if (!File.Exists(modifiedPath))
 			return new XDeltaResult { Success = false, Error = "Modified file not found: " + modifiedPath };
 
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-		return await ExecuteXDeltaAsync(["-e", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(modifiedPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
+		return await RunFilesAsync("-e", originalPath, modifiedPath, outputPath).ConfigureAwait(false);
 	}
 
 	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath)
@@ -67,9 +65,7 @@ public class XDeltaService
 		if (!File.Exists(patchPath))
 			return new XDeltaResult { Success = false, Error = "Patch file not found: " + patchPath };
 
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-		return await ExecuteXDeltaAsync(["-d", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(patchPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
+		return await RunFilesAsync("-d", originalPath, patchPath, outputPath).ConfigureAwait(false);
 	}
 
 	public Task<XDeltaResult> ExecuteRawAsync(string[] args)
@@ -78,13 +74,66 @@ public class XDeltaService
 		return _xdeltaPath == null ? Task.FromResult(FailedExecutableResult()) : ExecuteXDeltaAsync(args);
 	}
 
-	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null)
+	private async Task<XDeltaResult> RunFilesAsync(string mode, string original, string input, string output)
+	{
+		string? work = null;
+		try
+		{
+			original = Path.GetFullPath(original);
+			input = Path.GetFullPath(input);
+			output = Path.GetFullPath(output);
+			if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
+				Directory.CreateDirectory(directory);
+			if (!OperatingSystem.IsWindows() || !(NeedsAlias(original) || NeedsAlias(input) || NeedsAlias(output)))
+				return await ExecuteXDeltaAsync([mode, "-s", original, input, output], File.Exists(output) ? null : output).ConfigureAwait(false);
+
+			// Windows xdelta builds that read ANSI arguments can open a different file after a lossy conversion.
+			work = Directory.CreateDirectory(Path.Combine(TempRoot.Path, "g3mlib-xdelta-" + Guid.NewGuid().ToString("N"))).FullName;
+			original = await PrepareInputAsync(work, original, "original").ConfigureAwait(false);
+			input = await PrepareInputAsync(work, input, "input").ConfigureAwait(false);
+			var result = await ExecuteXDeltaAsync([mode, "-s", original, input, "result"], workingDirectory: work).ConfigureAwait(false);
+			if (result.Success)
+			{
+				ModdingCancellation.Throw();
+				File.Move(Path.Combine(work, "result"), output);
+			}
+			return result;
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			return new XDeltaResult { Success = false, Error = ex.Message };
+		}
+		finally
+		{
+			if (work != null)
+			{
+				try { DirectoryMover.Delete(work); }
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+			}
+		}
+	}
+
+	private static bool NeedsAlias(string path) => path.Length >= 260 || !System.Text.Ascii.IsValid(path);
+
+	private static async Task<string> PrepareInputAsync(string directory, string path, string name)
+	{
+		if (!NeedsAlias(path)) return path;
+		var relative = Path.GetRelativePath(directory, path);
+		if (path.Length < 260 && !NeedsAlias(relative)) return relative;
+		using var source = File.OpenRead(path);
+		using var target = File.Create(Path.Combine(directory, name));
+		await source.CopyToAsync(target, ModdingCancellation.Token).ConfigureAwait(false);
+		return name;
+	}
+
+	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null, string workingDirectory = "")
 	{
 		try
 		{
 			ProcessStartInfo startInfo = new()
 			{
 				FileName = _xdeltaPath,
+				WorkingDirectory = workingDirectory,
 				UseShellExecute = false,
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
@@ -159,26 +208,6 @@ public class XDeltaService
 		Success = false,
 		Error = string.IsNullOrWhiteSpace(_configuredPath) ? "xdelta executable path is not configured" : "xdelta executable not found: " + _configuredPath
 	};
-
-	private static void EnsureOutputDirectory(string outputPath)
-	{
-		var outputDirectory = Path.GetDirectoryName(outputPath);
-		if (!string.IsNullOrEmpty(outputDirectory))
-			Directory.CreateDirectory(outputDirectory);
-	}
-
-	private static XDeltaResult? TryEnsureOutputDirectory(string outputPath)
-	{
-		try
-		{
-			EnsureOutputDirectory(outputPath);
-			return null;
-		}
-		catch (Exception ex)
-		{
-			return new XDeltaResult { Success = false, Error = ex.Message };
-		}
-	}
 }
 
 public sealed class XDeltaResult
