@@ -1,7 +1,7 @@
 name: Publish G3MLib
 
-# Runs when a version tag such as 1.1.10 is pushed: all six test runners must pass,
-# then the package goes to nuget.org through trusted publishing (no API key stored)
+# Runs when a version tag such as 1.1.10 is pushed: all test jobs must pass,
+# then the package they built goes to nuget.org through trusted publishing (no API key stored)
 # and a GitHub Release is created with the NuGet link.
 on:
   push:
