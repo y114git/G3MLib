@@ -11,6 +11,8 @@ internal static class GifEncoder
 
     public static byte[] Encode(IReadOnlyList<(int Width, int Height, byte[] Rgba, IMagickImage<byte> Image)> frames)
     {
+        if (frames.Any(frame => frame.Rgba.Length == 0))
+            throw new MagickException("The picture has no pixels to write.");
         var width = frames.Max(frame => frame.Width);
         var height = frames.Max(frame => frame.Height);
         if (width > ushort.MaxValue || height > ushort.MaxValue)

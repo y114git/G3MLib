@@ -59,6 +59,8 @@ public partial class MagickImage
 
     private static void Draw(ReadOnlySpan<byte> source, Span<byte> target, CompositeOperator compose)
     {
+        if (compose is not (CompositeOperator.Copy or CompositeOperator.Over))
+            throw new NotSupportedException($"Composite operator '{compose}' is not available on Android.");
         if (compose == CompositeOperator.Copy)
         {
             source.CopyTo(target);
@@ -139,10 +141,9 @@ public partial class MagickImage
     public void Border(uint size)
     {
         var (width, height) = ValidateSize(Width + 2 * size, Height + 2 * size);
-        var inner = new MagickImage(Columns, Rows, _rgba, Format);
-        (Columns, Rows, _rgba) = (width, height, new byte[width * height * 4]);
-        Fill(_rgba, BorderColor ?? MagickColors.Transparent);
-        Composite(inner, (int)size, (int)size, Compose);
+        using var framed = new MagickImage(BorderColor ?? MagickColors.Transparent, (uint)width, (uint)height);
+        framed.Composite(this, (int)size, (int)size, Compose);
+        (Columns, Rows, _rgba) = (width, height, framed._rgba);
     }
 
     // A picture has no offset on a larger canvas here.

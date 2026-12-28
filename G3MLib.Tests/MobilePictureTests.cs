@@ -209,6 +209,54 @@ public sealed class MobilePictureTests
     }
 
     [Fact]
+    public void AGifWhoseFirstFrameHasNoClearPixelOpens()
+    {
+        using MagickImageCollection written = [new MagickImage(MagickColors.Red, 2, 1), new MagickImage([0, 0, 255, 255, 0, 0, 0, 0], new PixelReadSettings(2, 1, StorageType.Char, PixelMapping.RGBA))];
+        foreach (var frame in written)
+            frame.GifDisposeMethod = GifDisposeMethod.Background;
+        using MemoryStream stream = new();
+        written.Write(stream, MagickFormat.Gif);
+
+        using MagickImageCollection read = new(stream.ToArray());
+
+        Assert.Equal(written[1].GetPixels().ToByteArray(PixelMapping.RGBA), read[1].GetPixels().ToByteArray(PixelMapping.RGBA));
+    }
+
+    // Desktop reads a JPEG without its end and refuses the other formats.
+    [Theory]
+    [InlineData(MagickFormat.Jpeg, true)]
+    [InlineData(MagickFormat.Bmp, false)]
+    public void OnlyAJpegOpensWithoutItsEnd(MagickFormat format, bool opens)
+    {
+        using MagickImage image = new(MagickColors.Red, 16, 16);
+        var data = image.ToByteArray(format)[..^4];
+
+        var error = Record.Exception(() => new MagickImage(data).Dispose());
+
+        Assert.Equal(opens, error is null);
+    }
+
+    [Fact]
+    public void AWrongSizeInASmallFileTakesNoMemory()
+    {
+        using MagickImage small = new(MagickColors.Red, 4, 4);
+        var dds = small.ToByteArray(MagickFormat.Dds);
+        BitConverter.TryWriteBytes(dds.AsSpan(12), 23000);
+        BitConverter.TryWriteBytes(dds.AsSpan(16), 23000);
+        using MagickImageCollection frames = [.. Enumerable.Range(0, 200).Select(_ => new MagickImage(MagickColors.Red, 1, 1))];
+        using MemoryStream stream = new();
+        frames.Write(stream, MagickFormat.Gif);
+        var gif = stream.ToArray();
+        BitConverter.TryWriteBytes(gif.AsSpan(6), (ushort)20000);
+        BitConverter.TryWriteBytes(gif.AsSpan(8), (ushort)20000);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<MagickException>(() => new MagickImage(dds));
+        Assert.Throws<MagickException>(() => new MagickImageCollection(gif));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1 << 20);
+    }
+
+    [Fact]
     public void WhatCannotBeDoneIsRefused()
     {
         MagickImage image = new(MagickColors.Red, 1, 1);

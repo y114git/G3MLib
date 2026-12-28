@@ -114,6 +114,8 @@ internal static class PictureCodec
                 var (width, height, detected) = ValidateCodec(codec, expected);
 
                 var count = Math.Max(1, codec.FrameCount);
+                if ((long)width * height * 4 * count > Math.Max(1L << 28, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 2))
+                    throw new MagickException("The animation is too large to open.");
                 var frameInfos = codec.FrameInfo;
                 var frames = new List<MagickImage>(count);
                 for (var i = 0; i < count; i++)
@@ -197,15 +199,15 @@ internal static class PictureCodec
         if (previous is not null)
             Buffer.BlockCopy(previous, 0, rgba, 0, rgba.Length);
 
-        // Requesting Unpremul on an opaque source fails in some Skia builds; Opaque still writes 255 in the alpha byte.
-        var alphaType = codec.Info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Unpremul;
-        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, alphaType);
+        // The codec's own alpha type only tells about the first frame
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         fixed (byte* dst = rgba)
         {
             var result = priorFrame >= 0 || frameIndex > 0
                 ? codec.GetPixels(info, (IntPtr)dst, new SKCodecOptions(frameIndex, priorFrame))
                 : codec.GetPixels(info, (IntPtr)dst);
-            if (result != SKCodecResult.Success)
+            // As on desktop, a JPEG that is cut short gives the part that is there
+            if (result != SKCodecResult.Success && (result != SKCodecResult.IncompleteInput || codec.EncodedFormat != SKEncodedImageFormat.Jpeg))
                 throw new MagickException($"The picture could not be decoded ({result}).");
         }
 

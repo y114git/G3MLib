@@ -30,7 +30,6 @@ internal static class DdsCodec
     {
         var (width, height) = ReadSize(data);
         var flags = BinaryPrimitives.ReadUInt32LittleEndian(data[80..]);
-        var rgba = new byte[width * height * 4];
         var body = data[HeaderSize..];
 
         if ((flags & 0x4) != 0)
@@ -38,17 +37,26 @@ internal static class DdsCodec
             var fourCc = BinaryPrimitives.ReadUInt32LittleEndian(data[84..]);
             if (fourCc is not (FourCcDxt1 or FourCcDxt3 or FourCcDxt5))
                 throw new NotSupportedException($"The DDS compression '{FourCcName(fourCc)}' is not available on Android.");
+            RequireLength(body, BlockCount(width, height) * (fourCc == FourCcDxt1 ? 8L : 16L));
+            var rgba = new byte[width * height * 4];
             DecodeBlocks(body, width, height, fourCc, rgba);
-        }
-        else
-        {
-            var bits = BinaryPrimitives.ReadUInt32LittleEndian(data[88..]);
-            if (bits != 32)
-                throw new NotSupportedException($"A DDS picture with {bits} bits per pixel is not available on Android.");
-            DecodeUncompressed(data, body, width, height, rgba);
+            return (width, height, rgba);
         }
 
-        return (width, height, rgba);
+        var bits = BinaryPrimitives.ReadUInt32LittleEndian(data[88..]);
+        if (bits != 32)
+            throw new NotSupportedException($"A DDS picture with {bits} bits per pixel is not available on Android.");
+        RequireLength(body, width * height * 4L);
+        var plain = new byte[width * height * 4];
+        DecodeUncompressed(data, body, width, height, plain);
+        return (width, height, plain);
+    }
+
+    // Checked before the pixels get their memory, so a wrong size in a small file cannot take all of it
+    private static void RequireLength(ReadOnlySpan<byte> body, long length)
+    {
+        if (body.Length < length)
+            throw new MagickException("The DDS picture is cut short.");
     }
 
     // What ImageMagick writes by default for a picture with alpha: DXT5, with the whole mipmap chain down to 1x1.
@@ -253,8 +261,6 @@ internal static class DdsCodec
 
     private static void DecodeUncompressed(ReadOnlySpan<byte> header, ReadOnlySpan<byte> body, int width, int height, byte[] rgba)
     {
-        if (body.Length < (long)width * height * 4)
-            throw new MagickException("The DDS picture is cut short.");
         var flags = BinaryPrimitives.ReadUInt32LittleEndian(header[80..]);
         var red = BinaryPrimitives.ReadUInt32LittleEndian(header[92..]);
         var green = BinaryPrimitives.ReadUInt32LittleEndian(header[96..]);
@@ -288,8 +294,6 @@ internal static class DdsCodec
         var blockSize = fourCc == FourCcDxt1 ? 8 : 16;
         var blocksAcross = (width + 3) / 4;
         var blocksDown = (height + 3) / 4;
-        if (body.Length < (long)blocksAcross * blocksDown * blockSize)
-            throw new MagickException("The DDS picture is cut short.");
 
         Span<byte> pixels = stackalloc byte[64];
         for (var by = 0; by < blocksDown; by++)
