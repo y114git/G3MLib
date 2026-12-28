@@ -5,6 +5,8 @@
     <!-- Only where the Android workload is installed, so a desktop build and the test workflow need nothing more. -->
     <TargetFrameworks Condition="'$(G3MLibAndroid)' != 'false' And (Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Windows') Or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Linux') Or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Darwin'))">net10.0;net10.0-android</TargetFrameworks>
     <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">26</SupportedOSPlatformVersion>
+    <!-- The generated resource class needs an assembly that only apps have: a program for Termux could not list the types of the library. -->
+    <AndroidGenerateResourceDesigner>false</AndroidGenerateResourceDesigner>
     <!-- The code of the Android build. -p:Mobile=true compiles it for the desktop too, so the whole test suite can run against it. -->
     <Mobile Condition="'$(TargetFramework)' == 'net10.0-android'">true</Mobile>
     <TargetFrameworks Condition="'$(Mobile)' == 'true'">net10.0</TargetFrameworks>
