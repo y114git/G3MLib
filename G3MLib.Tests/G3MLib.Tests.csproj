@@ -8,6 +8,8 @@
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
+        <!-- -p:Mobile=true runs the tests against the code of the Android build -->
+        <DefineConstants Condition="'$(Mobile)' == 'true'">$(DefineConstants);MOBILE</DefineConstants>
     </PropertyGroup>
 
     <ItemGroup>

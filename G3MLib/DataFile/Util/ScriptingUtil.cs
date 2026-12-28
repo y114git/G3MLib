@@ -35,7 +35,7 @@ public static class ScriptingUtil
                             typeof(Analyzer.Decompiler.DecompileContext).Assembly,
                             // UndertaleModTool references Newtonsoft.Json for its scripts, and many community scripts read JSON with it
                             typeof(Newtonsoft.Json.JsonConvert).Assembly];
-#if ANDROID
+#if MOBILE
         // The assemblies of an Android app have no file and the framework has no reference pack: every loaded assembly is referenced from its metadata in memory.
         options = options.WithReferences(AppDomain.CurrentDomain.GetAssemblies().Concat(references).Distinct().Where(a => !a.IsDynamic).Select(InMemoryReference).OfType<Microsoft.CodeAnalysis.MetadataReference>());
 #else
@@ -44,7 +44,7 @@ public static class ScriptingUtil
         return options.WithEmitDebugInformation(true); // When script throws an exception, adds an exception location (line number)
     }
 
-#if ANDROID
+#if MOBILE
     private static unsafe Microsoft.CodeAnalysis.MetadataReference? InMemoryReference(Assembly assembly) =>
         System.Reflection.Metadata.AssemblyExtensions.TryGetRawMetadata(assembly, out var blob, out var length)
             ? Microsoft.CodeAnalysis.AssemblyMetadata.Create(Microsoft.CodeAnalysis.ModuleMetadata.CreateFromMetadata((IntPtr)blob, length)).GetReference()

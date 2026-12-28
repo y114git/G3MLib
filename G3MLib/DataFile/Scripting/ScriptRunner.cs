@@ -34,7 +34,7 @@ public static class ScriptRunner
             .WithMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory));
     }
 
-#if ANDROID
+#if MOBILE
     /// <summary>Compiles a script without running it and returns what runs it. Throws <see cref="CompilationErrorException"/> when it does not compile.</summary>
     /// <remarks>
     /// Roslyn's script API always references the core library through its file, and the assemblies of an Android app have none,
@@ -56,6 +56,11 @@ public static class ScriptRunner
         if (!errors.IsEmpty)
         {
             throw new CompilationErrorException(string.Join(Environment.NewLine, errors), errors);
+        }
+        // Roslyn emits nothing, and no error, for a script without any statement
+        if (!emitted.Success)
+        {
+            return _ => Task.FromResult<object>(null);
         }
 
         // A #r file beside the script is loaded up front: only the in-memory references come from the app, and those have no path
@@ -140,7 +145,7 @@ public static class ScriptRunner
                 try
                 {
                     // Roslyn has no synchronous run and MainThreadAction takes a synchronous Action: the script must end before the gate is released
-#if ANDROID
+#if MOBILE
                     script(globals).GetAwaiter().GetResult();
 #else
                     script.RunAsync(globals, token).GetAwaiter().GetResult();
@@ -230,7 +235,7 @@ public static class ScriptRunner
             : "Compilation error:") + Environment.NewLine + details;
     }
 
-#if !ANDROID
+#if !MOBILE
     private static Script<object> Create(string scriptPath) =>
         CSharpScript.Create(UTMTScriptTranslator.Translate(File.ReadAllText(scriptPath, Encoding.UTF8)), CreateOptions(scriptPath), typeof(ScriptGlobals));
 #endif

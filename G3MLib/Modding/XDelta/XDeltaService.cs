@@ -1,21 +1,12 @@
-#if ANDROID
-using System.IO;
-using G3MLib.Modding.Logging;
-using VCDiff.Decoders;
-using VCDiff.Encoders;
-using VCDiff.Includes;
-using VCDiff.Shared;
-#else
 using System.Diagnostics;
 using System.IO;
 using G3MLib.Modding.Logging;
-#endif
 
 namespace G3MLib.Modding.XDelta;
 
-public class XDeltaService
+public partial class XDeltaService
 {
-#if !ANDROID
+#if !MOBILE
 	private readonly string? _configuredPath;
 	private readonly string? _xdeltaPath;
 	private readonly TimeSpan _processTimeout;
@@ -43,7 +34,6 @@ public class XDeltaService
 		}
 	}
 
-#if ANDROID
 	public XDeltaService()
 		: this(CurrentExecutable.Value?.Path ?? DefaultExecutablePath, TimeSpan.FromMinutes(5L))
 	{
@@ -51,233 +41,117 @@ public class XDeltaService
 
 	public XDeltaService(string? executablePath, TimeSpan processTimeout)
 	{
-	}
-
-	// Keep instance signatures identical to the desktop API even though Android does not use per-instance executable paths.
-#pragma warning disable CA1822
-	public async Task<XDeltaResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath)
-	{
-		if (!File.Exists(originalPath))
-			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
-		if (!File.Exists(modifiedPath))
-			return new XDeltaResult { Success = false, Error = "Modified file not found: " + modifiedPath };
-
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-
-		var cancellation = ModdingCancellation.Token;
-		return await Task.Run(() => EncodePatch(originalPath, modifiedPath, outputPath, cancellation), cancellation).ConfigureAwait(false);
-	}
-
-	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath)
-	{
-		if (!File.Exists(originalPath))
-			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
-		if (!File.Exists(patchPath))
-			return new XDeltaResult { Success = false, Error = "Patch file not found: " + patchPath };
-
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-
-		var cancellation = ModdingCancellation.Token;
-		return await Task.Run(() => DecodePatch(originalPath, patchPath, outputPath, cancellation), cancellation).ConfigureAwait(false);
-	}
-
-	public Task<XDeltaResult> ExecuteRawAsync(string[] args)
-	{
-		ArgumentNullException.ThrowIfNull(args);
-		return Task.FromResult(new XDeltaResult
-		{
-			Success = false,
-			Error = "xdelta3 is not available on Android."
-		});
-	}
-#pragma warning restore CA1822
-
-	private static XDeltaResult EncodePatch(string originalPath, string modifiedPath, string outputPath, CancellationToken cancellation)
-	{
-		cancellation.ThrowIfCancellationRequested();
-		var fullOutput = string.Empty;
-		var outputCreated = false;
-		try
-		{
-			var fullOriginal = Path.GetFullPath(originalPath);
-			var fullModified = Path.GetFullPath(modifiedPath);
-			fullOutput = Path.GetFullPath(outputPath);
-
-			using var originalStream = new FileStream(fullOriginal, FileMode.Open, FileAccess.Read, FileShare.Read);
-			using var modifiedStream = new FileStream(fullModified, FileMode.Open, FileAccess.Read, FileShare.Read);
-
-			// VCDiff's encoder rejects zero-length inputs with ERROR; report this before creating an empty output file.
-			if (originalStream.Length == 0)
-				return new XDeltaResult { Success = false, Error = "Cannot create VCDIFF patch from an empty original file." };
-			if (modifiedStream.Length == 0)
-				return new XDeltaResult { Success = false, Error = "Cannot create VCDIFF patch for an empty modified file." };
-
-			VCDiffResult result;
-			using (var outputStream = new FileStream(fullOutput, FileMode.Create, FileAccess.Write, FileShare.None))
-			{
-				outputCreated = true;
-				using var encoder = new VcEncoder(originalStream, modifiedStream, outputStream);
-				// Write xdelta3-compatible Adler-32 window checksums so patches also decode with desktop xdelta3.
-				result = encoder.Encode(interleaved: false, checksumFormat: ChecksumFormat.Xdelta3);
-				outputStream.Flush();
-			}
-
-			if (cancellation.IsCancellationRequested)
-			{
-				TryDeletePartialOutput(fullOutput);
-				cancellation.ThrowIfCancellationRequested();
-			}
-
-			if (result == VCDiffResult.SUCCESS)
-				return new XDeltaResult { Success = true, Output = string.Empty };
-
-			TryDeletePartialOutput(fullOutput);
-			return new XDeltaResult { Success = false, Error = "Failed to create VCDIFF patch." };
-		}
-		catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-		{
-			if (outputCreated)
-				TryDeletePartialOutput(fullOutput);
-			throw;
-		}
-		catch (Exception ex)
-		{
-			if (outputCreated)
-				TryDeletePartialOutput(fullOutput);
-			return new XDeltaResult { Success = false, Error = FormatVCDiffError(ex) };
-		}
-	}
-
-	private static XDeltaResult DecodePatch(string originalPath, string patchPath, string outputPath, CancellationToken cancellation)
-	{
-		cancellation.ThrowIfCancellationRequested();
-		var fullOutput = string.Empty;
-		var outputCreated = false;
-		try
-		{
-			var fullOriginal = Path.GetFullPath(originalPath);
-			var fullPatch = Path.GetFullPath(patchPath);
-			fullOutput = Path.GetFullPath(outputPath);
-
-			using var originalStream = new FileStream(fullOriginal, FileMode.Open, FileAccess.Read, FileShare.Read);
-			using var patchStream = new FileStream(fullPatch, FileMode.Open, FileAccess.Read, FileShare.Read);
-			if (patchStream.Length == 0)
-				return new XDeltaResult { Success = false, Error = "Patch file is empty." };
-
-			VCDiffResult result;
-			using (var outputStream = new FileStream(fullOutput, FileMode.Create, FileAccess.Write, FileShare.None))
-			{
-				outputCreated = true;
-				using var decoder = new VcDecoder(originalStream, patchStream, outputStream);
-				result = decoder.Decode(out _);
-				outputStream.Flush();
-			}
-
-			if (cancellation.IsCancellationRequested)
-			{
-				TryDeletePartialOutput(fullOutput);
-				cancellation.ThrowIfCancellationRequested();
-			}
-
-			if (result == VCDiffResult.SUCCESS)
-				return new XDeltaResult { Success = true, Output = string.Empty };
-
-			TryDeletePartialOutput(fullOutput);
-			var error = result == VCDiffResult.EOD
-				? "Failed to apply patch: unexpected end of patch file."
-				: "Failed to apply patch: corrupt patch or mismatched source file.";
-			return new XDeltaResult { Success = false, Error = error };
-		}
-		catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-		{
-			if (outputCreated)
-				TryDeletePartialOutput(fullOutput);
-			throw;
-		}
-		catch (Exception ex)
-		{
-			if (outputCreated)
-				TryDeletePartialOutput(fullOutput);
-			return new XDeltaResult { Success = false, Error = FormatVCDiffError(ex) };
-		}
-	}
-
-	private static string FormatVCDiffError(Exception ex)
-	{
-		if (ex is NotSupportedException)
-		{
-			if (ex.Message.Contains("Secondary compression id '1'", StringComparison.Ordinal))
-				return "Unsupported xdelta secondary compression (DJW).";
-			if (ex.Message.Contains("Secondary compression id '16'", StringComparison.Ordinal))
-				return "Unsupported xdelta secondary compression (FGK).";
-			return string.IsNullOrWhiteSpace(ex.Message) ? "Unsupported VCDIFF patch feature." : ex.Message;
-		}
-		if (ex is EndOfStreamException)
-			return "Unexpected end of patch file.";
-		return string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
-	}
-
-	private static void TryDeletePartialOutput(string outputPath)
-	{
-		try { File.Delete(outputPath); }
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
-	}
-#else
-	public XDeltaService()
-		: this(CurrentExecutable.Value?.Path ?? DefaultExecutablePath, TimeSpan.FromMinutes(5L))
-	{
-	}
-
-	public XDeltaService(string? executablePath, TimeSpan processTimeout)
-	{
+#if !MOBILE
 		_configuredPath = executablePath;
 		_xdeltaPath = !string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath) ? Path.GetFullPath(executablePath) : null;
 		_processTimeout = processTimeout;
+#endif
 	}
 
+#if MOBILE
+#pragma warning disable CA1822 // the desktop build uses the instance
+#endif
 	public async Task<XDeltaResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath)
 	{
+#if !MOBILE
 		if (_xdeltaPath == null)
 			return FailedExecutableResult();
+#endif
 		if (!File.Exists(originalPath))
 			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
 		if (!File.Exists(modifiedPath))
 			return new XDeltaResult { Success = false, Error = "Modified file not found: " + modifiedPath };
 
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-		return await ExecuteXDeltaAsync(["-e", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(modifiedPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
+		return await RunFilesAsync("-e", originalPath, modifiedPath, outputPath).ConfigureAwait(false);
 	}
 
 	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath)
 	{
+#if !MOBILE
 		if (_xdeltaPath == null)
 			return FailedExecutableResult();
+#endif
 		if (!File.Exists(originalPath))
 			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
 		if (!File.Exists(patchPath))
 			return new XDeltaResult { Success = false, Error = "Patch file not found: " + patchPath };
 
-		if (TryEnsureOutputDirectory(outputPath) is { } failure)
-			return failure;
-		return await ExecuteXDeltaAsync(["-d", "-s", Path.GetFullPath(originalPath), Path.GetFullPath(patchPath), Path.GetFullPath(outputPath)], outputPath).ConfigureAwait(false);
+		return await RunFilesAsync("-d", originalPath, patchPath, outputPath).ConfigureAwait(false);
 	}
 
 	public Task<XDeltaResult> ExecuteRawAsync(string[] args)
 	{
 		ArgumentNullException.ThrowIfNull(args);
+#if MOBILE
+		return Task.FromResult(new XDeltaResult { Success = false, Error = "xdelta3 is not available on Android." });
+#else
 		return _xdeltaPath == null ? Task.FromResult(FailedExecutableResult()) : ExecuteXDeltaAsync(args);
+#endif
 	}
 
-	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null)
+#if MOBILE
+#pragma warning restore CA1822
+#else
+	private async Task<XDeltaResult> RunFilesAsync(string mode, string original, string input, string output)
+	{
+		string? work = null;
+		try
+		{
+			original = Path.GetFullPath(original);
+			input = Path.GetFullPath(input);
+			output = Path.GetFullPath(output);
+			if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
+				Directory.CreateDirectory(directory);
+			if (!OperatingSystem.IsWindows() || !(NeedsAlias(original) || NeedsAlias(input) || NeedsAlias(output)))
+				return await ExecuteXDeltaAsync([mode, "-s", original, input, output], File.Exists(output) ? null : output).ConfigureAwait(false);
+
+			// Windows xdelta builds that read ANSI arguments can open a different file after a lossy conversion.
+			work = Directory.CreateDirectory(Path.Combine(TempRoot.Path, "g3mlib-xdelta-" + Guid.NewGuid().ToString("N"))).FullName;
+			original = await PrepareInputAsync(work, original, "original").ConfigureAwait(false);
+			input = await PrepareInputAsync(work, input, "input").ConfigureAwait(false);
+			var result = await ExecuteXDeltaAsync([mode, "-s", original, input, "result"], workingDirectory: work).ConfigureAwait(false);
+			if (result.Success)
+			{
+				ModdingCancellation.Throw();
+				File.Move(Path.Combine(work, "result"), output);
+			}
+			return result;
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			return new XDeltaResult { Success = false, Error = ex.Message };
+		}
+		finally
+		{
+			if (work != null)
+			{
+				try { DirectoryMover.Delete(work); }
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+			}
+		}
+	}
+
+	private static bool NeedsAlias(string path) => path.Length >= 260 || !System.Text.Ascii.IsValid(path);
+
+	private static async Task<string> PrepareInputAsync(string directory, string path, string name)
+	{
+		if (!NeedsAlias(path)) return path;
+		var relative = Path.GetRelativePath(directory, path);
+		if (path.Length < 260 && !NeedsAlias(relative)) return relative;
+		using var source = File.OpenRead(path);
+		using var target = File.Create(Path.Combine(directory, name));
+		await source.CopyToAsync(target, ModdingCancellation.Token).ConfigureAwait(false);
+		return name;
+	}
+
+	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null, string workingDirectory = "")
 	{
 		try
 		{
 			ProcessStartInfo startInfo = new()
 			{
 				FileName = _xdeltaPath,
+				WorkingDirectory = workingDirectory,
 				UseShellExecute = false,
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
@@ -353,26 +227,6 @@ public class XDeltaService
 		Error = string.IsNullOrWhiteSpace(_configuredPath) ? "xdelta executable path is not configured" : "xdelta executable not found: " + _configuredPath
 	};
 #endif
-
-	private static void EnsureOutputDirectory(string outputPath)
-	{
-		var outputDirectory = Path.GetDirectoryName(outputPath);
-		if (!string.IsNullOrEmpty(outputDirectory))
-			Directory.CreateDirectory(outputDirectory);
-	}
-
-	private static XDeltaResult? TryEnsureOutputDirectory(string outputPath)
-	{
-		try
-		{
-			EnsureOutputDirectory(outputPath);
-			return null;
-		}
-		catch (Exception ex)
-		{
-			return new XDeltaResult { Success = false, Error = ex.Message };
-		}
-	}
 }
 
 public sealed class XDeltaResult

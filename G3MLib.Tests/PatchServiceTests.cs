@@ -2944,14 +2944,18 @@ public class PatchServiceTests
                 {
                     var disabledResult = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, allowXdeltaFallback: false, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
                     Assert.False(disabledResult.Success);
-                    Assert.DoesNotContain(disabledWarnings, w => w.Contains(sentinelExe, StringComparison.Ordinal));
+                    Assert.DoesNotContain(disabledWarnings, w => w.Contains(sentinelExe, StringComparison.Ordinal) || w.Contains("Xdelta fallback", StringComparison.Ordinal));
                 }
 
                 using (LogService.CollectWarnings(out var enabledWarnings))
                 {
                     var enabledResult = await PatchService.ApplyPatchAsync(originalPath, patchPath, outputPath, allowXdeltaFallback: true, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
                     Assert.False(enabledResult.Success);
+#if MOBILE
+                    Assert.Contains(enabledWarnings, w => w.Contains("Xdelta fallback failed", StringComparison.Ordinal));
+#else
                     Assert.Contains(enabledWarnings, w => w.Contains(sentinelExe, StringComparison.Ordinal));
+#endif
                 }
             }
         }

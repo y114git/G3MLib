@@ -5,7 +5,11 @@
     <!-- Only where the Android workload is installed, so a desktop build and the test workflow need nothing more. -->
     <TargetFrameworks Condition="'$(G3MLibAndroid)' != 'false' And (Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Windows') Or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Linux') Or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Darwin'))">net10.0;net10.0-android</TargetFrameworks>
     <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">26</SupportedOSPlatformVersion>
-    <AllowUnsafeBlocks Condition="'$(TargetFramework)' == 'net10.0-android'">true</AllowUnsafeBlocks>
+    <!-- The code of the Android build. -p:Mobile=true compiles it for the desktop too, so the whole test suite can run against it. -->
+    <Mobile Condition="'$(TargetFramework)' == 'net10.0-android'">true</Mobile>
+    <TargetFrameworks Condition="'$(Mobile)' == 'true'">net10.0</TargetFrameworks>
+    <DefineConstants Condition="'$(Mobile)' == 'true'">$(DefineConstants);MOBILE</DefineConstants>
+    <AllowUnsafeBlocks Condition="'$(Mobile)' == 'true'">true</AllowUnsafeBlocks>
     <LangVersion>14.0</LangVersion>
     <Nullable>annotations</Nullable>
     <OutputType>Library</OutputType>
@@ -42,9 +46,9 @@
   <ItemGroup>
     <PackageReference Include="Fody" Version="6.9.3" PrivateAssets="all" />
     <!-- 15.x renames AlphaOption and drops Intel macOS builds; stay on 14.x until that move is planned. -->
-    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="14.17.2" Condition="'$(TargetFramework)' == 'net10.0'" />
-    <PackageReference Include="SkiaSharp" Version="3.119.4" Condition="'$(TargetFramework)' == 'net10.0-android'" />
-    <PackageReference Include="VCDiff" Version="5.1.0" Condition="'$(TargetFramework)' == 'net10.0-android'" />
+    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="14.17.2" Condition="'$(Mobile)' != 'true'" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" Condition="'$(Mobile)' == 'true'" />
+    <PackageReference Include="VCDiff" Version="5.1.0" Condition="'$(Mobile)' == 'true'" />
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.13.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.Scripting.Common" Version="5.13.0" />
@@ -53,7 +57,7 @@
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+  <ItemGroup Condition="'$(Mobile)' != 'true'">
     <Compile Remove="Mobile\**" />
   </ItemGroup>
 
