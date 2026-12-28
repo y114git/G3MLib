@@ -39,7 +39,10 @@ jobs:
           tag_ver="${GITHUB_REF_NAME#v}"
           test "$version" = "$tag_ver" || { echo "tag ${GITHUB_REF_NAME} does not match version $version"; exit 1; }
           echo "value=$version" >> "$GITHUB_OUTPUT"
-      - run: dotnet pack G3MLib/G3MLib.csproj --configuration Release --output out
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: out
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
         with:

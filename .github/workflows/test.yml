@@ -30,10 +30,36 @@ jobs:
             runner: macos-26-intel
           - name: macOS arm64
             runner: macos-26
+          - name: Android code on Windows x64
+            runner: windows-latest
+            options: -p:Mobile=true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore G3MLib.Tests/G3MLib.Tests.csproj
-      - run: dotnet test G3MLib.Tests/G3MLib.Tests.csproj --configuration Release --no-restore
+      - run: dotnet restore G3MLib.Tests/G3MLib.Tests.csproj ${{ matrix.options }}
+      - run: dotnet test G3MLib.Tests/G3MLib.Tests.csproj --configuration Release --no-restore ${{ matrix.options }}
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet workload install android
+      - run: dotnet pack G3MLib/G3MLib.csproj --configuration Release --output out
+      - name: The package must hold the desktop and the Android build
+        run: |
+          files=$(unzip -l out/*.nupkg)
+          for target in net10.0 net10.0-android; do
+            grep -q "lib/$target[0-9.]*/G3MLib.dll" <<< "$files" || { echo "no $target build in the package"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: out
+          if-no-files-found: error
+          retention-days: 7
