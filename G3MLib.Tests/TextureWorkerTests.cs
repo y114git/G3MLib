@@ -26,6 +26,29 @@ public sealed class TextureWorkerTests
         return Encode(image);
     }
 
+    // A game with external textures has 1x1 pages, and its sprites point outside of them.
+    [Theory]
+    [InlineData(1, 1, 3, 2, "566566")]
+    [InlineData(-1, -1, 3, 2, "112112")]
+    [InlineData(5, 5, 2, 2, "6666")]
+    [InlineData(-4, 0, 2, 1, "11")]
+    [InlineData(0, 0, 5, 1, "12333")]
+    [InlineData(-1, 1, 5, 1, "44566")]
+    public void AreaOutsideThePictureRepeatsItsEdge(int x, int y, uint width, uint height, string expected)
+    {
+        using MagickImage page = new(MagickColors.Transparent, 3, 2);
+        using (var pixels = page.GetPixels())
+        {
+            for (var i = 0; i < 6; i++) pixels.SetPixel(i % 3, i / 3, [(byte)(i + 1), 0, 0, 200]);
+        }
+
+        using var area = page.CloneArea(x, y, width, height);
+
+        Assert.Equal((width, height), (area.Width, area.Height));
+        using var read = area.GetPixels();
+        Assert.Equal(expected, string.Concat(Enumerable.Range(0, (int)(width * height)).Select(i => read.GetPixel(i % (int)width, i / (int)width)!.ToColor()!.R)));
+    }
+
     [Fact]
     public void ItemWithoutATexturePageFailsWithAnImageName()
     {

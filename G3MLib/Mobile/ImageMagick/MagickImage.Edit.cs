@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace ImageMagick;
 
@@ -10,9 +11,29 @@ public partial class MagickImage
         if (value != AlphaOption.Set)
             throw new NotSupportedException($"Alpha option '{value}' is not available on Android.");
     }
+
+    /// <summary>A picture of exactly the asked size. Outside of this one the nearest edge pixel is repeated.</summary>
     public IMagickImage<byte> CloneArea(int x, int y, uint width, uint height)
     {
-        var (w, h, pixels) = SliceArea(x, y, width, height);
+        if (width == 0 || height == 0)
+            throw new MagickException("The area has no size.");
+
+        var (w, h) = (checked((int)width), checked((int)height));
+        var pixels = new byte[checked(w * h * 4)];
+        var source = MemoryMarshal.Cast<byte, uint>(_rgba);
+        var target = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+        // The columns of the area that lie on the picture
+        var from = (int)Math.Clamp(-(long)x, 0, w);
+        var to = (int)Math.Clamp((long)Columns - x, from, w);
+        for (var row = 0; row < h; row++)
+        {
+            var line = source.Slice((int)Math.Clamp((long)y + row, 0, Rows - 1) * Columns, Columns);
+            var cut = target.Slice(row * w, w);
+            cut[..from].Fill(line[0]);
+            if (to > from) line.Slice(x + from, to - from).CopyTo(cut[from..]);
+            cut[to..].Fill(line[^1]);
+        }
+
         var clone = new MagickImage(w, h, pixels, Format);
         clone.CopyMetadataFrom(this);
         return clone;
@@ -272,7 +293,7 @@ public partial class MagickImage
     // All fully clear pixels count as the same color.
     private uint PixelAt(int x, int y)
     {
-        var pixel = System.Runtime.InteropServices.MemoryMarshal.Read<uint>(_rgba.AsSpan((y * Columns + x) * 4));
+        var pixel = MemoryMarshal.Read<uint>(_rgba.AsSpan((y * Columns + x) * 4));
         return pixel >> 24 == 0 ? 0 : pixel;
     }
 
