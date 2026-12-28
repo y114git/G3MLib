@@ -7,10 +7,10 @@ using VCDiff.Shared;
 
 namespace G3MLib.Modding.XDelta;
 
-// An app cannot ship and start the xdelta program on a phone, so patches are made and applied in process.
+// An app cannot ship and start the xdelta program on a phone, so without one patches are made and applied in process.
 public partial class XDeltaService
 {
-	private static async Task<XDeltaResult> RunFilesAsync(string mode, string original, string input, string output)
+	private static async Task<XDeltaResult> RunInProcessAsync(string mode, string original, string input, string output)
 	{
 		var cancellation = ModdingCancellation.Token;
 		return await Task.Run(() => RunFiles(mode, original, input, output, cancellation), cancellation).ConfigureAwait(false);

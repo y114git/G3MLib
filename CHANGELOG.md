@@ -7,6 +7,7 @@
 - G3MLib runs on Android 8 and newer (`net10.0-android`) with the same features as on desktop: data files, compares, patches, merges, scripts, pictures and xdelta patches. Xdelta patches that use FGK compression are refused there.
 - A compare lists resources it could not compare under "Not compared", with the reason and the files next to each data file that are missing or could not be read, and says what to do. They are not counted as changes. `DiffResult` gives their count and the warnings.
 - `PatchCreateResult.Warnings` lists what a new patch could not carry or check, with what to do about it.
+- `XDeltaService` takes a cancellation token when it creates, applies or runs xdelta.
 - `CodeImportGroup.RelinkScriptCalls` and `CompileGroup.RelinkScriptCalls` turn off the linking of earlier calls to a new global function, for a tool that undoes an import by itself.
 
 ### Changed
@@ -31,6 +32,7 @@
 - The room of a new empty data file has the flags and layout of its GameMaker version. Before, the game stopped at it.
 - A new data file of `CreateNew2026LTS` has the layout that GameMaker 2026 reads. Before, a game with a font or with something on an asset layer stopped or showed the wrong thing. Such a file from an older version opens correctly and is repaired when it is saved.
 - A room whose asset layer lacks one of its lists stays readable after saving.
+- A failed or cancelled xdelta run leaves no partial file.
 
 ## [1.1.10] - 2026-12-11
 

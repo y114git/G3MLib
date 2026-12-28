@@ -4,7 +4,6 @@ namespace G3MLib.Tests;
 
 public sealed class XDeltaServiceTests
 {
-#if !MOBILE
     [Fact]
     public async Task ScopedExecutablesRemainIsolatedAcrossAwait()
     {
@@ -68,7 +67,34 @@ public sealed class XDeltaServiceTests
         finally { root.Delete(recursive: true); }
     }
 
-#endif
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedOrCancelledRunLeavesNoPartialOutput(bool cancel)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory("g3mlib-xdelta-test-");
+        try
+        {
+            var tool = Path.Combine(root.FullName, "xdelta.cmd");
+            var original = Path.Combine(root.FullName, "data.win");
+            var output = Path.Combine(root.FullName, "output.bin");
+            var token = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(tool, "@echo off\r\necho partial > \"%~5\"\r\n" + (cancel ? "ping -n 60 127.0.0.1 > nul" : "exit /b 1") + "\r\n", token);
+            await File.WriteAllTextAsync(original, "source", token);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var run = new XDeltaService(tool, TimeSpan.FromSeconds(30)).ApplyPatchAsync(original, original, output, cancellation.Token);
+            if (cancel)
+            {
+                while (!File.Exists(output)) await Task.Delay(20, token);
+                await cancellation.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+            }
+            else Assert.False((await run).Success);
+            Assert.False(File.Exists(output));
+        }
+        finally { root.Delete(recursive: true); }
+    }
 
     [Theory]
     [InlineData(false)]

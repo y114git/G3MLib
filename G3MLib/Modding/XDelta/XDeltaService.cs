@@ -6,11 +6,9 @@ namespace G3MLib.Modding.XDelta;
 
 public partial class XDeltaService
 {
-#if !MOBILE
 	private readonly string? _configuredPath;
 	private readonly string? _xdeltaPath;
 	private readonly TimeSpan _processTimeout;
-#endif
 
 	public static string? DefaultExecutablePath { get => _defaultExecutablePath; set => _defaultExecutablePath = value; }
 	private static volatile string? _defaultExecutablePath;
@@ -41,60 +39,73 @@ public partial class XDeltaService
 
 	public XDeltaService(string? executablePath, TimeSpan processTimeout)
 	{
-#if !MOBILE
 		_configuredPath = executablePath;
 		_xdeltaPath = !string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath) ? Path.GetFullPath(executablePath) : null;
 		_processTimeout = processTimeout;
-#endif
 	}
 
-#if MOBILE
-#pragma warning disable CA1822 // the desktop build uses the instance
-#endif
-	public async Task<XDeltaResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath)
+	public Task<XDeltaResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath) =>
+		CreatePatchAsync(originalPath, modifiedPath, outputPath, CancellationToken.None);
+
+	/// <summary>Creates a patch. Cancelling stops xdelta, deletes its partial output and throws <see cref="OperationCanceledException"/>.</summary>
+	public async Task<XDeltaResult> CreatePatchAsync(string originalPath, string modifiedPath, string outputPath, CancellationToken cancellationToken)
 	{
-#if !MOBILE
-		if (_xdeltaPath == null)
+		if (!CanRunFiles)
 			return FailedExecutableResult();
-#endif
 		if (!File.Exists(originalPath))
 			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
 		if (!File.Exists(modifiedPath))
 			return new XDeltaResult { Success = false, Error = "Modified file not found: " + modifiedPath };
 
+		using var cancellation = ModdingCancellation.Begin(cancellationToken);
 		return await RunFilesAsync("-e", originalPath, modifiedPath, outputPath).ConfigureAwait(false);
 	}
 
-	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath)
+	public Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath) =>
+		ApplyPatchAsync(originalPath, patchPath, outputPath, CancellationToken.None);
+
+	/// <summary>Applies a patch. Cancelling stops xdelta, deletes its partial output and throws <see cref="OperationCanceledException"/>.</summary>
+	public async Task<XDeltaResult> ApplyPatchAsync(string originalPath, string patchPath, string outputPath, CancellationToken cancellationToken)
 	{
-#if !MOBILE
-		if (_xdeltaPath == null)
+		if (!CanRunFiles)
 			return FailedExecutableResult();
-#endif
 		if (!File.Exists(originalPath))
 			return new XDeltaResult { Success = false, Error = "Original file not found: " + originalPath };
 		if (!File.Exists(patchPath))
 			return new XDeltaResult { Success = false, Error = "Patch file not found: " + patchPath };
 
+		using var cancellation = ModdingCancellation.Begin(cancellationToken);
 		return await RunFilesAsync("-d", originalPath, patchPath, outputPath).ConfigureAwait(false);
 	}
 
-	public Task<XDeltaResult> ExecuteRawAsync(string[] args)
+	public Task<XDeltaResult> ExecuteRawAsync(string[] args) => ExecuteRawAsync(args, CancellationToken.None);
+
+	/// <summary>Runs xdelta with the given arguments. Cancelling stops it and throws <see cref="OperationCanceledException"/>.</summary>
+	public async Task<XDeltaResult> ExecuteRawAsync(string[] args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
-#if MOBILE
-		return Task.FromResult(new XDeltaResult { Success = false, Error = "xdelta3 is not available on Android." });
-#else
-		return _xdeltaPath == null ? Task.FromResult(FailedExecutableResult()) : ExecuteXDeltaAsync(args);
-#endif
+		if (_xdeltaPath == null)
+			return FailedExecutableResult();
+		using var cancellation = ModdingCancellation.Begin(cancellationToken);
+		return await ExecuteXDeltaAsync(args).ConfigureAwait(false);
 	}
 
 #if MOBILE
-#pragma warning restore CA1822
+	// Without a program the Android build makes and applies patches in process.
+	private bool CanRunFiles => _xdeltaPath != null || string.IsNullOrWhiteSpace(_configuredPath);
 #else
+	private bool CanRunFiles => _xdeltaPath != null;
+#endif
+
 	private async Task<XDeltaResult> RunFilesAsync(string mode, string original, string input, string output)
 	{
+#if MOBILE
+		if (_xdeltaPath == null)
+			return await RunInProcessAsync(mode, original, input, output).ConfigureAwait(false);
+#endif
 		string? work = null;
+		string? created = null;
+		var success = false;
 		try
 		{
 			original = Path.GetFullPath(original);
@@ -103,7 +114,12 @@ public partial class XDeltaService
 			if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
 				Directory.CreateDirectory(directory);
 			if (!OperatingSystem.IsWindows() || !(NeedsAlias(original) || NeedsAlias(input) || NeedsAlias(output)))
-				return await ExecuteXDeltaAsync([mode, "-s", original, input, output], File.Exists(output) ? null : output).ConfigureAwait(false);
+			{
+				created = File.Exists(output) ? null : output;
+				var direct = await ExecuteXDeltaAsync([mode, "-s", original, input, output]).ConfigureAwait(false);
+				success = direct.Success;
+				return direct;
+			}
 
 			// Windows xdelta builds that read ANSI arguments can open a different file after a lossy conversion.
 			work = Directory.CreateDirectory(Path.Combine(TempRoot.Path, "g3mlib-xdelta-" + Guid.NewGuid().ToString("N"))).FullName;
@@ -123,6 +139,12 @@ public partial class XDeltaService
 		}
 		finally
 		{
+			// a stopped or failed xdelta leaves a partial file that would look like a finished output
+			if (created != null && !success)
+			{
+				try { File.Delete(created); }
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
+			}
 			if (work != null)
 			{
 				try { DirectoryMover.Delete(work); }
@@ -144,7 +166,7 @@ public partial class XDeltaService
 		return name;
 	}
 
-	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string? outputPath = null, string workingDirectory = "")
+	private async Task<XDeltaResult> ExecuteXDeltaAsync(string[] args, string workingDirectory = "")
 	{
 		try
 		{
@@ -184,16 +206,7 @@ public partial class XDeltaService
 				{
 					// the process already exited, the timeout or cancellation below still applies
 				}
-				if (cancellation.IsCancellationRequested)
-				{
-					// a killed xdelta leaves a partial file that would look like a finished output
-					if (outputPath != null)
-					{
-						try { File.Delete(outputPath); }
-						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogService.Warning(ex.Message); }
-					}
-					cancellation.ThrowIfCancellationRequested();
-				}
+				cancellation.ThrowIfCancellationRequested();
 				return new XDeltaResult
 				{
 					Success = false,
@@ -226,7 +239,6 @@ public partial class XDeltaService
 		Success = false,
 		Error = string.IsNullOrWhiteSpace(_configuredPath) ? "xdelta executable path is not configured" : "xdelta executable not found: " + _configuredPath
 	};
-#endif
 }
 
 public sealed class XDeltaResult

@@ -1406,7 +1406,7 @@ public partial class PatchService
 					{
 						var xDeltaService2 = new XDeltaService();
 						tempExactPatch = Path.Combine(TempRoot.Path, $"g3mlib_xdelta_fallback_{Guid.NewGuid():N}.xdelta");
-						var exactResult = await xDeltaService2.CreatePatchAsync(originalPath, modifiedPath, tempExactPatch).ConfigureAwait(false);
+						var exactResult = await xDeltaService2.CreatePatchAsync(originalPath, modifiedPath, tempExactPatch, cancellationToken).ConfigureAwait(false);
 						if (exactResult.Success && File.Exists(tempExactPatch))
 						{
 							exactPatchSourcePath = tempExactPatch;
