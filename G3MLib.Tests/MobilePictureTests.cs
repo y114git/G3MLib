@@ -156,6 +156,68 @@ public sealed class MobilePictureTests
         }
     }
 
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(3u)]
+    public void AGifReadAndWrittenAgainPlaysTheSame(uint runs)
+    {
+        using MagickImageCollection written = [];
+        for (var frame = 0; frame < 3; frame++)
+        {
+            var pixels = new byte[3 * 4];
+            pixels[frame * 4] = pixels[frame * 4 + 3] = 255;
+            written.Add(new MagickImage(pixels, new PixelReadSettings(3, 1, StorageType.Char, PixelMapping.RGBA)) { AnimationIterations = runs, GifDisposeMethod = GifDisposeMethod.Background });
+        }
+
+        using var once = Copy(written);
+        using var twice = Copy(once);
+
+        for (var frame = 0; frame < 3; frame++)
+        {
+            Assert.Equal(runs, twice[frame].AnimationIterations);
+            Assert.Equal(written[frame].GetPixels().ToByteArray(PixelMapping.RGBA), twice[frame].GetPixels().ToByteArray(PixelMapping.RGBA));
+        }
+
+        static MagickImageCollection Copy(MagickImageCollection frames)
+        {
+            using MemoryStream stream = new();
+            frames.Write(stream, MagickFormat.Gif);
+            return new MagickImageCollection(stream.ToArray());
+        }
+    }
+
+    // The size of the box is what ImageMagick gives, odd as it is.
+    [Theory]
+    [InlineData(true, 3, 0, 2u, 3u)]
+    [InlineData(false, 0, 2, 5u, 1u)]
+    public void TwoFlatHalvesTrimAsOnDesktop(bool sideBySide, int x, int y, uint width, uint height)
+    {
+        var pixels = new byte[6 * 4 * 4];
+        for (var i = 0; i < 6 * 4; i++)
+        {
+            pixels[i * 4] = (sideBySide ? i % 6 < 3 : i / 6 < 2) ? (byte)255 : (byte)0;
+            pixels[i * 4 + 3] = 255;
+        }
+
+        using MagickImage image = new(pixels, new PixelReadSettings(6, 4, StorageType.Char, PixelMapping.RGBA));
+        var box = image.BoundingBox;
+        Assert.NotNull(box);
+        Assert.Equal((x, y, width, height), (box.X, box.Y, box.Width, box.Height));
+        image.Trim();
+        Assert.Equal((width, height), (image.Width, image.Height));
+    }
+
+    [Fact]
+    public void WhatCannotBeDoneIsRefused()
+    {
+        MagickImage image = new(MagickColors.Red, 1, 1);
+        Assert.Throws<NotSupportedException>(() => image.Write("picture.tga"));
+        Assert.Throws<MagickException>(() => image.Resize(new MagickGeometry(uint.MaxValue, uint.MaxValue)));
+        image.Dispose();
+        Assert.Throws<MagickException>(() => image.Resize(new MagickGeometry(8, 8) { IgnoreAspectRatio = true }));
+    }
+
     [Fact]
     public void ScriptsReachTheSameLibrariesAsOnDesktop()
     {

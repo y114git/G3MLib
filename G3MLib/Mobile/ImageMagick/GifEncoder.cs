@@ -22,13 +22,14 @@ internal static class GifEncoder
         writer.Write((ushort)width);
         writer.Write((ushort)height);
         writer.Write([(byte)0x70, (byte)0, (byte)0]); // 8 bits per color, no shared palette
-        if (frames.Count > 1)
+        var runs = frames[0].Image.AnimationIterations;
+        if (frames.Count > 1 && runs != 1)
         {
             writer.Write([(byte)0x21, (byte)0xFF, (byte)11]);
             writer.Write("NETSCAPE2.0"u8);
             writer.Write([(byte)3, (byte)1]);
             // The file counts the repeats after the first run; 0 repeats forever
-            writer.Write((ushort)Math.Min(ushort.MaxValue, Math.Max(1, frames[0].Image.AnimationIterations) - 1));
+            writer.Write((ushort)Math.Min(ushort.MaxValue, Math.Max(1, runs) - 1));
             writer.Write((byte)0);
         }
 

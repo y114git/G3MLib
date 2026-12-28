@@ -137,6 +137,18 @@ internal static class PictureCodec
                     frames.Add(frame);
                 }
 
+                if (detected == MagickFormat.Gif)
+                {
+                    // The codec counts the repeats after the first run, -1 for endless, and knows them once every frame is read
+                    var runs = count == 1 ? 1 : (uint)(codec.RepetitionCount + 1);
+                    foreach (var frame in frames)
+                    {
+                        frame.AnimationIterations = runs;
+                        // Every frame is decoded whole, so the one before has to go
+                        frame.GifDisposeMethod = GifDisposeMethod.Background;
+                    }
+                }
+
                 return frames;
             }
         }

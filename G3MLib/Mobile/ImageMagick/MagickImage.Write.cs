@@ -25,6 +25,9 @@ public partial class MagickImage
         ".gif" => MagickFormat.Gif,
         ".webp" => MagickFormat.WebP,
         ".dds" => MagickFormat.Dds,
+        // Desktop writes these; the picture's own format under such a name would be a broken file
+        ".tga" or ".tif" or ".tiff" or ".ico" or ".psd" or ".jxl" or ".jp2" or ".avif" or ".heic" or ".pdf" or ".svg" =>
+            throw new NotSupportedException($"Writing {Path.GetExtension(fileName)} files is not available on Android."),
         _ => null,
     };
 

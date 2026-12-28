@@ -151,7 +151,7 @@ public partial class MagickImage : IMagickImage<byte>
     {
         if (width == 0 || height == 0)
             throw new MagickException("A picture needs a non-zero width and height.");
-        if ((long)width * height * 4 > Array.MaxLength)
+        if ((ulong)width * height > (ulong)Array.MaxLength / 4)
             throw new MagickException("The picture size is too large.");
         return ((int)width, (int)height);
     }

@@ -92,6 +92,7 @@ public partial class MagickImage
     {
         get
         {
+            RequirePixels();
             // As in ImageMagick, the left and top edge compare with the top left corner, the right edge with the top right one and the bottom edge with the bottom left one
             var topLeft = PixelAt(0, 0);
             var topRight = PixelAt(Columns - 1, 0);
@@ -115,7 +116,12 @@ public partial class MagickImage
                 }
             }
 
-            return right == 0 || bottom == 0 || left == Columns ? null : new MagickGeometry(left, top, (uint)(right - left + 1), (uint)(bottom - top + 1));
+            if (right == 0 || bottom == 0 || left == Columns)
+                return null;
+            // Two flat halves leave nothing between the edges; ImageMagick then takes the right and bottom edge as the size
+            return right < left || bottom < top
+                ? new MagickGeometry(left, top, (uint)right, (uint)bottom)
+                : new MagickGeometry(left, top, (uint)(right - left + 1), (uint)(bottom - top + 1));
         }
     }
 
@@ -127,7 +133,7 @@ public partial class MagickImage
             return;
         }
 
-        (Columns, Rows, _rgba) = (1, 1, new byte[4]);
+        (Columns, Rows, _rgba) = (1, 1, [255, 255, 255, 0]);
     }
 
     public void Border(uint size)
@@ -175,6 +181,7 @@ public partial class MagickImage
     // Like Magick.NET, the size is a box to fit in: the picture keeps its proportions.
     public void InterpolativeResize(uint width, uint height, PixelInterpolateMethod method)
     {
+        RequirePixels();
         var (newWidth, newHeight) = FitSize(width, height);
         if (newWidth == Columns && newHeight == Rows)
             return;
@@ -191,6 +198,7 @@ public partial class MagickImage
     public void Resize(IMagickGeometry geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        RequirePixels();
         var (newWidth, newHeight) = geometry.IgnoreAspectRatio
             ? ValidateSize(geometry.Width, geometry.Height)
             : FitSize(geometry.Width, geometry.Height);
@@ -200,6 +208,12 @@ public partial class MagickImage
         _rgba = Resampler.Resize(_rgba, Columns, Rows, newWidth, newHeight);
         Columns = newWidth;
         Rows = newHeight;
+    }
+
+    private void RequirePixels()
+    {
+        if (Columns == 0 || Rows == 0)
+            throw new MagickException("The picture is empty.");
     }
 
     // The largest size with the picture's proportions that fits in the box; a side of 0 sets no limit.
