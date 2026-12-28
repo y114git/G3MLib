@@ -174,9 +174,6 @@ internal static class PictureCodec
             case MagickFormat.Bmp:
                 return EncodeBmp(width, height, rgba);
 
-            case MagickFormat.Gif:
-                throw new NotSupportedException("Writing GIF pictures is not available on Android.");
-
             default:
                 throw new NotSupportedException($"Writing {format} pictures is not available on Android.");
         }
@@ -216,10 +213,10 @@ internal static class PictureCodec
         }
     }
 
-    // 32-bit uncompressed BGRA BMP (bottom-up rows), so BMP output works without a Skia encoder.
+    // 32-bit uncompressed BGRA BMP (bottom-up rows), so BMP output works without a Skia encoder. The version 5 header names the alpha channel.
     private static byte[] EncodeBmp(int width, int height, byte[] rgba)
     {
-        const int headerSize = 54;
+        const int headerSize = 138;
         var pixelBytes = (long)width * height * 4;
         if (headerSize + pixelBytes > Array.MaxLength)
             throw new MagickException("The picture is too large for a BMP file.");
@@ -230,12 +227,18 @@ internal static class PictureCodec
         header[1] = (byte)'M';
         BinaryPrimitives.WriteInt32LittleEndian(header[2..], output.Length);
         BinaryPrimitives.WriteInt32LittleEndian(header[10..], headerSize);
-        BinaryPrimitives.WriteInt32LittleEndian(header[14..], 40);
+        BinaryPrimitives.WriteInt32LittleEndian(header[14..], 124);
         BinaryPrimitives.WriteInt32LittleEndian(header[18..], width);
         BinaryPrimitives.WriteInt32LittleEndian(header[22..], height);
         BinaryPrimitives.WriteInt16LittleEndian(header[26..], 1);
         BinaryPrimitives.WriteInt16LittleEndian(header[28..], 32);
+        BinaryPrimitives.WriteInt32LittleEndian(header[30..], 3); // the channel masks follow
         BinaryPrimitives.WriteInt32LittleEndian(header[34..], (int)pixelBytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[54..], 0x00FF0000);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[58..], 0x0000FF00);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[62..], 0x000000FF);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[66..], 0xFF000000);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[70..], 0x73524742); // sRGB
 
         var stride = width * 4;
         for (var y = 0; y < height; y++)

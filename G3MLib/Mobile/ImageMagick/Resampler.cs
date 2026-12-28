@@ -36,65 +36,65 @@ internal static class Resampler
         return result;
     }
 
-    // What Resize does: a separable Mitchell filter, which widens when the picture gets smaller.
-    public static byte[] Mitchell(byte[] source, int width, int height, int newWidth, int newHeight)
+    public static byte[] Nearest(byte[] source, int width, int height, int newWidth, int newHeight)
     {
-        var across = Contributions(width, newWidth);
-        var down = Contributions(height, newHeight);
-
-        // Premultiplied floats: red, green, blue (already weighted by alpha) and alpha, all 0 to 255.
-        var wide = new float[newWidth * height * 4];
-        for (var y = 0; y < height; y++)
-        {
-            for (var x = 0; x < newWidth; x++)
-            {
-                var (start, weights) = across[x];
-                float r = 0, g = 0, b = 0, a = 0;
-                for (var k = 0; k < weights.Length; k++)
-                {
-                    var at = (y * width + start + k) * 4;
-                    var weight = weights[k];
-                    var alpha = source[at + 3];
-                    r += weight * source[at] * alpha / 255f;
-                    g += weight * source[at + 1] * alpha / 255f;
-                    b += weight * source[at + 2] * alpha / 255f;
-                    a += weight * alpha;
-                }
-
-                var to = (y * newWidth + x) * 4;
-                wide[to] = r;
-                wide[to + 1] = g;
-                wide[to + 2] = b;
-                wide[to + 3] = a;
-            }
-        }
-
         var result = new byte[newWidth * newHeight * 4];
         for (var y = 0; y < newHeight; y++)
         {
-            var (start, weights) = down[y];
+            var row = Math.Min((int)((y + 0.5) * height / newHeight), height - 1) * width;
             for (var x = 0; x < newWidth; x++)
             {
-                float r = 0, g = 0, b = 0, a = 0;
-                for (var k = 0; k < weights.Length; k++)
+                var column = Math.Min((int)((x + 0.5) * width / newWidth), width - 1);
+                source.AsSpan((row + column) * 4, 4).CopyTo(result.AsSpan((y * newWidth + x) * 4));
+            }
+        }
+
+        return result;
+    }
+
+    // What Resize does to a picture with alpha, step for step: a Mitchell filter, the axis with the larger factor first, each pass rounded to bytes.
+    // shortcut: Magick.NET shrinks a file without alpha or palette with Lanczos (a few steps of difference); pass that on from the decoder if it ever matters.
+    public static byte[] Resize(byte[] source, int width, int height, int newWidth, int newHeight)
+    {
+        var across = Contributions(width, newWidth);
+        var down = Contributions(height, newHeight);
+        if ((double)newWidth / width > (double)newHeight / height)
+        {
+            var wide = Filter(source, across, 4, height, width * 4, newWidth * 4, newWidth * height);
+            return Filter(wide, down, newWidth * 4, newWidth, 4, 4, newWidth * newHeight);
+        }
+
+        var tall = Filter(source, down, width * 4, width, 4, 4, width * newHeight);
+        return Filter(tall, across, 4, newHeight, width * 4, newWidth * 4, newWidth * newHeight);
+    }
+
+    private static byte[] Filter(byte[] source, (int Start, double[] Weights)[] positions, int step, int lines, int lineStep, int newLineStep, int newPixels)
+    {
+        var result = new byte[newPixels * 4];
+        for (var i = 0; i < positions.Length; i++)
+        {
+            var (start, weights) = positions[i];
+            for (var line = 0; line < lines; line++)
+            {
+                double r = 0, g = 0, b = 0, a = 0;
+                var at = line * lineStep + start * step;
+                foreach (var weight in weights)
                 {
-                    var at = ((start + k) * newWidth + x) * 4;
-                    var weight = weights[k];
-                    r += weight * wide[at];
-                    g += weight * wide[at + 1];
-                    b += weight * wide[at + 2];
-                    a += weight * wide[at + 3];
+                    var alpha = weight * source[at + 3];
+                    r += alpha * source[at];
+                    g += alpha * source[at + 1];
+                    b += alpha * source[at + 2];
+                    a += alpha;
+                    at += step;
                 }
 
-                var alpha = Math.Clamp(a, 0f, 255f);
-                var to = (y * newWidth + x) * 4;
-                if (alpha <= 0f)
+                if (Math.Abs(a) < 1e-9)
                     continue;
-                var scale = 255f / alpha;
-                result[to] = ToByte(r * scale);
-                result[to + 1] = ToByte(g * scale);
-                result[to + 2] = ToByte(b * scale);
-                result[to + 3] = ToByte(alpha);
+                var to = line * newLineStep + i * step;
+                result[to] = ToByte(r / a);
+                result[to + 1] = ToByte(g / a);
+                result[to + 2] = ToByte(b / a);
+                result[to + 3] = ToByte(a);
             }
         }
 
@@ -153,60 +153,38 @@ internal static class Resampler
         }
     }
 
-    private static byte ToByte(float value) => (byte)Math.Clamp((int)(value + 0.5f), 0, 255);
+    private static byte ToByte(double value) => (byte)Math.Clamp(value + 0.5, 0, 255);
 
-    private static (int Start, float[] Weights)[] Contributions(int length, int newLength)
+    private static (int Start, double[] Weights)[] Contributions(int length, int newLength)
     {
-        var scale = (double)length / newLength;
-        var filterScale = Math.Max(1, scale);
-        var support = 2 * filterScale;
-        var result = new (int, float[])[newLength];
+        const double Epsilon = 1e-12;
+        var factor = (double)newLength / length;
+        var scale = Math.Max(1 / factor + Epsilon, 1);
+        var support = scale * 2;
+        var result = new (int, double[])[newLength];
         for (var i = 0; i < newLength; i++)
         {
-            var center = (i + 0.5) * scale;
-            var start = Math.Max(0, (int)Math.Floor(center - support + 0.5));
-            var end = Math.Min(length, (int)Math.Floor(center + support + 0.5));
-            if (end <= start)
-            {
-                start = Math.Clamp((int)center, 0, length - 1);
-                end = start + 1;
-            }
-
-            var weights = new float[end - start];
-            double sum = 0;
+            var center = (i + 0.5) / factor + Epsilon;
+            var start = (int)Math.Max(center - support + 0.5, 0);
+            var stop = (int)Math.Min(center + support + 0.5, length);
+            var weights = new double[stop - start];
             for (var j = 0; j < weights.Length; j++)
             {
-                var weight = MitchellKernel((start + j + 0.5 - center) / filterScale);
-                weights[j] = (float)weight;
-                sum += weight;
+                weights[j] = MitchellKernel(Math.Abs((start + j - center + 0.5) / scale));
             }
 
-            if (Math.Abs(sum) < 1e-9)
-            {
-                Array.Clear(weights);
-                weights[weights.Length / 2] = 1;
-            }
-            else
-            {
-                weights = [.. weights.Select(w => (float)(w / sum))];
-            }
-
-            result[i] = (start, weights);
+            var sum = weights.Sum();
+            result[i] = (start, [.. weights.Select(w => w / sum)]);
         }
 
         return result;
     }
 
     // The Mitchell-Netravali cubic with B = C = 1/3.
-    private static double MitchellKernel(double x)
+    private static double MitchellKernel(double x) => x switch
     {
-        const double B = 1.0 / 3.0;
-        const double C = 1.0 / 3.0;
-        x = Math.Abs(x);
-        if (x < 1)
-            return ((12 - 9 * B - 6 * C) * x * x * x + (-18 + 12 * B + 6 * C) * x * x + (6 - 2 * B)) / 6;
-        if (x < 2)
-            return ((-B - 6 * C) * x * x * x + (6 * B + 30 * C) * x * x + (-12 * B - 48 * C) * x + (8 * B + 24 * C)) / 6;
-        return 0;
-    }
+        < 1 => (21 * x * x * x - 36 * x * x + 16) / 18,
+        < 2 => (-7 * x * x * x + 36 * x * x - 60 * x + 32) / 18,
+        _ => 0,
+    };
 }

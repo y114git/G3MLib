@@ -98,7 +98,11 @@ public partial class MagickImage : IMagickImage<byte>
 
     public uint AnimationIterations { get; set; }
 
-    public CompositeOperator Compose { get; set; } = CompositeOperator.Copy;
+    public IMagickColor<byte>? BackgroundColor { get; set; } = MagickColors.White;
+
+    public IMagickColor<byte>? BorderColor { get; set; } = new MagickColor(223, 223, 223, 255);
+
+    public CompositeOperator Compose { get; set; } = CompositeOperator.Over;
 
     public uint Depth
     {
@@ -135,6 +139,8 @@ public partial class MagickImage : IMagickImage<byte>
         Format = source.Format;
         Depth = source.Depth;
         Compose = source.Compose;
+        BackgroundColor = source.BackgroundColor;
+        BorderColor = source.BorderColor;
         AnimationDelay = source.AnimationDelay;
         AnimationIterations = source.AnimationIterations;
         GifDisposeMethod = source.GifDisposeMethod;

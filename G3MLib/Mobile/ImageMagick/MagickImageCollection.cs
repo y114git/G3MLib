@@ -8,6 +8,10 @@ public interface IMagickImageCollection<TQuantumType> : IList<IMagickImage<TQuan
 {
     void Coalesce();
 
+    void Optimize();
+
+    void Write(string fileName);
+
     void Write(Stream stream, MagickFormat format);
 }
 
@@ -22,6 +26,16 @@ public class MagickImageCollection : IMagickImageCollection<byte>
 
     public MagickImageCollection(byte[] data)
         : this(data, null)
+    {
+    }
+
+    public MagickImageCollection(string fileName)
+        : this(fileName, null)
+    {
+    }
+
+    public MagickImageCollection(string fileName, IMagickReadSettings<byte>? readSettings)
+        : this(File.ReadAllBytes(fileName), readSettings)
     {
     }
 
@@ -51,6 +65,11 @@ public class MagickImageCollection : IMagickImageCollection<byte>
     {
     }
 
+    // Only makes a GIF smaller; every frame is written whole here.
+    public void Optimize()
+    {
+    }
+
     public bool Contains(IMagickImage<byte> item) => _images.Contains(item);
 
     public void CopyTo(IMagickImage<byte>[] array, int arrayIndex) => _images.CopyTo(array, arrayIndex);
@@ -73,11 +92,26 @@ public class MagickImageCollection : IMagickImageCollection<byte>
 
     public void RemoveAt(int index) => _images.RemoveAt(index);
 
+    /// <summary>Writes the pictures in the format of the file's extension.</summary>
+    public void Write(string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(fileName);
+        using var stream = new MemoryStream();
+        Write(stream, MagickImage.FormatOf(fileName) ?? _images.FirstOrDefault()?.Format ?? MagickFormat.Unknown);
+        File.WriteAllBytes(fileName, stream.ToArray());
+    }
+
     public void Write(Stream stream, MagickFormat format)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        if (_images.Count == 0)
+            throw new MagickException("There are no pictures to write.");
         if (format == MagickFormat.Gif)
-            throw new NotSupportedException("Writing GIF pictures is not available on Android.");
+        {
+            stream.Write(GifEncoder.Encode([.. _images.Cast<MagickImage>().Select(image => (image.Columns, image.Rows, image.Rgba, (IMagickImage<byte>)image))]));
+            return;
+        }
+
         if (_images.Count == 1)
         {
             _images[0].Write(stream, format);

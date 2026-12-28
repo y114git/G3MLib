@@ -31,12 +31,14 @@ public enum AlphaOption
 public enum PixelInterpolateMethod
 {
     Bilinear,
+    Nearest,
 }
 
 /// <summary>How a picture is drawn onto another.</summary>
 public enum CompositeOperator
 {
     Copy,
+    Over,
 }
 
 public enum StorageType
@@ -53,7 +55,10 @@ public enum PixelMapping
 /// <summary>What a GIF viewer does with a frame before it draws the next one.</summary>
 public enum GifDisposeMethod
 {
+    Undefined,
+    None,
     Background,
+    Previous,
 }
 
 public enum CompressionMethod

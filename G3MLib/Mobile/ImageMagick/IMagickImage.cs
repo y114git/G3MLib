@@ -9,6 +9,12 @@ public interface IMagickImage<TQuantumType> : IDisposable
 
     uint AnimationIterations { get; set; }
 
+    IMagickColor<TQuantumType>? BackgroundColor { get; set; }
+
+    IMagickColor<TQuantumType>? BorderColor { get; set; }
+
+    IMagickGeometry? BoundingBox { get; }
+
     CompositeOperator Compose { get; set; }
 
     uint Depth { get; set; }
@@ -25,6 +31,8 @@ public interface IMagickImage<TQuantumType> : IDisposable
 
     void Alpha(AlphaOption value);
 
+    void Border(uint size);
+
     IMagickImage<TQuantumType> Clone();
 
     IMagickImage<TQuantumType> CloneArea(int x, int y, uint width, uint height);
@@ -32,6 +40,8 @@ public interface IMagickImage<TQuantumType> : IDisposable
     void Composite(IMagickImage<TQuantumType> image, int x, int y, CompositeOperator compose);
 
     void Crop(IMagickGeometry geometry);
+
+    void Crop(uint width, uint height);
 
     void Extent(IMagickGeometry geometry, IMagickColor<TQuantumType> backgroundColor);
 
@@ -45,6 +55,8 @@ public interface IMagickImage<TQuantumType> : IDisposable
 
     void ReadPixels(ReadOnlySpan<byte> data, IPixelReadSettings<TQuantumType> settings);
 
+    void ResetPage();
+
     void Resize(IMagickGeometry geometry);
 
     void SetBitDepth(uint value);
@@ -53,9 +65,15 @@ public interface IMagickImage<TQuantumType> : IDisposable
 
     void Strip();
 
+    void Trim();
+
     byte[] ToByteArray();
 
     byte[] ToByteArray(MagickFormat format);
+
+    void Write(string fileName);
+
+    void Write(string fileName, MagickFormat format);
 
     void Write(Stream stream);
 
