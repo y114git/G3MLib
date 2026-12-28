@@ -36,8 +36,8 @@ public static class ScriptingUtil
                             // UndertaleModTool references Newtonsoft.Json for its scripts, and many community scripts read JSON with it
                             typeof(Newtonsoft.Json.JsonConvert).Assembly];
 #if MOBILE
-        // The assemblies of an Android app have no file and the framework has no reference pack: every loaded assembly is referenced from its metadata in memory.
-        options = options.WithReferences(AppDomain.CurrentDomain.GetAssemblies().Concat(references).Distinct().Where(a => !a.IsDynamic).Select(InMemoryReference).OfType<Microsoft.CodeAnalysis.MetadataReference>());
+        // The assemblies of an Android app have no file and the framework has no reference pack: every assembly is referenced from its metadata in memory.
+        options = options.WithReferences(WithDependencies(options, references).Where(a => !a.IsDynamic).Select(a => InMemoryReferences.GetOrAdd(a, InMemoryReference)).OfType<Microsoft.CodeAnalysis.MetadataReference>());
 #else
         options = options.AddReferences(references);
 #endif
@@ -45,6 +45,39 @@ public static class ScriptingUtil
     }
 
 #if MOBILE
+    // Kept, because reading the metadata again for every script takes longer than compiling most of them
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Assembly, Microsoft.CodeAnalysis.MetadataReference?> InMemoryReferences = new();
+
+    // Roslyn's own default references by name, the loaded assemblies and everything those refer to: what a script can use on desktop
+    private static HashSet<Assembly> WithDependencies(ScriptOptions options, Assembly[] references)
+    {
+        HashSet<Assembly> found = [.. AppDomain.CurrentDomain.GetAssemblies(), .. references];
+        Queue<Assembly> open = new(found);
+        HashSet<string> tried = [];
+        foreach (var name in options.MetadataReferences.OfType<Microsoft.CodeAnalysis.UnresolvedMetadataReference>())
+            Add(new AssemblyName(name.Reference));
+        while (open.TryDequeue(out var assembly))
+        {
+            foreach (var name in assembly.GetReferencedAssemblies())
+                Add(name);
+        }
+        return found;
+
+        void Add(AssemblyName name)
+        {
+            if (!tried.Add(name.Name)) return;
+            try
+            {
+                var assembly = Assembly.Load(name);
+                if (found.Add(assembly)) open.Enqueue(assembly);
+            }
+            catch (Exception ex) when (ex is IOException or BadImageFormatException)
+            {
+                // Not part of the app, so no script can use it either
+            }
+        }
+    }
+
     private static unsafe Microsoft.CodeAnalysis.MetadataReference? InMemoryReference(Assembly assembly) =>
         System.Reflection.Metadata.AssemblyExtensions.TryGetRawMetadata(assembly, out var blob, out var length)
             ? Microsoft.CodeAnalysis.AssemblyMetadata.Create(Microsoft.CodeAnalysis.ModuleMetadata.CreateFromMetadata((IntPtr)blob, length)).GetReference()
