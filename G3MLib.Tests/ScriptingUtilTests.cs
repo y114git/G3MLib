@@ -6,6 +6,10 @@ namespace G3MLib.Tests;
 
 public sealed class ScriptingUtilTests
 {
+    [Fact("ScriptingUtilTests.cs", 11)]
+    public async Task ScriptsCanUseDynamic() =>
+        Assert.Equal(8, await CSharpScript.EvaluateAsync<int>("dynamic d = 5; return d + 3;", ScriptingUtil.CreateDefaultScriptOptions(), cancellationToken: TestContext.Current.CancellationToken));
+
     [Fact("ScriptingUtilTests.cs", 13)]
     public void PrettifyExceptionGroupsAggregateExceptionTypes()
     {

@@ -30,6 +30,7 @@ public static class ScriptingUtil
                             typeof(Regex).GetTypeInfo().Assembly,
                             typeof(System.Text.Json.JsonSerializer).GetTypeInfo().Assembly,
                             typeof(ParallelEnumerable).GetTypeInfo().Assembly,
+                            typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly, // for "dynamic"
                             typeof(System.Timers.Timer).GetTypeInfo().Assembly,
                             typeof(ImageMagick.MagickImage).GetTypeInfo().Assembly,
                             typeof(Analyzer.Decompiler.DecompileContext).Assembly,

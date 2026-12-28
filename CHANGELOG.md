@@ -32,6 +32,7 @@
 - The room of a new empty data file has the flags and layout of its GameMaker version. Before, the game stopped at it.
 - A new data file of `CreateNew2026LTS` has the layout that GameMaker 2026 reads. Before, a game with a font or with something on an asset layer stopped or showed the wrong thing. Such a file from an older version opens correctly and is repaired when it is saved.
 - A room whose asset layer lacks one of its lists stays readable after saving.
+- Scripts can use `dynamic`. Before, they did not compile.
 - A failed or cancelled xdelta run leaves no partial file.
 
 ## [1.1.10] - 2026-12-11
