@@ -30,7 +30,7 @@ public partial class XDeltaService
 			using var outputStream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 			created = output;
 
-			var error = mode == "-e" ? Encode(originalStream, inputStream, outputStream) : Decode(originalStream, inputStream, outputStream);
+			var error = mode == "-e" ? Encode(originalStream, inputStream, outputStream) : Decode(originalStream, inputStream, outputStream, cancellation);
 			outputStream.Flush();
 			success = error == null;
 			return new XDeltaResult { Success = success, Error = error, Output = string.Empty };
@@ -56,17 +56,19 @@ public partial class XDeltaService
 		return encoder.Encode(interleaved: false, checksumFormat: ChecksumFormat.Xdelta3) == VCDiffResult.SUCCESS ? null : "Failed to create the patch.";
 	}
 
-	private static string? Decode(Stream original, Stream patch, Stream output)
+	private static string? Decode(Stream original, Stream patch, Stream output, CancellationToken cancellation)
 	{
-		using var unpacked = DjwPatch.Matches(patch)
+		PackedPatch.CheckLzmaSizes(patch);
+		using var unpacked = PackedPatch.IsDjw(patch)
 			? new FileStream(Path.Combine(TempRoot.Path, "g3mlib-xdelta-" + Guid.NewGuid().ToString("N")), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose)
 			: null;
 		if (unpacked != null)
 		{
-			DjwPatch.Unpack(patch, unpacked);
+			PackedPatch.Unpack(patch, unpacked);
 			unpacked.Position = 0;
 		}
-		using var decoder = new VcDecoder(original, unpacked ?? patch, output);
+		using var source = new CancellableStream(unpacked ?? patch, cancellation);
+		using var decoder = new VcDecoder(original, source, output);
 		return decoder.Decode(out _) switch
 		{
 			VCDiffResult.SUCCESS => null,

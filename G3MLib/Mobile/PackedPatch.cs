@@ -3,10 +3,10 @@ using System.IO;
 namespace G3MLib.Modding.XDelta;
 
 /// <summary>
-/// Rewrites a VCDIFF patch whose sections are packed with xdelta's DJW (static Huffman) compression into one without it, because the VCDiff package reads only LZMA.
+/// Handles patches with packed sections. The VCDiff package reads only LZMA, so a patch packed with xdelta's DJW (static Huffman) compression is rewritten into one without it.
 /// The section decoder follows xdelta3-djw.h by Joshua MacDonald (Apache-2.0).
 /// </summary>
-internal static class DjwPatch
+internal static class PackedPatch
 {
 	private const int Alphabet = 256;
 	private const int MaxCodeLength = 20;
@@ -15,12 +15,40 @@ internal static class DjwPatch
 
 	private static ReadOnlySpan<byte> LengthOrder => [0, 4, 5, 6, 7, 8, 9, 10, 3, 11, 2, 12, 13, 1, 14, 15, 16, 17, 18, 19, 20];
 
-	public static bool Matches(Stream patch)
+	public static bool IsDjw(Stream patch) => IsPackedWith(1, patch);
+
+	/// <summary>Refuses a patch that states a size no window can have: the VCDiff package takes the memory for it before it reads the section.</summary>
+	public static void CheckLzmaSizes(Stream patch)
+	{
+		if (!IsPackedWith(2, patch)) return;
+		using var reader = new BinaryReader(patch, System.Text.Encoding.UTF8, leaveOpen: true);
+		patch.Position = 4;
+		var flags = reader.ReadByte();
+		reader.ReadByte();
+		// A code table of its own is refused by the package
+		if ((flags & 2) == 0)
+		{
+			if ((flags & 4) != 0) ReadSection(reader, ReadSize(reader));
+			while (patch.Position < patch.Length)
+			{
+				var window = ReadWindow(reader);
+				for (var i = 0; i < 3; i++)
+				{
+					var start = patch.Position;
+					if ((window.Packed & (1 << i)) != 0 && window.Sizes[i] > 0) CheckedSize(ReadSize(reader));
+					patch.Position = start + window.Sizes[i];
+				}
+			}
+		}
+		patch.Position = 0;
+	}
+
+	private static bool IsPackedWith(byte compressor, Stream patch)
 	{
 		Span<byte> header = stackalloc byte[6];
 		var read = patch.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
 		patch.Position = 0;
-		return read == header.Length && header[..4].SequenceEqual((ReadOnlySpan<byte>)[0xD6, 0xC3, 0xC4, 0]) && (header[4] & 1) != 0 && header[5] == 1;
+		return read == header.Length && header[..4].SequenceEqual((ReadOnlySpan<byte>)[0xD6, 0xC3, 0xC4, 0]) && (header[4] & 1) != 0 && header[5] == compressor;
 	}
 
 	/// <summary>Writes the patch without section compression.</summary>
@@ -36,34 +64,36 @@ internal static class DjwPatch
 
 		while (patch.Position < patch.Length)
 		{
-			var window = reader.ReadByte();
-			output.WriteByte(window);
-			if ((window & 3) != 0)
-			{
-				WriteSize(output, ReadSize(reader));
-				WriteSize(output, ReadSize(reader));
-			}
-			ReadSize(reader); // the length of the packed window, worked out again below
-			var targetSize = ReadSize(reader);
-			var packed = reader.ReadByte();
-			int[] sizes = [CheckedSize(ReadSize(reader)), CheckedSize(ReadSize(reader)), CheckedSize(ReadSize(reader))];
-			var checksum = (window & 4) != 0 ? reader.ReadBytes(4) : [];
+			var window = ReadWindow(reader);
+			output.WriteByte(window.Flags);
+			foreach (var value in window.Source) WriteSize(output, value);
 			var sections = new byte[3][];
 			for (var i = 0; i < 3; i++)
 			{
-				sections[i] = ReadSection(reader, sizes[i]);
-				if ((packed & (1 << i)) != 0) sections[i] = UnpackSection(sections[i]);
+				sections[i] = ReadSection(reader, window.Sizes[i]);
+				if ((window.Packed & (1 << i)) != 0) sections[i] = UnpackSection(sections[i]);
 			}
 
 			using var body = new MemoryStream();
-			WriteSize(body, targetSize);
+			WriteSize(body, window.TargetSize);
 			body.WriteByte(0);
 			foreach (var section in sections) WriteSize(body, section.Length);
-			body.Write(checksum);
+			body.Write(window.Checksum);
 			foreach (var section in sections) body.Write(section);
 			WriteSize(output, body.Length);
 			body.WriteTo(output);
 		}
+	}
+
+	private static Window ReadWindow(BinaryReader reader)
+	{
+		var flags = reader.ReadByte();
+		long[] source = (flags & 3) != 0 ? [ReadSize(reader), ReadSize(reader)] : [];
+		ReadSize(reader); // the length of the packed window, which follows from the sizes below
+		var targetSize = ReadSize(reader);
+		var packed = reader.ReadByte();
+		int[] sizes = [CheckedSize(ReadSize(reader)), CheckedSize(ReadSize(reader)), CheckedSize(ReadSize(reader))];
+		return new Window(flags, source, targetSize, packed, sizes, (flags & 4) != 0 ? reader.ReadBytes(4) : []);
 	}
 
 	private static byte[] UnpackSection(byte[] data)
@@ -178,6 +208,9 @@ internal static class DjwPatch
 	}
 
 	private static InvalidDataException Corrupt() => new("Failed to apply patch: corrupt patch.");
+
+	/// <summary>What stands before the three sections of a window. <paramref name="Source"/> is the size and position of the part it copies from, if any.</summary>
+	private sealed record Window(byte Flags, long[] Source, long TargetSize, byte Packed, int[] Sizes, byte[] Checksum);
 
 	private sealed class BitReader(byte[] data, int position)
 	{

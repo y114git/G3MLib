@@ -90,6 +90,19 @@ public sealed class MobileXDeltaTests : IDisposable
         Assert.False(File.Exists(_output));
     }
 
+    [Fact]
+    public async Task ASectionThatStatesAnImpossibleSizeIsRefused()
+    {
+        var patch = Path.Combine(_root, "large");
+        // One window whose first section is packed with LZMA and states 2 GB
+        File.WriteAllBytes(patch, [0xD6, 0xC3, 0xC4, 0, 1, 2, 0, 11, 16, 1, 5, 0, 0, 0x87, 0xFF, 0xFF, 0xFF, 0x47]);
+
+        var result = await new XDeltaService().ApplyPatchAsync(_original, patch, _output);
+
+        Assert.Equal("Failed to apply patch: corrupt patch.", result.Error);
+        Assert.False(File.Exists(_output));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
