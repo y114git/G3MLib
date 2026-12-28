@@ -31,7 +31,11 @@ public static class ScriptRunner
             .WithFilePath(scriptPath)
             .WithFileEncoding(Encoding.UTF8)
             .WithSourceResolver(new TranslatingSourceResolver(ScriptSourceResolver.Default.WithBaseDirectory(directory)))
+#if MOBILE
+            .WithMetadataResolver(new InMemoryMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory)));
+#else
             .WithMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory));
+#endif
     }
 
 #if MOBILE
@@ -63,15 +67,21 @@ public static class ScriptRunner
             return _ => Task.FromResult<object>(null);
         }
 
-        // A #r file beside the script is loaded up front: only the in-memory references come from the app, and those have no path
-        foreach (var path in compilation.References.OfType<PortableExecutableReference>().Select(reference => reference.FilePath).OfType<string>())
+        // The script and its #r files get a context of their own, so no later script sees them. Only #r files have a path: the in-memory references come from the app.
+        var context = new System.Runtime.Loader.AssemblyLoadContext(scriptPath);
+        string[] files = [.. compilation.References.OfType<PortableExecutableReference>().Select(reference => reference.FilePath).OfType<string>()];
+        context.Resolving += (_, name) => files.Select(file => Path.Combine(Path.GetDirectoryName(file) ?? string.Empty, name.Name + ".dll")).FirstOrDefault(File.Exists) is { } beside
+            ? context.LoadFromAssemblyPath(beside) : null;
+        foreach (var file in files)
         {
-            System.Reflection.Assembly.LoadFrom(path);
+            context.LoadFromAssemblyPath(file);
         }
 
         const string broken = "The compiled script has no submission factory.";
         var entry = compilation.GetEntryPoint(CancellationToken.None) ?? throw new InvalidOperationException(broken);
-        var factory = System.Reflection.Assembly.Load(image.ToArray(), symbols.ToArray()).GetType(entry.ContainingType.MetadataName, throwOnError: true)?
+        image.Position = 0;
+        symbols.Position = 0;
+        var factory = context.LoadFromStream(image, symbols).GetType(entry.ContainingType.MetadataName, throwOnError: true)?
             .GetMethod(entry.MetadataName, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
             ?? throw new InvalidOperationException(broken);
         // The submission array holds the globals first, then one slot for this submission
@@ -146,6 +156,7 @@ public static class ScriptRunner
                 {
                     // Roslyn has no synchronous run and MainThreadAction takes a synchronous Action: the script must end before the gate is released
 #if MOBILE
+                    token.ThrowIfCancellationRequested();
                     script(globals).GetAwaiter().GetResult();
 #else
                     script.RunAsync(globals, token).GetAwaiter().GetResult();
@@ -240,6 +251,31 @@ public static class ScriptRunner
         CSharpScript.Create(UTMTScriptTranslator.Translate(File.ReadAllText(scriptPath, Encoding.UTF8)), CreateOptions(scriptPath), typeof(ScriptGlobals));
 #endif
 }
+
+#if MOBILE
+/// <summary>Resolves <c>#r</c> like the default resolver, and the libraries of the app and the framework from memory, because an Android app has no files of them.</summary>
+internal sealed class InMemoryMetadataResolver(MetadataReferenceResolver inner) : MetadataReferenceResolver
+{
+    private readonly MetadataReferenceResolver inner = inner;
+
+    public override ImmutableArray<PortableExecutableReference> ResolveReference(string reference, string? baseFilePath, MetadataReferenceProperties properties)
+    {
+        // A name with .dll may be a file beside the script, which comes first as on desktop
+        var isFile = reference.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        if (isFile && inner.ResolveReference(reference, baseFilePath, properties) is { IsDefaultOrEmpty: false } file)
+        {
+            return file;
+        }
+
+        return ScriptingUtil.FindInMemoryReference(isFile ? reference[..^4] : reference) is { } known ? [known]
+            : isFile ? [] : inner.ResolveReference(reference, baseFilePath, properties);
+    }
+
+    public override bool Equals(object? obj) => obj is InMemoryMetadataResolver other && inner.Equals(other.inner);
+
+    public override int GetHashCode() => inner.GetHashCode();
+}
+#endif
 
 /// <summary>Resolves <c>#load</c> like the default resolver and translates the loaded file, so helpers written for UndertaleModTool compile as the main script does.</summary>
 internal sealed class TranslatingSourceResolver(SourceReferenceResolver inner) : SourceReferenceResolver

@@ -46,12 +46,12 @@ public static class ScriptingUtil
 
 #if MOBILE
     // Kept, because reading the metadata again for every script takes longer than compiling most of them
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Assembly, Microsoft.CodeAnalysis.MetadataReference?> InMemoryReferences = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Assembly, Microsoft.CodeAnalysis.PortableExecutableReference?> InMemoryReferences = new();
 
-    // Roslyn's own default references by name, the loaded assemblies and everything those refer to: what a script can use on desktop
+    // Roslyn's own default references by name, the assemblies of the app (not those of earlier scripts) and everything those refer to: what a script can use on desktop
     private static HashSet<Assembly> WithDependencies(ScriptOptions options, Assembly[] references)
     {
-        HashSet<Assembly> found = [.. AppDomain.CurrentDomain.GetAssemblies(), .. references];
+        HashSet<Assembly> found = [.. System.Runtime.Loader.AssemblyLoadContext.Default.Assemblies, .. references];
         Queue<Assembly> open = new(found);
         HashSet<string> tried = [];
         foreach (var name in options.MetadataReferences.OfType<Microsoft.CodeAnalysis.UnresolvedMetadataReference>())
@@ -78,7 +78,20 @@ public static class ScriptingUtil
         }
     }
 
-    private static unsafe Microsoft.CodeAnalysis.MetadataReference? InMemoryReference(Assembly assembly) =>
+    /// <summary>A library of the app or the framework by its name, with or without version; null when there is none.</summary>
+    internal static Microsoft.CodeAnalysis.PortableExecutableReference? FindInMemoryReference(string name)
+    {
+        try
+        {
+            return InMemoryReferences.GetOrAdd(Assembly.Load(new AssemblyName(new AssemblyName(name).Name ?? name)), InMemoryReference);
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static unsafe Microsoft.CodeAnalysis.PortableExecutableReference? InMemoryReference(Assembly assembly) =>
         System.Reflection.Metadata.AssemblyExtensions.TryGetRawMetadata(assembly, out var blob, out var length)
             ? Microsoft.CodeAnalysis.AssemblyMetadata.Create(Microsoft.CodeAnalysis.ModuleMetadata.CreateFromMetadata((IntPtr)blob, length)).GetReference()
             : null;
