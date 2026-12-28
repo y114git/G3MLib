@@ -4,6 +4,7 @@
 
 ### Added
 
+- G3MLib runs on Android 8 and newer (`net10.0-android`) with the same features as on desktop: data files, compares, patches, merges, scripts, pictures and xdelta patches. Xdelta patches that use FGK compression are refused there.
 - A compare lists resources it could not compare under "Not compared", with the reason and the files next to each data file that are missing or could not be read, and says what to do. They are not counted as changes. `DiffResult` gives their count and the warnings.
 - `PatchCreateResult.Warnings` lists what a new patch could not carry or check, with what to do about it.
 - `CodeImportGroup.RelinkScriptCalls` and `CompileGroup.RelinkScriptCalls` turn off the linking of earlier calls to a new global function, for a tool that undoes an import by itself.

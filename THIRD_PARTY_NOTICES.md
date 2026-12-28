@@ -6,11 +6,24 @@ G3MLib includes code derived from UndertaleModLib under GPL-3.0 and
 Underanalyzer under MPL-2.0. MPL-covered source files retain their notices;
 the MPL-2.0 text is in `licenses/MPL-2.0.txt`.
 
+The Android build reads DJW compressed patches with code derived from xdelta
+3.1.0 under Apache-2.0.
+
 ## Runtime dependencies
 
-### Magick.NET-Q8-AnyCPU
+### Magick.NET-Q8-AnyCPU (desktop)
 
 - Version: `14.17.2`
+- License: Apache-2.0
+
+### SkiaSharp (Android)
+
+- Version: `3.119.4`
+- License: MIT
+
+### VCDiff (Android)
+
+- Version: `5.1.0`
 - License: Apache-2.0
 
 ### SharpZipLib
@@ -20,12 +33,12 @@ the MPL-2.0 text is in `licenses/MPL-2.0.txt`.
 
 ### Microsoft.CodeAnalysis.CSharp.Scripting
 
-- Version: `5.12.0`
+- Version: `5.13.0`
 - License: MIT
 
 ### Microsoft.CodeAnalysis.Scripting.Common
 
-- Version: `5.12.0`
+- Version: `5.13.0`
 - License: MIT
 
 ### Newtonsoft.Json
