@@ -389,6 +389,19 @@ public class GameMakerReader : AdaptiveBinaryReader
     // Builtins, the game-specific resolver, texture groups and the 2023.11 naming check of a full data file
     private void FinishGameData(GameMakerData data)
     {
+        // Only new data files of older G3MLib versions have UILR with the layout of 2022 LTS or bytecode 16. GameMaker 2026 cannot read that, so the next save writes what it reads.
+        if (data.FORM.UILR is not null)
+        {
+            if (data.IsLTSBranch())
+            {
+                data.SetLTS(false, "UILR");
+                foreach (var assets in (data.Rooms ?? []).SelectMany(room => room?.Layers ?? []).Select(layer => layer?.AssetsData))
+                    assets?.ParticleSystems ??= [];
+            }
+            if (data.GeneralInfo.BytecodeVersion == 16)
+                data.GeneralInfo.BytecodeVersion = 17;
+        }
+
         // Initialize GML builtins
         data.BuiltinList = new BuiltinList(data);
 

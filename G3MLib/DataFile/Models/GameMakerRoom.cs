@@ -2232,6 +2232,19 @@ public class GameMakerRoom : GameMakerNamedResource, IProjectAsset, INotifyPrope
             public void Serialize(GameMakerWriter writer)
             {
                 ArgumentNullException.ThrowIfNull(writer);
+                // Every list of the version has to be there, even when empty: a missing one makes the room unreadable.
+                LegacyTiles ??= [];
+                Sprites ??= [];
+                if (writer.gameMakerData.IsVersionAtLeast(2, 3))
+                {
+                    Sequences ??= [];
+                    if (!writer.gameMakerData.IsVersionAtLeast(2, 3, 2))
+                        NineSlices ??= [];
+                    if (writer.gameMakerData.IsNonLTSVersionAtLeast(2023, 2))
+                        ParticleSystems ??= [];
+                    if (writer.gameMakerData.IsVersionAtLeast(2024, 6))
+                        TextItems ??= [];
+                }
                 writer.WriteGameMakerObjectPointer(LegacyTiles);
                 writer.WriteGameMakerObjectPointer(Sprites);
                 if (writer.gameMakerData.IsVersionAtLeast(2, 3))
@@ -2275,6 +2288,8 @@ public class GameMakerRoom : GameMakerNamedResource, IProjectAsset, INotifyPrope
                         NineSlices = reader.ReadGameMakerObjectPointer<GameMakerPointerList<SpriteInstance>>();
                     else
                         NineSlices = null;
+                    if (reader.gameMakerData.IsNonLTSVersionAtLeast(2024, 13) && firstPointerTarget == reader.AbsPosition + 4)
+                        reader.gameMakerData.SetLTS(true); // A new data file of an older G3MLib, see GameMakerReader.FinishGameData
                     if (reader.gameMakerData.IsNonLTSVersionAtLeast(2023, 2))
                         ParticleSystems = reader.ReadGameMakerObjectPointer<GameMakerPointerList<ParticleSystemInstance>>();
                     else
@@ -2326,6 +2341,8 @@ public class GameMakerRoom : GameMakerNamedResource, IProjectAsset, INotifyPrope
                     sequencesPtr = reader.ReadUInt32();
                     if (!reader.gameMakerData.IsVersionAtLeast(2, 3, 2))
                         nineSlicesPtr = reader.ReadUInt32();
+                    if (reader.gameMakerData.IsNonLTSVersionAtLeast(2024, 13) && legacyTilesPtr == reader.AbsPosition + 4)
+                        reader.gameMakerData.SetLTS(true); // A new data file of an older G3MLib, see GameMakerReader.FinishGameData
                     if (reader.gameMakerData.IsNonLTSVersionAtLeast(2023, 2))
                         partSystemsPtr = reader.ReadUInt32();
                     if (legacyTilesPtr > reader.AbsPosition &&

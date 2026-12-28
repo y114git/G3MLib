@@ -165,6 +165,10 @@ public class GameMakerTextureGroupInfo : GameMakerNamedResource, IDisposable
         }
 
         // Read the pointers
+        var firstPointerTarget = reader.ReadUInt32();
+        reader.Position -= 4;
+        if (reader.gameMakerData.IsNonLTSVersionAtLeast(2024, 13) && firstPointerTarget == reader.AbsPosition + 20)
+            reader.gameMakerData.SetLTS(true); // A new data file of an older G3MLib, see GameMakerReader.FinishGameData
         TexturePages = reader.ReadGameMakerObjectPointer<GameMakerSimpleResourcesList<GameMakerEmbeddedTexture, GameMakerChunkTXTR>>();
         Sprites = reader.ReadGameMakerObjectPointer<GameMakerSimpleResourcesList<GameMakerSprite, GameMakerChunkSPRT>>();
         if (!reader.gameMakerData.IsNonLTSVersionAtLeast(2023, 1))
@@ -195,6 +199,8 @@ public class GameMakerTextureGroupInfo : GameMakerNamedResource, IDisposable
             reader.Position += 12;
 
         var texPagesPtr = reader.ReadUInt32();
+        if (reader.gameMakerData.IsNonLTSVersionAtLeast(2024, 13) && texPagesPtr == reader.AbsPosition + 16)
+            reader.gameMakerData.SetLTS(true); // A new data file of an older G3MLib, see GameMakerReader.FinishGameData
         var spritesPtr = reader.ReadUInt32();
         uint spineSpritesPtr = 0;
         if (!reader.gameMakerData.IsNonLTSVersionAtLeast(2023, 1))

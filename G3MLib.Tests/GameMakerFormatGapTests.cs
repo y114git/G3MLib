@@ -343,13 +343,19 @@ public sealed class GameMakerFormatGapTests
         Assert.Equal($" ({label})", info.ToString());
     }
 
-    private static GameMakerData FreshDataFor(uint major, uint minor, bool lts)
+    internal static GameMakerData FreshDataFor(uint major, uint minor, bool lts)
     {
         var data = GameMakerData.CreateNew2026LTS();
         if (major < 2024 || major == 2024 && minor < 13)
             data.FORM.Chunks.Remove("UILR");
         if (major < 2023 || major == 2023 && minor < 2)
             foreach (var marker in new[] { "PSEM", "PSYS", "EMBI" })
+                data.FORM.Chunks.Remove(marker);
+        if (major < 2022)
+            foreach (var marker in new[] { "FEDS", "FEAT" })
+                data.FORM.Chunks.Remove(marker);
+        if (major == 2 && minor < 3)
+            foreach (var marker in new[] { "ACRV", "SEQN", "TAGS" })
                 data.FORM.Chunks.Remove(marker);
         data.SetGMS2Version(major, minor, 0, 0, isLTS: lts);
         data.GeneralInfo.Timestamp = 1;
@@ -362,10 +368,10 @@ public sealed class GameMakerFormatGapTests
     {
         { 2022, 8, false }, { 2022, 8, true },
         { 2023, 2, false }, { 2023, 6, true },
-        { 2024, 13, false }, { 2024, 13, true },
-        { 2024, 14, false }, { 2024, 14, true },
-        { 2025, 1, false }, { 2025, 1, true },
-        { 2026, 1, false }, { 2026, 1, true },
+        { 2024, 13, false },
+        { 2024, 14, false },
+        { 2025, 1, false },
+        { 2026, 1, false },
     };
 
     private static void AssertRoundTripsStable(GameMakerData data, Action<GameMakerData> check)

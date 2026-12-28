@@ -116,4 +116,30 @@ public sealed class GameMakerRoomTests
 
         Assert.All(output.Rooms, room => Assert.Empty(room.Layers));
     }
+
+    [Theory]
+    [InlineData(2, 0)]
+    [InlineData(2, 3)]
+    [InlineData(2023, 2)]
+    [InlineData(2024, 6)]
+    public void AnAssetLayerWithMissingListsStaysReadable(uint major, uint minor)
+    {
+        using var data = GameMakerFormatGapTests.FreshDataFor(major, minor, lts: false);
+        GameMakerRoom room = new() { Name = data.Strings.MakeString("room_assets") };
+        room.Layers.Add(new GameMakerRoom.Layer
+        {
+            ParentRoom = room,
+            LayerName = data.Strings.MakeString("assets"),
+            LayerType = GameMakerRoom.LayerType.Assets,
+            Data = new GameMakerRoom.Layer.LayerAssetsData()
+        });
+        data.Rooms.Add(room);
+
+        using MemoryStream stream = new();
+        GameMakerIO.Write(stream, data);
+        stream.Position = 0;
+        using var output = GameMakerIO.Read(stream);
+
+        Assert.Empty(Assert.Single(output.Rooms.ByName("room_assets").Layers).AssetsData.Sprites);
+    }
 }

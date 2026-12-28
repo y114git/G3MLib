@@ -223,11 +223,8 @@ public sealed class GameMakerIoTests
     {
         using var data = GameMakerData.CreateNew2026LTS();
         using MemoryStream stream = new();
-        Assert.True(data.IsLTSBranch());
-        data.SetLTS(isLTS: false);
         Assert.False(data.IsLTSBranch());
         Assert.True(data.IsNonLTSVersionAtLeast(2026u, 1u));
-        data.SetLTS(isLTS: true);
         GameMakerIO.Write(stream, data);
         stream.Position = 0L;
         using var readData = GameMakerIO.Read(stream);

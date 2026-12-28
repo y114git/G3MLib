@@ -209,7 +209,7 @@ public sealed class RoomLayerPatchTests
             Assert.Empty(layers[0].AssetsData.Sprites);
             Assert.Equal("spr_probe", Assert.Single(layers[1].AssetsData.Sprites).Sprite.Name.Content);
             Assert.Empty(layers[1].AssetsData.TextItems);
-            Assert.Equal(lts, layers[1].AssetsData.ParticleSystems == null);
+            Assert.Empty(layers[1].AssetsData.ParticleSystems);
         }
         finally
         {
