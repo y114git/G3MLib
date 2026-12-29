@@ -161,6 +161,7 @@ public sealed partial class ArchivePaths
         }
 
         wanted = ResolveWanted(names, file, wanted, directory, filter);
+        if (wanted.Length > 0) Safe(wanted); // it becomes a path on disk, also when an entry is never written
         var prefix = directory ? (wanted.Length == 0 ? "" : wanted + "/") : wanted[..(wanted.LastIndexOf('/') + 1)];
         var plan = new ExtractPlan(file, password, root, rootFull, wanted, directory, prefix, IsDataFileName(wanted), duplicates);
 

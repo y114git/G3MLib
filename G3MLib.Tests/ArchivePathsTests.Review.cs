@@ -186,6 +186,17 @@ public sealed partial class ArchivePathsTests
     }
 
     [Fact]
+    public void ABareArchiveNeverPicksAnUnsafeNameToWrite()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("bad.zip");
+        WriteEntries(file, ("../evil.win", "x"));
+        using var paths = Open();
+        Assert.Throws<InvalidDataException>(() => paths.Output(file));
+        Assert.Throws<InvalidDataException>(() => paths.Input(file));
+    }
+
+    [Fact]
     public async Task FinishedResultsCanStillBeWrittenAfterACancel()
     {
         using var dir = new TempDir();

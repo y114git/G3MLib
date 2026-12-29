@@ -103,7 +103,7 @@ public sealed partial class ArchivePaths
                 using var stream = File.OpenRead(file);
                 var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Normal(e.Name)).Distinct().ToList();
                 existingNames = new HashSet<string>(names, StringComparer.Ordinal);
-                if (name.Length == 0 && !directory) name = SelectFile(names, file, null);
+                if (name.Length == 0 && !directory) name = Safe(SelectFile(names, file, null));
                 else if (name.Length > 0) name = Spelled(existingNames, name);
             }
             else if (apk) throw new FileNotFoundException("An APK output needs an existing APK.");
