@@ -24,6 +24,17 @@ public sealed partial class ArchivePathsTests
     public void ASpaceAfterAPasswordStillEndsItInAList() =>
         Assert.Equal(["a.zip(p,w)", "b.zip(q)", "c.win"], ArchivePaths.SplitList("a.zip(p,w) , b.zip(q) ,c.win"));
 
+    [Fact]
+    public void OnlyAHeldLockIsWaitedFor()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("lock");
+        using var held = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var busy = Assert.Throws<IOException>(() => new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None));
+        Assert.True(ArchivePaths.IsHeld(busy));
+        Assert.False(ArchivePaths.IsHeld(new IOException("Read-only file system")));
+    }
+
     [Theory]
     [InlineData(20)]
     [InlineData(24)]

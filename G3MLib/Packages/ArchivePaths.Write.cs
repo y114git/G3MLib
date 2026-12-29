@@ -140,6 +140,10 @@ public sealed partial class ArchivePaths
         }
     }
 
+    // A sharing violation on Windows; elsewhere the error number of a lock that another holds.
+    internal static bool IsHeld(IOException e) =>
+        e.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? 11 : 35);
+
     // Held while an archive is checked and replaced, also against other processes. The lock file stays: deleting it would let two hold it.
     private async Task<FileStream> LockAsync(string archive)
     {
@@ -151,7 +155,7 @@ public sealed partial class ArchivePaths
             {
                 return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException e) when (e is not DirectoryNotFoundException)
+            catch (IOException e) when (IsHeld(e))
             {
                 await Task.Delay(100, _cancellationToken).ConfigureAwait(false);
             }
