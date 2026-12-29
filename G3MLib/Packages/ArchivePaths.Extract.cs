@@ -171,7 +171,16 @@ public sealed partial class ArchivePaths
                 ExtractZipWithSharpZipLib(plan, password);
                 return Path.Join(root, wanted);
             }
-            foreach (var entry in archive.Entries) SaveEntry(plan, entry, entry.OpenEntryStream);
+            if (archive.IsSolid)
+            {
+                // One pass: opening entries one by one unpacks the solid block again for each.
+                using var reader = archive.ExtractAllEntries();
+                while (reader.MoveToNextEntry()) SaveEntry(plan, reader.Entry, reader.OpenEntryStream);
+            }
+            else
+            {
+                foreach (var entry in archive.Entries) SaveEntry(plan, entry, entry.OpenEntryStream);
+            }
         }
         else
         {

@@ -97,6 +97,22 @@ public sealed partial class ArchivePathsTests
         Assert.False(ArchivePaths.IsHeld(new IOException("Read-only file system")));
     }
 
+    // Made with py7zr, one solid block: a/data.win, a/audiogroup1.dat, a/audiogroup2.dat, other/skip.txt, a/z.txt.
+    [Fact]
+    public void ReadsSeveralFilesOfASolidSevenZip()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("solid.7z");
+        File.WriteAllBytes(file, Convert.FromBase64String("N3q8ryccAAQazXMc0wAAAAAAAAAWAAAAAAAAAHcC2PoBABdzb2xpZCBkYXRhb25ldHdvc2tpcGxhc3QA4AEZAK9dAACBMweuD8/Hr2gP1GpefeXX3Qg9eTikvyId0jYIAPQBkZcmdcLuBl4xokLumTtvP6zPsiJUNIIpoIzdPIZgc3l5F1CuTUhhc+FVCGD9VjgIDjtVCnWi+Q0UUHQupcDhsJVQHYJ1GEKEbUyCHuCDiesZ54mB1FuS5PN7yPJeAnYiugayKxQBacYDj2mc73UnpPN3J+GLUNIuBS4fnAApFapFFT+ZYVlDdoJsQucAAAAAFwYcAQmAtwAHCwEAASEhARgMgRoAAA=="));
+        using var paths = Open();
+        var data = paths.Input(file);
+        var folder = Path.GetDirectoryName(data)!;
+        Assert.Equal("solid data", File.ReadAllText(data));
+        Assert.Equal("one", File.ReadAllText(Path.Join(folder, "audiogroup1.dat")));
+        Assert.Equal("two", File.ReadAllText(Path.Join(folder, "audiogroup2.dat")));
+        Assert.Equal("last", File.ReadAllText(Path.Join(folder, "z.txt")));
+    }
+
     [Theory]
     [InlineData(20)]
     [InlineData(24)]
