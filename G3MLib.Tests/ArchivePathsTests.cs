@@ -67,6 +67,12 @@ public sealed partial class ArchivePathsTests
         }
 
         using (var stream = File.Create(dir.File("two.jks"))) jks.Save(stream, "store".ToCharArray());
+        foreach (var wrong in (string?[])[null, "wrong"])
+        {
+            Assert.IsType<System.Security.Cryptography.CryptographicException>(Record.Exception(() => ApkPackage.KeyPem(dir.File("two.jks"), wrong)));
+            Assert.IsType<System.Security.Cryptography.CryptographicException>(Record.Exception(() => ApkPackage.KeyPem(dir.File("new.p12"), wrong, "key0")));
+        }
+
         Assert.Equal("two", Assert.Throws<KeyPasswordException>(() => ApkPackage.KeyPem(dir.File("two.jks"), "store", "two")).Alias);
         Assert.Equal(ApkPackage.KeyPem(dir.File("two"), "pw"), ApkPackage.KeyPem(dir.File("two.jks"), "store", "two", "two"));
     }

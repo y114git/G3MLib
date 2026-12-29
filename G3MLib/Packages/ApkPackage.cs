@@ -93,7 +93,7 @@ public static class ApkPackage
         using (var probe = File.OpenRead(file)) jks = store.Probe(probe); // the probe closes the stream it reads
         if (jks)
         {
-            using (var stream = File.OpenRead(file)) store.Load(stream, (password ?? "").ToCharArray());
+            Load(file, stream => store.Load(stream, (password ?? "").ToCharArray()));
             var name = Pick(store.Aliases.Where(store.IsKeyEntry), alias);
             try
             {
@@ -108,13 +108,27 @@ public static class ApkPackage
         if (alias.Length > 0)
         {
             var named = new Org.BouncyCastle.Pkcs.Pkcs12StoreBuilder().Build();
-            using (var stream = File.OpenRead(file)) named.Load(stream, (password ?? "").ToCharArray());
+            Load(file, stream => named.Load(stream, (password ?? "").ToCharArray()));
             var name = Pick(named.Aliases.Where(named.IsKeyEntry), alias);
             return Pem(named.GetKey(name).Key, named.GetCertificate(name).Certificate);
         }
 
         using var fromStore = X509CertificateLoader.LoadPkcs12FromFile(file, password, X509KeyStorageFlags.Exportable);
         return Pem(fromStore);
+    }
+
+    // These stores report a wrong password as an IOException; callers ask for the password again on a CryptographicException, as the other key files give.
+    private static void Load(string file, Action<Stream> load)
+    {
+        using var stream = File.OpenRead(file);
+        try
+        {
+            load(stream);
+        }
+        catch (IOException e)
+        {
+            throw new CryptographicException(e.Message, e);
+        }
     }
 
     /// <summary>Makes a signing key of the user's own: a PKCS#12 keystore, which Android Studio, keytool and apksigner read as well. An existing file is replaced.</summary>
