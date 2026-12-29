@@ -26,7 +26,8 @@ public sealed partial class ArchivePaths
 
     private T RunWithPassword<T>(string file, string? password, Func<string?, T> action)
     {
-        var effectivePassword = password ?? _knownPasswords.GetValueOrDefault(file);
+        var key = ActualPath(file);
+        var effectivePassword = password ?? _knownPasswords.GetValueOrDefault(key);
         var fromPath = password is not null;
         while (true)
         {
@@ -34,28 +35,33 @@ public sealed partial class ArchivePaths
             try
             {
                 var result = action(effectivePassword);
-                if (effectivePassword is not null) _knownPasswords[file] = effectivePassword;
+                if (effectivePassword is not null) _knownPasswords[key] = effectivePassword;
                 return result;
             }
-            catch (Exception e) when (IsPasswordError(e))
+            // 7z with encrypted names fails in the reader itself when the password is wrong, without saying why.
+            catch (Exception e) when (IsPasswordError(e) || effectivePassword is not null && e is ArchiveOperationException)
             {
                 if (effectivePassword is not null)
                 {
-                    if (!fromPath) _knownPasswords.Remove(file);
+                    if (!fromPath) _knownPasswords.Remove(key);
                     throw new InvalidDataException("Incorrect archive password.");
                 }
                 effectivePassword = Password?.Invoke(Path.GetFileName(file))
-                    ?? throw new InvalidDataException("Archive password required.");
+                    ?? throw new InvalidDataException(PasswordRequired);
             }
         }
     }
 
+    private const string PasswordRequired = "Archive password required.";
+
+    // Only what the archive readers throw: a message of our own may name a file such as password.win.
     private static bool IsPasswordError(Exception e) =>
-        e is CryptographicException
-        || e is InvalidFormatException && e.Message.Contains("password", StringComparison.OrdinalIgnoreCase)
-        || e.Message.Contains("password", StringComparison.OrdinalIgnoreCase)
-        || e.Message.Contains("encrypted", StringComparison.OrdinalIgnoreCase)
-        || e.Message.Contains("crypt", StringComparison.OrdinalIgnoreCase);
+        e is InvalidDataException { Message: PasswordRequired }
+        || e is not (IOException or InvalidDataException or OperationCanceledException)
+            && (e is CryptographicException
+                || e.Message.Contains("password", StringComparison.OrdinalIgnoreCase)
+                || e.Message.Contains("encrypted", StringComparison.OrdinalIgnoreCase)
+                || e.Message.Contains("crypt", StringComparison.OrdinalIgnoreCase));
 
     private static IArchive OpenTypedArchive(string file, Stream source, ReaderOptions options)
     {
@@ -113,9 +119,8 @@ public sealed partial class ArchivePaths
     private long AvailableFreeSpace(string root)
     {
         if (FreeSpaceProvider is not null) return FreeSpaceProvider(root);
-        var pathRoot = Path.GetPathRoot(Path.GetFullPath(root))
-            ?? throw new IOException("Could not determine drive for temporary extraction folder.");
-        return new DriveInfo(pathRoot).AvailableFreeSpace;
+        // The folder itself, not its root: on Unix it may be on another file system.
+        return new DriveInfo(Path.GetFullPath(root)).AvailableFreeSpace;
     }
 
     private string ResolveWanted(HashSet<string> names, string file, string wanted, bool directory, Func<string, bool>? filter)
@@ -179,15 +184,15 @@ public sealed partial class ArchivePaths
     private void SaveEntry(ExtractPlan plan, IEntry entry, Func<Stream> open)
     {
         if (SafeEntryName(plan.File, entry) is not { } name || !ShouldExtract(plan, name)) return;
-        if (entry.IsEncrypted && plan.Password is null) throw new InvalidDataException("Archive password required.");
-        if (!TryPrepareTarget(plan, name, out var target)) return;
+        if (entry.IsEncrypted && plan.Password is null) throw new InvalidDataException(PasswordRequired);
+        var target = PrepareTarget(plan, name);
         var available = AvailableFreeSpace(plan.Root);
         if (entry.Size > 0 && entry.Size > available)
             throw new IOException("Not enough disk space to extract the archive.");
         try
         {
             using var input = open();
-            CopyBounded(input, target, available, IsSingleGzip(plan.File) ? 0 : entry.Size);
+            CopyBounded(input, target, available, IsSingleGzip(plan.File) ? -1 : entry.Size);
         }
         catch (Exception e) when (entry.IsEncrypted && plan.Password is not null && e is not OperationCanceledException && e is not IOException)
         {
@@ -205,7 +210,8 @@ public sealed partial class ArchivePaths
                 throw new InvalidDataException("Archive links are not supported.");
             if (entry.IsDirectory) continue;
             var name = Safe(entry.Name);
-            if (!ShouldExtract(plan, name) || !TryPrepareTarget(plan, name, out var target)) continue;
+            if (!ShouldExtract(plan, name)) continue;
+            var target = PrepareTarget(plan, name);
             var available = AvailableFreeSpace(plan.Root);
             if (entry.Size > 0 && entry.Size > available)
                 throw new IOException("Not enough disk space to extract the archive.");
@@ -225,14 +231,15 @@ public sealed partial class ArchivePaths
         name.StartsWith(plan.Prefix, StringComparison.Ordinal)
         && (plan.Directory || name == plan.Wanted || (plan.IsData && !IsDataFileName(name) && !IsArchive(name)));
 
-    private static bool TryPrepareTarget(ExtractPlan plan, string name, out string target)
+    private static string PrepareTarget(ExtractPlan plan, string name)
     {
-        target = Path.GetFullPath(Path.Join(plan.Root, name));
+        var target = Path.GetFullPath(Path.Join(plan.Root, name));
         if (!target.StartsWith(plan.RootFull, StringComparison.Ordinal))
             throw new InvalidDataException("Unsafe archive path.");
-        if (File.Exists(target) && name != plan.Wanted) return false;
+        // The names in an archive are unique, so a file already there is one that differs only by case.
+        if (File.Exists(target)) throw new InvalidDataException($"The archive holds names that differ only by case, which this folder cannot keep: {name}");
         if (Path.GetDirectoryName(target) is { } parent) Directory.CreateDirectory(parent);
-        return true;
+        return target;
     }
 
     private void CopyBounded(Stream input, string target, long available, long expectedSize)
@@ -243,104 +250,13 @@ public sealed partial class ArchivePaths
         while ((read = input.Read(buffer)) > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (expectedSize > 0 && output.Length + read > expectedSize)
+            if (expectedSize >= 0 && output.Length + read > expectedSize)
                 throw new InvalidDataException("Archive entry exceeds its declared size.");
             if ((available -= read) < 0)
                 throw new IOException("Not enough disk space to extract the archive.");
             output.Write(buffer, 0, read);
         }
-        if (expectedSize > 0 && output.Length != expectedSize)
+        if (expectedSize >= 0 && output.Length != expectedSize)
             throw new InvalidDataException("Incomplete archive entry.");
-    }
-
-    public string Output(string path, bool directory = false)
-    {
-        if (Split(path, true) is not { } part) return path;
-        var (file, password, entry) = part;
-        for (var check = (file, password, entry); ;)
-        {
-            if (check.password != null || !IsWritableArchive(check.file))
-                throw new InvalidDataException("Only unencrypted ZIP and APK outputs are supported.");
-            if (Split(check.entry, true, nested: true) is not { } nextCheck) break;
-            check = nextCheck;
-        }
-
-        while (true)
-        {
-            _cancellationToken.ThrowIfCancellationRequested();
-            var apk = IsApkFile(file);
-            var root = _outputs.Find(o => o.Archive == file).Root;
-            if (root == null)
-            {
-                root = Folder();
-                _outputs.Add((file, root));
-            }
-            var next = Split(entry, true, nested: true);
-            var name = next?.File ?? entry;
-            if (name.Length > 0) name = Safe(name);
-            HashSet<string>? existingNames = null;
-            if (File.Exists(file))
-            {
-                using var stream = File.OpenRead(file);
-                var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Safe(e.Name)).ToList();
-                if (names.Count != names.Distinct().Count()) throw new InvalidDataException("Duplicate archive entry.");
-                existingNames = new HashSet<string>(names, StringComparer.Ordinal);
-                name = name.Length == 0 && !directory ? SelectFile(names, file, null) : Match(names, name) ?? name;
-            }
-            else if (apk) throw new FileNotFoundException("An APK output needs an existing APK.");
-            else if (name.Length == 0 && !directory) throw new InvalidDataException("Specify a file inside the new ZIP.");
-            var target = Path.Join(root, name);
-            var createDir = directory && next is null ? target : Path.GetDirectoryName(target);
-            if (!string.IsNullOrEmpty(createDir)) Directory.CreateDirectory(createDir);
-            if (next is null) return target;
-            if (!File.Exists(target) && existingNames is not null && existingNames.Contains(name))
-                File.Copy(Extract(file, null, name, false, null), target);
-            (file, password, entry) = (target, next.Value.Password, next.Value.Entry);
-        }
-    }
-
-    public async Task CommitAsync()
-    {
-        foreach (var (file, root) in _outputs.AsEnumerable().Reverse())
-        {
-            _cancellationToken.ThrowIfCancellationRequested();
-            var changes = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-                .ToDictionary(p => Safe(Path.GetRelativePath(root, p)), StringComparer.Ordinal);
-            if (changes.Count == 0) continue;
-            if (Path.GetDirectoryName(Path.GetFullPath(file)) is { } outDir) Directory.CreateDirectory(outDir);
-            var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            var apk = IsApkFile(file);
-            try
-            {
-                using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.ReadWrite))
-                {
-                    var writer = new ZipRewrite(stream, alignStored: apk);
-                    if (File.Exists(file))
-                    {
-                        using var original = File.OpenRead(file);
-                        foreach (var entry in ZipRewrite.Read(original))
-                        {
-                            _cancellationToken.ThrowIfCancellationRequested();
-                            if (apk && ApkPackage.IsSignature(entry.Name)) continue;
-                            if (!entry.Name.EndsWith('/') && changes.Remove(Safe(entry.Name), out var replacement))
-                                writer.Add(entry.Name, replacement, entry.Method == 0, _cancellationToken);
-                            else
-                                writer.Copy(original, entry, _cancellationToken);
-                        }
-                    }
-                    foreach (var (name, source) in changes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-                        writer.Add(name, source, apk && ApkPackage.IsUncompressedExtension(name), _cancellationToken);
-                    writer.Finish();
-                }
-                if (apk)
-                {
-                    var pem = SigningKey?.Invoke() ?? throw new InvalidOperationException("Choose an APK signing key.");
-                    await ApkPackage.SignAsync(temp, pem, _cancellationToken).ConfigureAwait(false);
-                }
-                _cancellationToken.ThrowIfCancellationRequested();
-                File.Move(temp, file, overwrite: true);
-            }
-            finally { File.Delete(temp); }
-        }
     }
 }

@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace G3MLib.Packages;
+
+// Writing into ZIP and APK files.
+public sealed partial class ArchivePaths
+{
+    // An archive with changes waiting in Root, and what the file was when they began.
+    private sealed record Staged(string Archive, string Root, (long Length, DateTime Written)? Stamp);
+
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static (long, DateTime)? Stamp(string file) =>
+        new FileInfo(file) is { Exists: true } info ? (info.Length, info.LastWriteTimeUtc) : null;
+
+    // The path as the disk spells it, so two spellings of one file count as one.
+    private static string ActualPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var current = Path.GetPathRoot(full) ?? "";
+        foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Join(current, part);
+            if (Path.Exists(next))
+            {
+                try
+                {
+                    var names = Directory.EnumerateFileSystemEntries(current).Select(Path.GetFileName).ToList();
+                    if (!names.Contains(part) && names.Find(n => string.Equals(n, part, StringComparison.OrdinalIgnoreCase)) is { } spelled)
+                        next = Path.Join(current, spelled);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // the folder cannot be listed: the name stays as written
+                }
+            }
+
+            current = next;
+        }
+
+        return File.Exists(current) && new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true) is { } target ? target.FullName : current;
+    }
+
+    // An entry name with each part spelled as the archive already has it: the exact name first, then the only one that differs by case.
+    private static string Spelled(IReadOnlyCollection<string> names, string wanted)
+    {
+        if (names.Contains(wanted)) return wanted;
+        var spelled = new List<string>();
+        foreach (var part in wanted.Split('/'))
+        {
+            var prefix = string.Concat(spelled.Select(done => done + "/"));
+            var children = names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).Select(n => n[prefix.Length..].Split('/')[0]);
+            spelled.Add(Match(children, part) ?? part);
+        }
+
+        return string.Join('/', spelled);
+    }
+
+    /// <summary>
+    /// Where to write what <paramref name="path"/> names. Inside an archive that is a temporary place, which <see cref="CommitAsync"/> puts
+    /// into the archive. With <paramref name="asFile"/> an archive named alone is the file to write.
+    /// </summary>
+    public string Output(string path, bool directory = false, bool asFile = false)
+    {
+        if (Split(path, true) is not { } part || asFile && part.File == path) return path;
+        var (file, password, entry) = part;
+        for (var check = (file, password, entry); ;)
+        {
+            if (check.password != null || !IsWritableArchive(check.file))
+                throw new InvalidDataException("Only unencrypted ZIP and APK outputs are supported.");
+            if (Split(check.entry, true, nested: true) is not { } nextCheck || asFile && nextCheck.File == check.entry) break;
+            check = nextCheck;
+        }
+
+        while (true)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            var apk = IsApkFile(file);
+            file = ActualPath(file);
+            var root = _outputs.Find(o => o.Archive.Equals(file, PathComparison))?.Root;
+            if (root is null)
+            {
+                root = Folder();
+                _outputs.Add(new(file, root, Stamp(file)));
+            }
+            var next = Split(entry, true, nested: true);
+            if (asFile && next?.File == entry) next = null;
+            var name = next?.File ?? entry;
+            if (name.Length > 0) name = Safe(name);
+            HashSet<string>? existingNames = null;
+            if (File.Exists(file))
+            {
+                using var stream = File.OpenRead(file);
+                var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Safe(e.Name)).ToList();
+                if (names.Count != names.Distinct().Count()) throw new InvalidDataException("Duplicate archive entry.");
+                existingNames = new HashSet<string>(names, StringComparer.Ordinal);
+                if (name.Length == 0 && !directory) name = SelectFile(names, file, null);
+                else if (name.Length > 0) name = Spelled(existingNames, name);
+            }
+            else if (apk) throw new FileNotFoundException("An APK output needs an existing APK.");
+            else if (name.Length == 0 && !directory) throw new InvalidDataException("Specify a file inside the new ZIP.");
+            var target = Path.Join(root, name);
+            var createDir = directory && next is null ? target : Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(createDir)) Directory.CreateDirectory(createDir);
+            if (next is null) return target;
+            if (!File.Exists(target) && existingNames is not null && existingNames.Contains(name))
+                File.Copy(Extract(file, null, name, false, null), target);
+            (file, password, entry) = (target, next.Value.Password, next.Value.Entry);
+        }
+    }
+
+    /// <summary>Puts the staged files into their archives. An archive that another program or operation changed meanwhile is left as it is.</summary>
+    public async Task CommitAsync()
+    {
+        var locks = new List<FileStream>();
+        try
+        {
+            // Every archive is checked under its lock before the first one is written. The order keeps two operations from waiting for each other.
+            foreach (var staged in _outputs.OrderBy(o => o.Archive, StringComparer.OrdinalIgnoreCase))
+            {
+                locks.Add(await LockAsync(staged.Archive).ConfigureAwait(false));
+                if (Stamp(staged.Archive) != staged.Stamp)
+                    throw new IOException($"{Path.GetFileName(staged.Archive)} changed while the operation ran, so nothing was written into it. Run the operation again.");
+            }
+
+            foreach (var staged in _outputs.AsEnumerable().Reverse()) await WriteAsync(staged).ConfigureAwait(false);
+            _outputs.Clear();
+        }
+        finally
+        {
+            foreach (var held in locks) await held.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Held while an archive is checked and replaced, also against other processes. The lock file stays: deleting it would let two hold it.
+    private async Task<FileStream> LockAsync(string archive)
+    {
+        var key = PathComparison == StringComparison.OrdinalIgnoreCase ? archive.ToUpperInvariant() : archive;
+        var file = Path.Join(TempRoot.Path, "g3m-lock-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+        while (true)
+        {
+            try
+            {
+                return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                await Task.Delay(100, _cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task WriteAsync(Staged staged)
+    {
+        var (file, root, _) = staged;
+        _cancellationToken.ThrowIfCancellationRequested();
+        var changes = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .ToDictionary(p => Safe(Path.GetRelativePath(root, p)), StringComparer.Ordinal);
+        if (changes.Count == 0) return;
+        if (Path.GetDirectoryName(Path.GetFullPath(file)) is { } outDir) Directory.CreateDirectory(outDir);
+        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var apk = IsApkFile(file);
+        try
+        {
+            using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.ReadWrite))
+            {
+                var writer = new ZipRewrite(stream, alignStored: apk);
+                byte[] comment = [];
+                if (File.Exists(file))
+                {
+                    using var original = File.OpenRead(file);
+                    var entries = ZipRewrite.Read(original, out comment);
+                    var names = entries.Where(e => !e.Name.EndsWith('/')).Select(e => Safe(e.Name)).ToHashSet(StringComparer.Ordinal);
+                    // A file a program or script wrote with another case takes the place of the entry, not a second name beside it.
+                    foreach (var written in changes.Keys.ToList())
+                    {
+                        if (Spelled(names, written) is var spelled && spelled != written && changes.Remove(written, out var source)) changes[spelled] = source;
+                    }
+
+                    foreach (var entry in entries)
+                    {
+                        _cancellationToken.ThrowIfCancellationRequested();
+                        if (apk && ApkPackage.IsSignature(entry.Name)) continue;
+                        if (!entry.Name.EndsWith('/') && changes.Remove(Safe(entry.Name), out var replacement))
+                            writer.Add(entry.Name, replacement, entry.Method == 0, _cancellationToken, entry);
+                        else
+                            writer.Copy(original, entry, _cancellationToken);
+                    }
+                }
+                foreach (var (name, source) in changes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    writer.Add(name, source, apk && ApkPackage.IsUncompressedExtension(name), _cancellationToken);
+                writer.Finish(comment);
+            }
+            if (apk)
+            {
+                var pem = SigningKey?.Invoke() ?? throw new InvalidOperationException("Choose an APK signing key.");
+                await ApkPackage.SignAsync(temp, pem, _cancellationToken).ConfigureAwait(false);
+            }
+            _cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temp, file, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
+}

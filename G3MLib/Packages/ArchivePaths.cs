@@ -34,8 +34,8 @@ public sealed partial class ArchivePaths : IDisposable
     };
 
     private readonly CancellationToken _cancellationToken;
-    private readonly List<(string Archive, string Root)> _outputs = [];
-    private readonly Dictionary<string, string> _knownPasswords = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Staged> _outputs = [];
+    private readonly Dictionary<string, string> _knownPasswords = new(StringComparer.Ordinal);
     private DirectoryInfo? _temp;
 
     public ArchivePaths(CancellationToken cancellationToken = default) => _cancellationToken = cancellationToken;
@@ -148,6 +148,13 @@ public sealed partial class ArchivePaths : IDisposable
             if (i < path.Length && path[i] is not ('/' or '\\' or '(')) continue;
             var file = path[..i];
             if (!IsArchive(file) || !nested && Directory.Exists(file)) continue;
+            // A whole name such as a.zip(b).zip that exists is a file, not a.zip with a password.
+            if (!nested && i < path.Length && path[i] == '(')
+            {
+                var next = path.IndexOfAny(['/', '\\'], i);
+                var whole = next < 0 ? path : path[..next];
+                if (IsArchive(whole) && File.Exists(whole)) continue;
+            }
             if (!nested && !File.Exists(file) && !output)
             {
                 if (i < path.Length && path[i] == '(') throw new FileNotFoundException($"Archive not found: {Mask(file)}");
@@ -156,14 +163,47 @@ public sealed partial class ArchivePaths : IDisposable
             string? password = null;
             if (i < path.Length && path[i] == '(')
             {
-                var start = ++i;
-                while (i < path.Length && (path[i] != ')' || i + 1 < path.Length && path[i + 1] is not ('/' or '\\'))) i++;
-                if (i == path.Length) throw new InvalidDataException("Missing closing parenthesis after archive password.");
-                password = path[start..i++];
+                var close = PasswordEnd(path, i, list: false);
+                if (close < 0)
+                {
+                    // A new name such as file.zip(2).txt has no end of a password, so it is just a name.
+                    if (output || nested) continue;
+                    throw new InvalidDataException("Missing closing parenthesis after archive password.");
+                }
+
+                password = path[(i + 1)..close];
+                i = close + 1;
             }
             return (file, password, i < path.Length ? path[(i + 1)..] : "");
         }
         return null;
+    }
+
+    // The ')' that ends the password opened at <paramref name="open"/>, or -1.
+    private static int PasswordEnd(string path, int open, bool list)
+    {
+        for (var i = open + 1; i < path.Length; i++)
+            if (path[i] == ')' && (i + 1 == path.Length || path[i + 1] is '/' or '\\' || list && path[i + 1] == ',')) return i;
+        return -1;
+    }
+
+    /// <summary>Splits a comma-separated list of paths. A comma inside an archive password is part of it.</summary>
+    public static IReadOnlyList<string> SplitList(string list)
+    {
+        var items = new List<string>();
+        var start = 0;
+        for (var i = 0; i < list.Length; i++)
+        {
+            if (list[i] == '(' && IsArchive(list[start..i].TrimEnd()) && PasswordEnd(list, i, list: true) is var close and >= 0) i = close;
+            else if (list[i] == ',')
+            {
+                items.Add(list[start..i].Trim());
+                start = i + 1;
+            }
+        }
+
+        items.Add(list[start..].Trim());
+        return items;
     }
 
     public static string Mask(string path)
@@ -189,10 +229,8 @@ public sealed partial class ArchivePaths : IDisposable
             }
             result.Append(path, pos, open - pos);
             result.Append("(***)");
-            var close = open + 1;
-            while (close < path.Length && (path[close] != ')' || close + 1 < path.Length && path[close + 1] is not ('/' or '\\')))
-                close++;
-            if (close >= path.Length) break;
+            var close = PasswordEnd(path, open, list: false);
+            if (close < 0) break;
             pos = close + 1;
         }
         return result.ToString();
@@ -263,14 +301,19 @@ public sealed partial class ArchivePaths : IDisposable
         }
     }
 
-    public string Input(string path, bool directory = false, Func<string, bool>? filter = null)
+    /// <summary>
+    /// The file or folder that <paramref name="path"/> leads to, extracted when it is inside an archive. An archive named alone stands for
+    /// the data file inside it, unless <paramref name="asFile"/> takes the archive itself.
+    /// </summary>
+    public string Input(string path, bool directory = false, Func<string, bool>? filter = null, bool asFile = false)
     {
-        if (Split(path, false) is not { } part) return path;
+        if (Split(path, false) is not { } part || asFile && part.File == path) return path;
         var (file, password, entry) = part;
         while (true)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var next = Split(entry, false, nested: true);
+            if (asFile && next?.File == entry) next = null;
             var wanted = next?.File ?? entry;
             var extracted = ExtractWithPassword(file, password, wanted, directory && next is null, next is null ? filter : null);
             if (next is null) return extracted;
