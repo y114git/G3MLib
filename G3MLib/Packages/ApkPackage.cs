@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+using QuestPatcher.Zip;
+
+namespace G3MLib.Packages;
+
+public static class ApkPackage
+{
+    private static readonly HashSet<string> UncompressedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".so", ".arsc", ".ogg", ".mp3", ".wav", ".m4a", ".aac", ".mid", ".midi",
+        ".amr", ".wma", ".mp4", ".m4v", ".webm", ".mkv", ".3gp", ".png", ".jpg", ".jpeg", ".gif",
+    };
+
+    /// <summary>True for extensions that Android build tools keep uncompressed so the system can map or stream them directly.</summary>
+    public static bool IsUncompressedExtension(string path) => UncompressedExtensions.Contains(Path.GetExtension(path));
+
+    /// <summary>True for APK v1 signature files under META-INF that must be stripped before re-signing.</summary>
+    public static bool IsSignature(string name) =>
+        name.StartsWith("META-INF/", StringComparison.Ordinal) && name.IndexOf('/', 9) < 0
+        && (name.EndsWith(".SF", StringComparison.Ordinal) || name.EndsWith(".RSA", StringComparison.Ordinal) || name.EndsWith(".DSA", StringComparison.Ordinal)
+            || name.EndsWith(".EC", StringComparison.Ordinal) || name == "META-INF/MANIFEST.MF");
+
+    /// <summary>Signs an aligned APK file in place using <paramref name="certificatePem"/> (certificate and PKCS#1 RSA private key).</summary>
+    public static async Task SignAsync(string file, string certificatePem, CancellationToken cancellationToken = default)
+    {
+        await using var stream = File.Open(file, FileMode.Open, FileAccess.ReadWrite);
+        var package = await ApkZip.OpenAsync(stream, cancellationToken).ConfigureAwait(false);
+        package.CertificatePem = certificatePem;
+        await package.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>The local signing certificate made once and kept in <paramref name="file"/> so later builds install over earlier ones.</summary>
+    public static string SigningPem(string file)
+    {
+        if (File.Exists(file)) return File.ReadAllText(file);
+        using var rsa = RSA.Create(3072);
+        using var certificate = SelfSigned(rsa);
+        var pem = Pem(certificate, rsa);
+        new FileInfo(file).Directory?.Create();
+        WritePrivate(file, System.Text.Encoding.ASCII.GetBytes(pem));
+        return pem;
+    }
+
+    private static X509Certificate2 SelfSigned(RSA rsa) => new CertificateRequest("CN=G3MStudio", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+        .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(30));
+
+    // A private key: owner-only where the system has modes; on Windows the per-user profile folder already keeps others out.
+    // The file takes its place only when it is whole, so a failed write leaves an earlier key as it was.
+    private static void WritePrivate(string file, byte[] bytes)
+    {
+        var temp = $"{file}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        try
+        {
+            using (var stream = new FileStream(temp, options)) stream.Write(bytes);
+            File.Move(temp, file, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    /// <summary>
+    /// The user's own signing key, so a build can update an app signed with it: a PKCS#12 keystore (.p12, .pfx, or keytool's default .jks/.keystore since Java 9),
+    /// an older JKS keystore, or a PEM file with the certificate and the private key (encrypted when a password is given).
+    /// The key named <paramref name="alias"/> is used, or the first one when it is empty. <paramref name="keyPassword"/> is for a JKS key with a password of its own.
+    /// </summary>
+    /// <exception cref="KeyPasswordException">The key does not open with the password of its keystore.</exception>
+    public static string KeyPem(string file, string? password, string alias = "", string? keyPassword = null)
+    {
+        if (Path.GetExtension(file).Equals(".pem", StringComparison.OrdinalIgnoreCase))
+        {
+            using var fromPem = string.IsNullOrEmpty(password) ? X509Certificate2.CreateFromPemFile(file) : X509Certificate2.CreateFromEncryptedPemFile(file, password);
+            return Pem(fromPem);
+        }
+
+        var store = new Org.BouncyCastle.Security.JksStore();
+        bool jks;
+        using (var probe = File.OpenRead(file)) jks = store.Probe(probe); // the probe closes the stream it reads
+        if (jks)
+        {
+            using (var stream = File.OpenRead(file)) store.Load(stream, (password ?? "").ToCharArray());
+            var name = Pick(store.Aliases.Where(store.IsKeyEntry), alias);
+            try
+            {
+                return Pem(store.GetKey(name, (keyPassword ?? password ?? "").ToCharArray()), store.GetCertificate(name));
+            }
+            catch (IOException e) when (keyPassword is null)
+            {
+                throw new KeyPasswordException(name, e);
+            }
+        }
+
+        if (alias.Length > 0)
+        {
+            var named = new Org.BouncyCastle.Pkcs.Pkcs12StoreBuilder().Build();
+            using (var stream = File.OpenRead(file)) named.Load(stream, (password ?? "").ToCharArray());
+            var name = Pick(named.Aliases.Where(named.IsKeyEntry), alias);
+            return Pem(named.GetKey(name).Key, named.GetCertificate(name).Certificate);
+        }
+
+        using var fromStore = X509CertificateLoader.LoadPkcs12FromFile(file, password, X509KeyStorageFlags.Exportable);
+        return Pem(fromStore);
+    }
+
+    /// <summary>Makes a signing key of the user's own: a PKCS#12 keystore, which Android Studio, keytool and apksigner read as well. An existing file is replaced.</summary>
+    public static void CreateKey(string file, string password)
+    {
+        using var rsa = RSA.Create(3072);
+        using var certificate = SelfSigned(rsa);
+        var store = new Org.BouncyCastle.Pkcs.Pkcs12StoreBuilder().Build();
+        store.SetKeyEntry("key0", new Org.BouncyCastle.Pkcs.AsymmetricKeyEntry(Org.BouncyCastle.Security.PrivateKeyFactory.CreateKey(rsa.ExportPkcs8PrivateKey())),
+            [new Org.BouncyCastle.Pkcs.X509CertificateEntry(new Org.BouncyCastle.X509.X509Certificate(certificate.RawData))]);
+        using var bytes = new MemoryStream();
+        store.Save(bytes, password.ToCharArray(), new Org.BouncyCastle.Security.SecureRandom());
+        WritePrivate(file, bytes.ToArray());
+    }
+
+    private static string Pick(IEnumerable<string> keys, string alias)
+    {
+        var names = keys.ToList();
+        if (names.Count == 0) throw new CryptographicException("The store has no private key.");
+        return alias.Length == 0 ? names[0] : names.Find(n => n.Equals(alias, StringComparison.OrdinalIgnoreCase))
+            ?? throw new CryptographicException($"Key not found. Available keys: {string.Join(", ", names)}");
+    }
+
+    private static string Pem(Org.BouncyCastle.Crypto.AsymmetricKeyParameter key, Org.BouncyCastle.X509.X509Certificate certificate)
+    {
+        if (key is not Org.BouncyCastle.Crypto.Parameters.RsaKeyParameters) throw new CryptographicException("APK signing requires an RSA key.");
+        using var loaded = X509CertificateLoader.LoadCertificate(certificate.GetEncoded());
+        using var rsa = RSA.Create();
+        rsa.ImportPkcs8PrivateKey(Org.BouncyCastle.Pkcs.PrivateKeyInfoFactory.CreatePrivateKeyInfo(key).GetEncoded(), out _);
+        return Pem(loaded, rsa);
+    }
+
+    private static string Pem(X509Certificate2 certificate)
+    {
+        using var rsa = certificate.GetRSAPrivateKey() ?? throw new CryptographicException("APK signing requires an RSA key.");
+        return Pem(certificate, rsa);
+    }
+
+    private static string Pem(X509Certificate2 certificate, RSA rsa) => certificate.ExportCertificatePem() + "\n" + rsa.ExportRSAPrivateKeyPem(); // the signer reads PKCS#1 keys only
+}

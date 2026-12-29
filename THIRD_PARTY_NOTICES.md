@@ -31,6 +31,21 @@ The Android build reads DJW compressed patches with code derived from xdelta
 - Version: `1.4.2`
 - License: MIT
 
+### SharpCompress
+
+- Version: `0.50.12`
+- License: MIT
+
+### QuestPatcher.Zip
+
+- Version: `1.1.2`
+- License: Zlib
+
+### BouncyCastle.Cryptography
+
+- Version: `2.7.0`
+- License: MIT
+
 ### Microsoft.CodeAnalysis.CSharp.Scripting
 
 - Version: `5.13.0`
@@ -46,4 +61,4 @@ The Android build reads DJW compressed patches with code derived from xdelta
 - Version: `13.0.4`
 - License: MIT
 
-License texts are in `licenses/Apache-2.0.txt` and `licenses/MIT.txt`.
+License texts are in `licenses/Apache-2.0.txt`, `licenses/MIT.txt`, and `licenses/Zlib.txt`.

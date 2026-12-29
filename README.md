@@ -36,6 +36,8 @@ The `G3MLib.DataFile` namespaces provide the data-file model, I/O, project seria
 
 The `G3MLib.Modding` namespaces provide patch creation and application, patch merging, diff reports, resource import/export, integrity repair, caching, and xdelta execution. Hosts supply their own UI through the library's log and progress events.
 
+The `G3MLib.Packages` namespace provides `ArchivePaths`, `ZipRewrite`, and `ApkPackage` for resolving paths into archives and APKs (for example `game.apk/assets/game.droid`, `mods/pack.7z(password)/data.win`, or `outer.zip/inner.apk/assets/game.droid`), extracting needed files and side files safely to a temporary folder, rewriting `.zip` and `.apk` outputs atomically, and loading or creating APK signing keys. An inline password follows the archive name in parentheses and ends at the first `)` that is at the end of the path or immediately followed by `/` or `\`, so passwords may contain spaces, brackets, and slashes as long as they do not contain `)/` or `)\`; existing paths on disk always take precedence. Use `ArchivePaths.Mask` before logging or saving user-supplied paths.
+
 For `ProjectContext` scripts, set `ScriptMessageHandler` and `ScriptWarningHandler` to receive text output. Interactive dialogs and opening URLs require a host implementation of `IScriptInterface`; the default context does not launch applications.
 
 For xdelta operations, configure the executable supplied by your application before invoking patch services:
