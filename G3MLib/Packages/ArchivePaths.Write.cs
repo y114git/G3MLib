@@ -65,7 +65,7 @@ public sealed partial class ArchivePaths
     }
 
     /// <summary>
-    /// Where to write what <paramref name="path"/> names. Inside an archive that is a temporary place, which <see cref="CommitAsync"/> puts
+    /// Where to write what <paramref name="path"/> names. Inside an archive that is a temporary place, which <see cref="CommitAsync()"/> puts
     /// into the archive. With <paramref name="asFile"/> an archive named alone is the file to write.
     /// </summary>
     public string Output(string path, bool directory = false, bool asFile = false)
@@ -119,7 +119,12 @@ public sealed partial class ArchivePaths
     }
 
     /// <summary>Puts the staged files into their archives. An archive that another program or operation changed meanwhile is left as it is.</summary>
-    public async Task CommitAsync()
+    public Task CommitAsync() => CommitAsync(_cancellationToken);
+
+    /// <summary>
+    /// <see cref="CommitAsync()"/> with a token of its own, to keep what was finished before the operation was cancelled.
+    /// </summary>
+    public async Task CommitAsync(CancellationToken cancellationToken)
     {
         var locks = new List<FileStream>();
         try
@@ -127,12 +132,12 @@ public sealed partial class ArchivePaths
             // Every archive is checked under its lock before the first one is written. The order keeps two operations from waiting for each other.
             foreach (var staged in _outputs.OrderBy(o => o.Archive, StringComparer.OrdinalIgnoreCase))
             {
-                locks.Add(await LockAsync(staged.Archive).ConfigureAwait(false));
+                locks.Add(await LockAsync(staged.Archive, cancellationToken).ConfigureAwait(false));
                 if (Stamp(staged.Archive) != staged.Stamp)
                     throw new IOException($"{Path.GetFileName(staged.Archive)} changed while the operation ran, so nothing was written into it. Run the operation again.");
             }
 
-            foreach (var staged in _outputs.AsEnumerable().Reverse()) await WriteAsync(staged).ConfigureAwait(false);
+            foreach (var staged in _outputs.AsEnumerable().Reverse()) await WriteAsync(staged, SigningKey, cancellationToken).ConfigureAwait(false);
             _outputs.Clear();
         }
         finally
@@ -146,7 +151,7 @@ public sealed partial class ArchivePaths
         e.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? 11 : 35);
 
     // Held while an archive is checked and replaced, also against other processes. The lock file stays: deleting it would let two hold it.
-    private async Task<FileStream> LockAsync(string archive)
+    private static async Task<FileStream> LockAsync(string archive, CancellationToken cancellationToken)
     {
         var key = PathComparison == StringComparison.OrdinalIgnoreCase ? archive.ToUpperInvariant() : archive;
         var file = Path.Join(TempRoot.Path, "g3m-lock-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
@@ -158,15 +163,15 @@ public sealed partial class ArchivePaths
             }
             catch (IOException e) when (IsHeld(e))
             {
-                await Task.Delay(100, _cancellationToken).ConfigureAwait(false);
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
-    private async Task WriteAsync(Staged staged)
+    private static async Task WriteAsync(Staged staged, Func<string>? signingKey, CancellationToken cancellationToken)
     {
         var (file, root, _, apk) = staged;
-        _cancellationToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
         var changes = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .ToDictionary(p => Safe(Path.GetRelativePath(root, p)), StringComparer.Ordinal);
         if (changes.Count == 0) return;
@@ -194,26 +199,26 @@ public sealed partial class ArchivePaths
 
                     foreach (var entry in entries)
                     {
-                        _cancellationToken.ThrowIfCancellationRequested();
+                        cancellationToken.ThrowIfCancellationRequested();
                         if (apk && ApkPackage.IsSignature(entry.Name)) continue;
                         if (entry.Name.EndsWith('/') || !changes.Remove(Normal(entry.Name), out var replacement))
-                            writer.Copy(original, entry, _cancellationToken);
+                            writer.Copy(original, entry, cancellationToken);
                         else if (IsLink((int)entry.ExternalAttributes))
                             throw new InvalidDataException("Archive links are not supported.");
                         else
-                            writer.Add(entry.Name, replacement, entry.Method == 0, _cancellationToken, entry);
+                            writer.Add(entry.Name, replacement, entry.Method == 0, cancellationToken, entry);
                     }
                 }
                 foreach (var (name, source) in changes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-                    writer.Add(name, source, apk && ApkPackage.IsUncompressedExtension(name), _cancellationToken);
+                    writer.Add(name, source, apk && ApkPackage.IsUncompressedExtension(name), cancellationToken);
                 writer.Finish(comment);
             }
             if (apk)
             {
-                var pem = SigningKey?.Invoke() ?? throw new InvalidOperationException("Choose an APK signing key.");
-                await ApkPackage.SignAsync(temp, pem, _cancellationToken).ConfigureAwait(false);
+                var pem = signingKey?.Invoke() ?? throw new InvalidOperationException("Choose an APK signing key.");
+                await ApkPackage.SignAsync(temp, pem, cancellationToken).ConfigureAwait(false);
             }
-            _cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsWindows() && File.Exists(file)) File.SetUnixFileMode(temp, File.GetUnixFileMode(file));
             File.Move(temp, file, overwrite: true);
         }

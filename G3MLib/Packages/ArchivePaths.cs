@@ -10,7 +10,7 @@ namespace G3MLib.Packages;
 
 /// <summary>
 /// Resolves archive and APK paths for one operation: extracts only the needed files and side files to a temporary folder,
-/// writes modified ZIP and APK outputs atomically on <see cref="CommitAsync"/>, and removes temporary files on <see cref="Dispose"/>.
+/// writes modified ZIP and APK outputs atomically on <see cref="CommitAsync()"/>, and removes temporary files on <see cref="Dispose"/>.
 /// <para>
 /// Inline passwords follow the archive file in parentheses, e.g. <c>pack.zip(password)/data.win</c>.
 /// The password ends at the first <c>)</c> at the end of the path or immediately followed by <c>/</c> or <c>\</c>,

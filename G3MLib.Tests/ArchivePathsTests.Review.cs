@@ -185,6 +185,19 @@ public sealed partial class ArchivePathsTests
         Assert.NotNull(built.GetEntry("META-INF/CERT.RSA"));
     }
 
+    [Fact]
+    public async Task FinishedResultsCanStillBeWrittenAfterACancel()
+    {
+        using var dir = new TempDir();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var paths = new ArchivePaths(cancel.Token);
+        File.WriteAllText(paths.Output(dir.File("out.zip") + "/done.txt"), "done");
+        cancel.Cancel();
+        await paths.CommitAsync(TestContext.Current.CancellationToken);
+        using var built = ZipFile.OpenRead(dir.File("out.zip"));
+        Assert.Equal("done", ReadEntry(built, "done.txt"));
+    }
+
     private static ArchivePaths Signing(TempDir dir) => new(TestContext.Current.CancellationToken)
     {
         SigningKey = () => ApkPackage.SigningPem(dir.File("key.pem"))
