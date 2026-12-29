@@ -49,6 +49,7 @@ public sealed partial class ArchivePathsTests
     [Fact]
     public void UnsupportedSigningKeysNameTheSupportedAlgorithms()
     {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), ".NET cannot create DSA keys on macOS");
         using var dir = new TempDir();
         using var issuer = RSA.Create(2048);
         var now = DateTimeOffset.UtcNow;
