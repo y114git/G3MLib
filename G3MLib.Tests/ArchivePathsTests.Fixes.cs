@@ -104,6 +104,37 @@ public sealed partial class ArchivePathsTests
     }
 
     [Fact]
+    public async Task RewritingKeepsNamesInAnOldEncodingAndEmptyFiles()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("old.zip");
+        WriteEntries(file, ("caf_.txt", "old"), ("b_.txt", "kept"));
+        // The names of a ZIP made by an older Windows tool: one byte in the system's code page, no UTF-8 mark.
+        var bytes = File.ReadAllBytes(file);
+        for (var i = 1; i < bytes.Length; i++)
+        {
+            if (bytes[i] == '_') bytes[i] = 0x82;
+        }
+
+        File.WriteAllBytes(file, bytes);
+        using (var paths = Open())
+        {
+            var folder = paths.Input(file, directory: true);
+            var name = Path.GetFileName(Assert.Single(Directory.GetFiles(folder, "caf*")));
+            File.WriteAllText(paths.Output(file + "/" + name), "new");
+            File.WriteAllText(paths.Output(file + "/empty"), "");
+            await paths.CommitAsync();
+        }
+
+        using var stream = File.OpenRead(file);
+        var entries = ZipRewrite.Read(stream);
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(0x82, entries[0].OldName![3]);
+        Assert.Equal(0x82, entries[1].OldName![1]);
+        Assert.Equal(0, entries[2].Method);
+    }
+
+    [Fact]
     public async Task WholeNamesOnDiskWinOverPasswordSyntax()
     {
         using var dir = new TempDir();

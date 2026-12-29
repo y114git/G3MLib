@@ -151,7 +151,7 @@ public sealed partial class ArchivePaths
             {
                 return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException)
+            catch (IOException e) when (e is not DirectoryNotFoundException)
             {
                 await Task.Delay(100, _cancellationToken).ConfigureAwait(false);
             }

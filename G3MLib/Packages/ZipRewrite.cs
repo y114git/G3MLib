@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using ICSharpCode.SharpZipLib.Checksum;
+using SharpCompress.Common;
 
 namespace G3MLib.Packages;
 
@@ -42,6 +43,10 @@ public sealed class ZipRewrite
         internal uint ExternalAttributes { get; init; }
         internal byte[] Extra { get; init; } = [];
         internal byte[] Comment { get; init; } = [];
+        internal byte[]? OldName { get; init; } // the name as stored, when it is not UTF-8
+
+        internal byte[] NameBytes => OldName ?? Encoding.UTF8.GetBytes(Name);
+        internal ushort Flags => (ushort)(OldName is null ? 0x800 : 0); // UTF-8 names
     }
 
     public static List<Entry> Read(Stream zip) => Read(zip, out _);
@@ -82,9 +87,12 @@ public sealed class ZipRewrite
             var extraLength = BinaryPrimitives.ReadUInt16LittleEndian(d[30..]);
             var commentLength = BinaryPrimitives.ReadUInt16LittleEndian(d[32..]);
             if (d.Length < 46 + nameLength + extraLength + commentLength) throw new InvalidDataException("Damaged ZIP directory.");
+            var name = d.Slice(46, nameLength).ToArray();
+            var utf8 = System.Text.Unicode.Utf8.IsValid(name);
             entries.Add(new Entry
             {
-                Name = new UTF8Encoding(false, true).GetString(d.Slice(46, nameLength)),
+                Name = (utf8 ? Encoding.UTF8 : new ArchiveEncoding().Default).GetString(name),
+                OldName = utf8 ? null : name,
                 Method = method,
                 Time = BinaryPrimitives.ReadUInt16LittleEndian(d[12..]),
                 Date = BinaryPrimitives.ReadUInt16LittleEndian(d[14..]),
@@ -130,6 +138,7 @@ public sealed class ZipRewrite
     internal void Add(string name, Stream content, bool stored, CancellationToken cancellationToken = default, Entry? replaced = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        stored |= content.Length == 0; // compressing nothing writes no data at all, which other readers call damaged
         var entry = new Entry
         {
             Name = name,
@@ -139,7 +148,8 @@ public sealed class ZipRewrite
             Size = content.Length,
             VersionMadeBy = replaced?.VersionMadeBy ?? 20,
             ExternalAttributes = replaced?.ExternalAttributes ?? 0,
-            Comment = replaced?.Comment ?? []
+            Comment = replaced?.Comment ?? [],
+            OldName = replaced?.OldName
         };
         var offset = WriteHeader(entry, []);
         var start = _output.Position;
@@ -170,12 +180,12 @@ public sealed class ZipRewrite
         var start = _output.Position;
         foreach (var (entry, offset) in _written)
         {
-            var name = Encoding.UTF8.GetBytes(entry.Name);
+            var name = entry.NameBytes;
             var d = new byte[46];
             BinaryPrimitives.WriteUInt32LittleEndian(d, 0x02014b50);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(4), entry.VersionMadeBy);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(6), 20);
-            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(8), 0x800); // UTF-8 names
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(8), entry.Flags);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(10), entry.Method);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(12), entry.Time);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(14), entry.Date);
@@ -207,14 +217,14 @@ public sealed class ZipRewrite
     private long WriteHeader(Entry entry, byte[] extra)
     {
         var offset = _output.Position;
-        var name = Encoding.UTF8.GetBytes(entry.Name);
+        var name = entry.NameBytes;
         // Uncompressed data is padded to its alignment with an Android alignment field (0xD935: id, size, the alignment, zeros).
         var align = !_alignStored || entry.Method != 0 ? 0 : entry.Name.EndsWith(".so", StringComparison.Ordinal) ? 16384 : 4;
         var padding = align == 0 ? 0 : 6 + (int)((align - (offset + 30 + name.Length + extra.Length + 6) % align) % align);
         var h = new byte[30 + padding];
         BinaryPrimitives.WriteUInt32LittleEndian(h, 0x04034b50);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(4), 20);
-        BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(6), 0x800);
+        BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(6), entry.Flags);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(8), entry.Method);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(10), entry.Time);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(12), entry.Date);
