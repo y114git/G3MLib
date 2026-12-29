@@ -56,4 +56,4 @@ The Android build reads DJW compressed patches with code derived from xdelta
 - Version: `13.0.4`
 - License: MIT
 
-License texts are in `licenses/Apache-2.0.txt`, and `licenses/MIT.txt`.
+License texts are in `licenses/Apache-2.0.txt` and `licenses/MIT.txt`.
