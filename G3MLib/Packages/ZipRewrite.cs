@@ -5,7 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading;
-using QuestPatcher.Zip;
+using ICSharpCode.SharpZipLib.Checksum;
 
 namespace G3MLib.Packages;
 
@@ -25,9 +25,28 @@ public sealed class ZipRewrite
         _alignStored = alignStored;
     }
 
-    public sealed record Entry(string Name, ushort Method, ushort Time, ushort Date, uint Crc, long CompressedSize, long Size, long HeaderOffset);
+    public sealed record Entry
+    {
+        public required string Name { get; init; }
+        public required ushort Method { get; init; }
+        public required ushort Time { get; init; }
+        public required ushort Date { get; init; }
+        public uint Crc { get; init; }
+        public long CompressedSize { get; init; }
+        public required long Size { get; init; }
+        public long HeaderOffset { get; init; }
 
-    public static List<Entry> Read(Stream zip)
+        // What the central directory says besides, kept for a copied or replaced file: the system it came from, its mode and its comment.
+        internal ushort VersionMadeBy { get; init; } = 20;
+        internal ushort InternalAttributes { get; init; }
+        internal uint ExternalAttributes { get; init; }
+        internal byte[] Extra { get; init; } = [];
+        internal byte[] Comment { get; init; } = [];
+    }
+
+    public static List<Entry> Read(Stream zip) => Read(zip, out _);
+
+    internal static List<Entry> Read(Stream zip, out byte[] comment)
     {
         var tail = new byte[(int)Math.Min(zip.Length, 22 + ushort.MaxValue)];
         zip.Seek(-tail.Length, SeekOrigin.End);
@@ -40,6 +59,7 @@ public sealed class ZipRewrite
         var offset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 16));
         if (count == ushort.MaxValue || offset == uint.MaxValue) throw new InvalidDataException("Cannot rewrite ZIP64 archives.");
         if ((long)offset + size != zip.Length - tail.Length + end || end + 22 + BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(end + 20)) != tail.Length) throw new InvalidDataException("Damaged ZIP directory.");
+        comment = tail[(end + 22)..];
         var directory = new byte[size];
         zip.Seek(offset, SeekOrigin.Begin);
         zip.ReadExactly(directory);
@@ -59,10 +79,26 @@ public sealed class ZipRewrite
             var nameLength = BinaryPrimitives.ReadUInt16LittleEndian(d[28..]);
             var headerOffset = BinaryPrimitives.ReadUInt32LittleEndian(d[42..]);
             if (headerOffset + 30L > zip.Length) throw new InvalidDataException("Damaged ZIP directory.");
-            entries.Add(new Entry(new UTF8Encoding(false, true).GetString(d.Slice(46, nameLength)), method, BinaryPrimitives.ReadUInt16LittleEndian(d[12..]),
-                BinaryPrimitives.ReadUInt16LittleEndian(d[14..]), BinaryPrimitives.ReadUInt32LittleEndian(d[16..]), BinaryPrimitives.ReadUInt32LittleEndian(d[20..]),
-                BinaryPrimitives.ReadUInt32LittleEndian(d[24..]), headerOffset));
-            at += 46 + nameLength + BinaryPrimitives.ReadUInt16LittleEndian(d[30..]) + BinaryPrimitives.ReadUInt16LittleEndian(d[32..]);
+            var extraLength = BinaryPrimitives.ReadUInt16LittleEndian(d[30..]);
+            var commentLength = BinaryPrimitives.ReadUInt16LittleEndian(d[32..]);
+            if (d.Length < 46 + nameLength + extraLength + commentLength) throw new InvalidDataException("Damaged ZIP directory.");
+            entries.Add(new Entry
+            {
+                Name = new UTF8Encoding(false, true).GetString(d.Slice(46, nameLength)),
+                Method = method,
+                Time = BinaryPrimitives.ReadUInt16LittleEndian(d[12..]),
+                Date = BinaryPrimitives.ReadUInt16LittleEndian(d[14..]),
+                Crc = BinaryPrimitives.ReadUInt32LittleEndian(d[16..]),
+                CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(d[20..]),
+                Size = BinaryPrimitives.ReadUInt32LittleEndian(d[24..]),
+                HeaderOffset = headerOffset,
+                VersionMadeBy = BinaryPrimitives.ReadUInt16LittleEndian(d[4..]),
+                InternalAttributes = BinaryPrimitives.ReadUInt16LittleEndian(d[36..]),
+                ExternalAttributes = BinaryPrimitives.ReadUInt32LittleEndian(d[38..]),
+                Extra = KeptExtra(d.Slice(46 + nameLength, extraLength)),
+                Comment = d.Slice(46 + nameLength + extraLength, commentLength).ToArray()
+            });
+            at += 46 + nameLength + extraLength + commentLength;
         }
 
         if (at != directory.Length) throw new InvalidDataException("Damaged ZIP entry count.");
@@ -76,26 +112,43 @@ public sealed class ZipRewrite
         var header = new byte[30];
         source.Seek(entry.HeaderOffset, SeekOrigin.Begin);
         source.ReadExactly(header);
-        source.Seek(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(26)) + BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(28)), SeekOrigin.Current);
-        var offset = WriteHeader(entry);
+        source.Seek(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(26)), SeekOrigin.Current);
+        var extra = new byte[BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(28))];
+        source.ReadExactly(extra);
+        var offset = WriteHeader(entry, KeptExtra(extra));
         CopyBytes(source, _output, entry.CompressedSize, cancellationToken);
         _written.Add((entry, offset));
     }
 
-    /// <summary>Writes a file from disk, uncompressed when <paramref name="stored"/>.</summary>
-    public void Add(string name, string path, bool stored, CancellationToken cancellationToken = default)
+    /// <summary>Writes a file from disk, uncompressed when <paramref name="stored"/>. <paramref name="replaced"/> gives it the mode and comment of the entry it takes the place of.</summary>
+    public void Add(string name, string path, bool stored, CancellationToken cancellationToken = default, Entry? replaced = null)
+    {
+        using var file = File.OpenRead(path);
+        Add(name, file, stored, cancellationToken, replaced);
+    }
+
+    internal void Add(string name, Stream content, bool stored, CancellationToken cancellationToken = default, Entry? replaced = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var file = File.OpenRead(path);
-        var entry = new Entry(name, stored ? (ushort)0 : (ushort)8, 0, 33, 0, 0, file.Length, 0); // 1980-01-01, as the Android build tools write it
-        var offset = WriteHeader(entry);
+        var entry = new Entry
+        {
+            Name = name,
+            Method = stored ? (ushort)0 : (ushort)8,
+            Time = 0,
+            Date = 33, // 1980-01-01, as the Android build tools write it
+            Size = content.Length,
+            VersionMadeBy = replaced?.VersionMadeBy ?? 20,
+            ExternalAttributes = replaced?.ExternalAttributes ?? 0,
+            Comment = replaced?.Comment ?? []
+        };
+        var offset = WriteHeader(entry, []);
         var start = _output.Position;
         uint crc;
-        if (stored) crc = file.CopyToCrc32(_output);
+        if (stored) crc = CopyWithCrc(content, _output, cancellationToken);
         else
         {
             using var deflate = new DeflateStream(_output, CompressionLevel.Optimal, leaveOpen: true);
-            crc = file.CopyToCrc32(deflate);
+            crc = CopyWithCrc(content, deflate, cancellationToken);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -110,7 +163,9 @@ public sealed class ZipRewrite
     }
 
     /// <summary>Writes the central directory that ends the file.</summary>
-    public void Finish()
+    public void Finish() => Finish([]);
+
+    internal void Finish(byte[] comment)
     {
         var start = _output.Position;
         foreach (var (entry, offset) in _written)
@@ -118,7 +173,7 @@ public sealed class ZipRewrite
             var name = Encoding.UTF8.GetBytes(entry.Name);
             var d = new byte[46];
             BinaryPrimitives.WriteUInt32LittleEndian(d, 0x02014b50);
-            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(4), 20);
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(4), entry.VersionMadeBy);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(6), 20);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(8), 0x800); // UTF-8 names
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(10), entry.Method);
@@ -126,9 +181,15 @@ public sealed class ZipRewrite
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(14), entry.Date);
             WriteSizes(d.AsSpan(16), entry);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(28), checked((ushort)name.Length));
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(30), (ushort)entry.Extra.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(32), (ushort)entry.Comment.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(36), entry.InternalAttributes);
+            BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(38), entry.ExternalAttributes);
             BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(42), Checked(offset));
             _output.Write(d);
             _output.Write(name);
+            _output.Write(entry.Extra);
+            _output.Write(entry.Comment);
         }
 
         if (_written.Count >= ushort.MaxValue) throw new IOException("Too many ZIP entries.");
@@ -138,16 +199,18 @@ public sealed class ZipRewrite
         BinaryPrimitives.WriteUInt16LittleEndian(e.AsSpan(10), (ushort)_written.Count);
         BinaryPrimitives.WriteUInt32LittleEndian(e.AsSpan(12), Checked(_output.Position - start));
         BinaryPrimitives.WriteUInt32LittleEndian(e.AsSpan(16), Checked(start));
+        BinaryPrimitives.WriteUInt16LittleEndian(e.AsSpan(20), (ushort)comment.Length);
         _output.Write(e);
+        _output.Write(comment);
     }
 
-    private long WriteHeader(Entry entry)
+    private long WriteHeader(Entry entry, byte[] extra)
     {
         var offset = _output.Position;
         var name = Encoding.UTF8.GetBytes(entry.Name);
         // Uncompressed data is padded to its alignment with an Android alignment field (0xD935: id, size, the alignment, zeros).
         var align = !_alignStored || entry.Method != 0 ? 0 : entry.Name.EndsWith(".so", StringComparison.Ordinal) ? 16384 : 4;
-        var padding = align == 0 ? 0 : 6 + (int)((align - (offset + 30 + name.Length + 6) % align) % align);
+        var padding = align == 0 ? 0 : 6 + (int)((align - (offset + 30 + name.Length + extra.Length + 6) % align) % align);
         var h = new byte[30 + padding];
         BinaryPrimitives.WriteUInt32LittleEndian(h, 0x04034b50);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(4), 20);
@@ -157,9 +220,10 @@ public sealed class ZipRewrite
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(12), entry.Date);
         WriteSizes(h.AsSpan(14), entry);
         BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(26), checked((ushort)name.Length));
-        BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(28), (ushort)padding);
+        BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(28), checked((ushort)(extra.Length + padding)));
         _output.Write(h.AsSpan(0, 30));
         _output.Write(name);
+        _output.Write(extra);
         if (padding > 0)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(30), 0xD935);
@@ -169,6 +233,37 @@ public sealed class ZipRewrite
         }
 
         return offset;
+    }
+
+    // Extra fields without the alignment padding, which is made anew, and without what is not a field at all.
+    private static byte[] KeptExtra(ReadOnlySpan<byte> extra)
+    {
+        var kept = new List<byte>(extra.Length);
+        while (extra.Length >= 4)
+        {
+            var id = BinaryPrimitives.ReadUInt16LittleEndian(extra);
+            var length = 4 + BinaryPrimitives.ReadUInt16LittleEndian(extra[2..]);
+            if (length > extra.Length) break;
+            if (id is not (0 or 1 or 0xD935)) kept.AddRange(extra[..length]);
+            extra = extra[length..];
+        }
+
+        return [.. kept];
+    }
+
+    private static uint CopyWithCrc(Stream from, Stream to, CancellationToken cancellationToken)
+    {
+        var crc = new Crc32();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = from.Read(buffer)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            crc.Update(new ArraySegment<byte>(buffer, 0, read));
+            to.Write(buffer, 0, read);
+        }
+
+        return (uint)crc.Value;
     }
 
     private static void WriteSizes(Span<byte> span, Entry entry)

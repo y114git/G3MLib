@@ -8,7 +8,7 @@ using SharpCompress.Writers;
 
 namespace G3MLib.Tests;
 
-public sealed class ArchivePathsTests
+public sealed partial class ArchivePathsTests
 {
     private sealed class TempDir : IDisposable
     {
@@ -443,7 +443,7 @@ public sealed class ArchivePathsTests
         {
             Assert.Equal("new-droid", ReadEntry(built, "assets/game.droid"));
             Assert.Equal("so-bytes", ReadEntry(built, "lib/arm64-v8a/libgame.so"));
-            Assert.Null(built.GetEntry("META-INF/CERT.RSA"));
+            Assert.NotEqual("old-rsa", ReadEntry(built, "META-INF/CERT.RSA"));
             Assert.Contains(built.Entries, e => e.FullName.StartsWith("META-INF/", StringComparison.Ordinal) && e.FullName.EndsWith(".RSA", StringComparison.Ordinal));
             Assert.Equal(200, built.GetEntry("assets/new.ogg")!.CompressedLength);
             Assert.True(built.GetEntry("assets/notes.txt")!.CompressedLength < 200);
@@ -611,9 +611,11 @@ public sealed class ArchivePathsTests
         Zip(file, "data.win", "other");
         using var paths = new ArchivePaths(TestContext.Current.CancellationToken);
         File.WriteAllText(paths.Output(file), "replacement");
+        var written = File.GetLastWriteTimeUtc(file);
         var damaged = File.ReadAllBytes(file);
         damaged[^12] = 1;
         File.WriteAllBytes(file, damaged);
+        File.SetLastWriteTimeUtc(file, written); // the damage, not the check for changes, must stop it
         await Assert.ThrowsAsync<InvalidDataException>(paths.CommitAsync);
         Assert.Equal(damaged, File.ReadAllBytes(file));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(file)!, "*.tmp"));

@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
-using QuestPatcher.Zip;
 
 namespace G3MLib.Packages;
 
@@ -27,14 +26,12 @@ public static class ApkPackage
         && (name.EndsWith(".SF", StringComparison.Ordinal) || name.EndsWith(".RSA", StringComparison.Ordinal) || name.EndsWith(".DSA", StringComparison.Ordinal)
             || name.EndsWith(".EC", StringComparison.Ordinal) || name == "META-INF/MANIFEST.MF");
 
-    /// <summary>Signs an aligned APK file in place using <paramref name="certificatePem"/> (certificate and PKCS#1 RSA private key).</summary>
-    public static async Task SignAsync(string file, string certificatePem, CancellationToken cancellationToken = default)
-    {
-        await using var stream = File.Open(file, FileMode.Open, FileAccess.ReadWrite);
-        var package = await ApkZip.OpenAsync(stream, cancellationToken).ConfigureAwait(false);
-        package.CertificatePem = certificatePem;
-        await package.DisposeAsync().ConfigureAwait(false);
-    }
+    /// <summary>
+    /// Signs an APK file in place using <paramref name="certificatePem"/> (certificate and RSA private key): the JAR signature and
+    /// APK Signature Scheme v2. Only old signature files are replaced, and uncompressed files are aligned.
+    /// </summary>
+    public static Task SignAsync(string file, string certificatePem, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ApkSigner.Sign(file, certificatePem, cancellationToken), cancellationToken);
 
     /// <summary>The local signing certificate made once and kept in <paramref name="file"/> so later builds install over earlier ones.</summary>
     public static string SigningPem(string file)
@@ -44,7 +41,15 @@ public static class ApkPackage
         using var certificate = SelfSigned(rsa);
         var pem = Pem(certificate, rsa);
         new FileInfo(file).Directory?.Create();
-        WritePrivate(file, System.Text.Encoding.ASCII.GetBytes(pem));
+        try
+        {
+            WritePrivate(file, System.Text.Encoding.ASCII.GetBytes(pem), overwrite: false);
+        }
+        catch (IOException) when (File.Exists(file))
+        {
+            return File.ReadAllText(file); // another call made the key first, and there is only one
+        }
+
         return pem;
     }
 
@@ -53,7 +58,7 @@ public static class ApkPackage
 
     // A private key: owner-only where the system has modes; on Windows the per-user profile folder already keeps others out.
     // The file takes its place only when it is whole, so a failed write leaves an earlier key as it was.
-    private static void WritePrivate(string file, byte[] bytes)
+    private static void WritePrivate(string file, byte[] bytes, bool overwrite)
     {
         var temp = $"{file}.{Guid.NewGuid():N}.tmp";
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
@@ -61,7 +66,7 @@ public static class ApkPackage
         try
         {
             using (var stream = new FileStream(temp, options)) stream.Write(bytes);
-            File.Move(temp, file, overwrite: true);
+            File.Move(temp, file, overwrite);
         }
         finally
         {
@@ -122,7 +127,7 @@ public static class ApkPackage
             [new Org.BouncyCastle.Pkcs.X509CertificateEntry(new Org.BouncyCastle.X509.X509Certificate(certificate.RawData))]);
         using var bytes = new MemoryStream();
         store.Save(bytes, password.ToCharArray(), new Org.BouncyCastle.Security.SecureRandom());
-        WritePrivate(file, bytes.ToArray());
+        WritePrivate(file, bytes.ToArray(), overwrite: true);
     }
 
     private static string Pick(IEnumerable<string> keys, string alias)
