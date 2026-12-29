@@ -1267,9 +1267,10 @@ public static partial class ResourceHashService
 
 	private static string GetSoundAudioHash(GameMakerSound sound, Dictionary<int, Dictionary<int, string>> externalAudioHashes)
 	{
-		if (sound.AudioFile?.Data != null)
+		// Hashing every sound must not keep every one of them in memory.
+		if (sound.AudioFile?.ReadDataWithoutKeeping() is { } data)
 		{
-			return HexHash(sound.AudioFile.Data);
+			return HexHash(data);
 		}
 		if (sound.GroupID > 0 && sound.AudioID >= 0 && externalAudioHashes.TryGetValue(sound.GroupID, out var groupHashes) && groupHashes.TryGetValue(sound.AudioID, out var hash))
 		{

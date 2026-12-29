@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
+using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;
 
@@ -55,6 +56,19 @@ public sealed class EmbeddedAudioSpillTests : IDisposable
         Assert.True(data.EmbeddedAudio[0].IsSpilled);
         Assert.Equal(Entries[0], data.EmbeddedAudio[0].Data);
         Assert.Equal(Entries[1], data.EmbeddedAudio[1].Data);
+    }
+
+    [Fact]
+    public void HashingSoundsKeepsSpilledAudioOnTheTempDrive()
+    {
+        using var data = Read(WriteFile());
+        data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("snd_big"), AudioFile = data.EmbeddedAudio[0] });
+
+        var spilled = ResourceHashService.HashAll(data);
+
+        Assert.True(data.EmbeddedAudio[0].IsSpilled);
+        data.EmbeddedAudio[0].Data = Entries[0];
+        Assert.Equal(ResourceHashService.HashAll(data), spilled);
     }
 
     [Theory]
