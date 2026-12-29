@@ -54,7 +54,7 @@ public sealed partial class ArchivePathsTests
         WriteEntries(file, ("assets/x", "lower"), ("assets/X", "upper"));
         using (var paths = Open())
         {
-            if (OperatingSystem.IsWindows()) Assert.Throws<InvalidDataException>(() => paths.Input(file + "/assets", directory: true));
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) Assert.Throws<InvalidDataException>(() => paths.Input(file + "/assets", directory: true));
             else Assert.Equal(2, Directory.GetFiles(paths.Input(file + "/assets", directory: true)).Length);
         }
 
