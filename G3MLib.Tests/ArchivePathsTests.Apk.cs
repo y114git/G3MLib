@@ -26,7 +26,7 @@ public sealed partial class ArchivePathsTests
         using (var paths = new ArchivePaths(TestContext.Current.CancellationToken) { SigningKey = () => ApkPackage.SigningPem(dir.File("local.pem")) })
         {
             File.WriteAllText(paths.Output(apk + "/assets/game.droid"), "new");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using (var built = ZipFile.OpenRead(apk))

@@ -26,7 +26,7 @@ public sealed partial class ArchivePathsTests
         {
             File.WriteAllText(first.Output(outer + "/inner.zip/a"), "new a");
             File.WriteAllText(second.Output(outer + "/inner.zip/b"), "new b");
-            await first.CommitAsync();
+            await first.CommitAsync(TestContext.Current.CancellationToken);
             await Assert.ThrowsAsync<IOException>(second.CommitAsync);
         }
 
@@ -36,7 +36,7 @@ public sealed partial class ArchivePathsTests
         {
             File.WriteAllText(paths.Output(outer + "/inner.zip/a"), "third a");
             File.WriteAllText(paths.Output(Path.Join(dir.Root, ".", "outer.zip") + "/inner.zip/b"), "third b");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using (var paths = Open())
@@ -65,7 +65,7 @@ public sealed partial class ArchivePathsTests
             var folder = paths.Output(pack + "/PACK", directory: true);
             File.WriteAllText(Path.Join(folder, "a.png"), "new");
             File.WriteAllText(paths.Output(pack + "/Pack/b.png"), "b");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using var built = ZipFile.OpenRead(pack);
@@ -93,7 +93,7 @@ public sealed partial class ArchivePathsTests
         using (var paths = Open())
         {
             File.WriteAllText(paths.Output(file + "/data.win"), "new");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using var built = ZipFile.OpenRead(file);
@@ -123,7 +123,7 @@ public sealed partial class ArchivePathsTests
             var name = Path.GetFileName(Assert.Single(Directory.GetFiles(folder, "caf*")));
             File.WriteAllText(paths.Output(file + "/" + name), "new");
             File.WriteAllText(paths.Output(file + "/empty"), "");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using var stream = File.OpenRead(file);
@@ -144,7 +144,7 @@ public sealed partial class ArchivePathsTests
         {
             Assert.Equal("b", File.ReadAllText(paths.Input(dir.File("a.zip(b).zip") + "/data.win")));
             File.WriteAllText(paths.Output(dir.File("a.zip(b).zip") + "/new.txt"), "n");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
             Assert.Equal(dir.File("file.zip(2).txt"), paths.Output(dir.File("file.zip(2).txt")));
         }
 
@@ -203,7 +203,7 @@ public sealed partial class ArchivePathsTests
             File.WriteAllText(paths.Output(outer + "/new.zip", asFile: true), "leaf");
             Assert.Throws<InvalidDataException>(() => paths.Output(dir.File("z.zip") + "(secret)/sub.zip", asFile: true));
             Assert.Throws<InvalidDataException>(() => paths.Output(dir.File("z.zip") + "(secret)", asFile: true));
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using (var built = ZipFile.OpenRead(outer)) Assert.Equal("leaf", ReadEntry(built, "new.zip"));

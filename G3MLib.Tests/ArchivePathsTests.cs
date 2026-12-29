@@ -365,7 +365,7 @@ public sealed partial class ArchivePathsTests
         new Random(42).NextBytes(big);
         File.WriteAllBytes(paths.Output(file + "/inner.zip/DATA.WIN"), big);
         File.WriteAllText(paths.Output(file + "/new.txt"), "added");
-        await paths.CommitAsync();
+        await paths.CommitAsync(TestContext.Current.CancellationToken);
 
         var extractedData = paths.Input(file + "/inner.zip");
         Assert.Equal(big.Length, new FileInfo(extractedData).Length);
@@ -402,7 +402,7 @@ public sealed partial class ArchivePathsTests
         {
             var outData = paths.Output(newZip + "/sub/遊び.win");
             File.WriteAllText(outData, "created");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
         Assert.True(File.Exists(newZip));
         using (var paths = new ArchivePaths(TestContext.Current.CancellationToken))
@@ -442,7 +442,7 @@ public sealed partial class ArchivePathsTests
             File.WriteAllText(target, "new-droid");
             File.WriteAllText(Path.Join(Path.GetDirectoryName(target), "new.ogg"), new string('z', 200));
             File.WriteAllText(Path.Join(Path.GetDirectoryName(target), "notes.txt"), new string('z', 200));
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using (var built = ZipFile.OpenRead(apk))

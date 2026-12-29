@@ -24,7 +24,7 @@ public sealed partial class ArchivePathsTests
             Assert.Throws<InvalidDataException>(() => paths.Input(apk, directory: true));
             Assert.Throws<InvalidDataException>(() => paths.Input(apk + "/" + unsafeName));
             File.WriteAllText(paths.Output(apk + "/assets/game.droid"), "new");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using var built = ZipFile.OpenRead(apk);
@@ -54,7 +54,7 @@ public sealed partial class ArchivePathsTests
             Assert.Throws<InvalidDataException>(() => paths.Input(file + "/other/link"));
             Assert.Throws<InvalidDataException>(() => paths.Input(file + "/other/twice"));
             File.WriteAllText(paths.Output(file + "/game/data.win"), "new");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         foreach (var name in new[] { "other/link", "other/twice" })
@@ -152,7 +152,7 @@ public sealed partial class ArchivePathsTests
         using (var paths = Open())
         {
             File.WriteAllText(paths.Output(file + "/data.win"), "new");
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         Assert.Equal(mode, File.GetUnixFileMode(file));
@@ -178,7 +178,7 @@ public sealed partial class ArchivePathsTests
         {
             File.WriteAllText(paths.Output(link + "/assets/game.droid"), "new");
             Assert.True(paths.HasApkOutput);
-            await paths.CommitAsync();
+            await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using var built = ZipFile.OpenRead(target);
