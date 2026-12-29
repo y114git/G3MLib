@@ -13,13 +13,28 @@ namespace G3MLib.Packages;
 public sealed partial class ArchivePaths
 {
     // An archive with changes waiting in Root, and what the file was when they began.
-    private sealed record Staged(string Archive, string Root, (long Length, DateTime Written)? Stamp, bool Apk);
+    private sealed record Staged(string Archive, string Root, (long Length, DateTime Written, string Hash)? Stamp, bool Apk)
+    {
+        public HashSet<string> Targets { get; } = new(StringComparer.FromComparison(PathComparison));
+
+        public HashSet<string>? Names { get; set; }
+
+        public void CheckUnchanged()
+        {
+            if (ArchivePaths.Stamp(Archive) != Stamp)
+                throw new IOException($"{Path.GetFileName(Archive)} changed while the operation ran, so nothing was written into it. Run the operation again.");
+        }
+    }
 
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private static (long, DateTime)? Stamp(string file) =>
-        new FileInfo(file) is { Exists: true } info ? (info.Length, info.LastWriteTimeUtc) : null;
+    private static (long, DateTime, string)? Stamp(string file)
+    {
+        if (new FileInfo(file) is not { Exists: true } info) return null;
+        using var stream = File.OpenRead(file);
+        return (info.Length, info.LastWriteTimeUtc, ZipRewrite.DirectoryHash(stream));
+    }
 
     // The path as the disk spells it, so two spellings of one file count as one.
     private static string ActualPath(string path)
@@ -53,6 +68,7 @@ public sealed partial class ArchivePaths
     private static string Spelled(IReadOnlyCollection<string> names, string wanted)
     {
         if (names.Contains(wanted)) return wanted;
+        if (Match(names, wanted) is { } match) return match;
         var spelled = new List<string>();
         foreach (var part in wanted.Split('/'))
         {
@@ -72,17 +88,11 @@ public sealed partial class ArchivePaths
     {
         if (Split(path, true) is not { } part || asFile && part.File == path) return path;
         var (file, password, entry) = part;
-        for (var check = (file, password, entry); ;)
-        {
-            if (check.password != null || !IsWritableArchive(check.file))
-                throw new InvalidDataException("Only unencrypted ZIP and APK outputs are supported.");
-            if (Split(check.entry, true, nested: true) is not { } nextCheck || asFile && nextCheck.File == check.entry) break;
-            check = nextCheck;
-        }
-
         while (true)
         {
             _cancellationToken.ThrowIfCancellationRequested();
+            if (password != null || !IsWritableArchive(file))
+                throw new InvalidDataException("Only unencrypted ZIP and APK outputs are supported.");
             var apk = IsApkFile(file);
             file = ActualPath(file);
             var at = _outputs.FindIndex(o => o.Archive.Equals(file, PathComparison));
@@ -93,22 +103,27 @@ public sealed partial class ArchivePaths
             }
             else if (apk) _outputs[at] = _outputs[at] with { Apk = true };
             var root = _outputs[at].Root;
-            var next = Split(entry, true, nested: true);
+            var existingNames = _outputs[at].Names;
+            if (existingNames is null && File.Exists(file))
+            {
+                using var stream = File.OpenRead(file);
+                existingNames = _outputs[at].Names = ZipRewrite.Read(stream).Select(e => Normal(e.Name) + (e.Name.EndsWith('/') ? "/" : "")).ToHashSet(StringComparer.Ordinal);
+            }
+            var next = Split(entry, true, nested: true, existingNames);
             if (asFile && next?.File == entry) next = null;
             var name = next?.File ?? entry;
             if (name.Length > 0) name = Safe(name);
-            HashSet<string>? existingNames = null;
-            if (File.Exists(file))
+            if (existingNames is not null)
             {
-                using var stream = File.OpenRead(file);
-                var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Normal(e.Name)).Distinct().ToList();
-                existingNames = new HashSet<string>(names, StringComparer.Ordinal);
-                if (name.Length == 0 && !directory) name = Safe(SelectFile(names, file, null));
+                if (name.Length == 0 && !directory) name = Safe(SelectFile(existingNames.Where(n => !n.EndsWith('/')), file, null));
                 else if (name.Length > 0) name = Spelled(existingNames, name);
             }
             else if (apk) throw new FileNotFoundException("An APK output needs an existing APK.");
             else if (name.Length == 0 && !directory) throw new InvalidDataException("Specify a file inside the new ZIP.");
             var target = Path.Join(root, name);
+            var targets = _outputs[at].Targets;
+            if (!targets.Add(name) && targets.TryGetValue(name, out var previous) && previous != name)
+                throw new InvalidDataException($"The archive holds names that differ only by case, which this folder cannot keep: {name}");
             var createDir = directory && next is null ? target : Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(createDir)) Directory.CreateDirectory(createDir);
             if (next is null) return target;
@@ -133,8 +148,7 @@ public sealed partial class ArchivePaths
             foreach (var staged in _outputs.OrderBy(o => o.Archive, StringComparer.OrdinalIgnoreCase))
             {
                 locks.Add(await LockAsync(staged.Archive, cancellationToken).ConfigureAwait(false));
-                if (Stamp(staged.Archive) != staged.Stamp)
-                    throw new IOException($"{Path.GetFileName(staged.Archive)} changed while the operation ran, so nothing was written into it. Run the operation again.");
+                staged.CheckUnchanged();
             }
 
             foreach (var staged in _outputs.AsEnumerable().Reverse()) await WriteAsync(staged, SigningKey, cancellationToken).ConfigureAwait(false);
@@ -143,6 +157,17 @@ public sealed partial class ArchivePaths
         finally
         {
             foreach (var held in locks) await held.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Existing archive entries at their staging paths, for choosing unused output names.</summary>
+    public IEnumerable<string> ExistingOutputs()
+    {
+        foreach (var staged in _outputs)
+        {
+            if (staged.Names is null) continue;
+            foreach (var name in staged.Names)
+                yield return Path.Join(staged.Root, name.Replace('/', Path.DirectorySeparatorChar));
         }
     }
 
@@ -173,7 +198,11 @@ public sealed partial class ArchivePaths
         var (file, root, _, apk) = staged;
         cancellationToken.ThrowIfCancellationRequested();
         var changes = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .ToDictionary(p => Safe(Path.GetRelativePath(root, p)), StringComparer.Ordinal);
+            .ToDictionary(p =>
+            {
+                var name = Safe(Path.GetRelativePath(root, p));
+                return staged.Targets.TryGetValue(name, out var requested) ? requested : name;
+            }, StringComparer.Ordinal);
         if (changes.Count == 0) return;
         if (Path.GetDirectoryName(Path.GetFullPath(file)) is { } outDir) Directory.CreateDirectory(outDir);
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -220,6 +249,8 @@ public sealed partial class ArchivePaths
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsWindows() && File.Exists(file)) File.SetUnixFileMode(temp, File.GetUnixFileMode(file));
+            staged.CheckUnchanged();
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, file, overwrite: true);
         }
         finally { File.Delete(temp); }

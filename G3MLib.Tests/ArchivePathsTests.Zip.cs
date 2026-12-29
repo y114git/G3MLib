@@ -10,7 +10,11 @@ public sealed partial class ArchivePathsTests
     [Theory]
     [InlineData(0)]
     [InlineData(8)]
+    [InlineData(14)]
+    [InlineData(18)]
+    [InlineData(22)]
     [InlineData(26)]
+    [InlineData(28)]
     [InlineData(30)]
     public async Task AContradictoryLocalHeaderCannotDamageAnotherEntry(int field)
     {

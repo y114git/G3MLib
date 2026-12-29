@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using ICSharpCode.SharpZipLib.Checksum;
@@ -36,7 +37,7 @@ public sealed class ZipRewrite
         public long CompressedSize { get; init; }
         public required long Size { get; init; }
         public long HeaderOffset { get; init; }
-        internal long DirectoryOffset { get; init; } = long.MaxValue;
+        internal long DataLimit { get; set; } = long.MaxValue;
 
         // What the central directory says besides, kept for a copied or replaced file: the system it came from, its mode and its comment.
         internal ushort VersionMadeBy { get; init; } = 20;
@@ -52,7 +53,10 @@ public sealed class ZipRewrite
 
     public static List<Entry> Read(Stream zip) => Read(zip, out _);
 
-    internal static List<Entry> Read(Stream zip, out byte[] comment)
+    internal static string DirectoryHash(Stream zip) =>
+        Convert.ToHexString(SHA256.HashData(ReadDirectory(zip, out _, out _, out _)));
+
+    private static byte[] ReadDirectory(Stream zip, out ushort count, out uint offset, out byte[] comment)
     {
         var tail = new byte[(int)Math.Min(zip.Length, 22 + ushort.MaxValue)];
         zip.Seek(-tail.Length, SeekOrigin.End);
@@ -60,15 +64,21 @@ public sealed class ZipRewrite
         var end = tail.Length - 22;
         while (end >= 0 && BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end)) != 0x06054b50) end--;
         if (end < 0) throw new InvalidDataException("Not a ZIP file.");
-        var count = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(end + 10));
+        count = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(end + 10));
         var size = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 12));
-        var offset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 16));
+        offset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 16));
         if (count == ushort.MaxValue || offset == uint.MaxValue) throw new InvalidDataException("Cannot rewrite ZIP64 archives.");
         if ((long)offset + size != zip.Length - tail.Length + end || end + 22 + BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(end + 20)) != tail.Length) throw new InvalidDataException("Damaged ZIP directory.");
         comment = tail[(end + 22)..];
         var directory = new byte[size];
         zip.Seek(offset, SeekOrigin.Begin);
         zip.ReadExactly(directory);
+        return directory;
+    }
+
+    internal static List<Entry> Read(Stream zip, out byte[] comment)
+    {
+        var directory = ReadDirectory(zip, out var count, out var offset, out comment);
         var entries = new List<Entry>(count);
         var at = 0;
         while (entries.Count < count)
@@ -87,7 +97,7 @@ public sealed class ZipRewrite
             // These stand for a number kept in the ZIP64 field, which a copy would drop.
             if (compressedSize == uint.MaxValue || fileSize == uint.MaxValue || headerOffset == uint.MaxValue)
                 throw new InvalidDataException("Cannot rewrite ZIP64 archives.");
-            if (headerOffset + 30L > zip.Length) throw new InvalidDataException("Damaged ZIP directory.");
+            if (headerOffset + 30L > offset) throw new InvalidDataException("Damaged ZIP directory.");
             var extraLength = BinaryPrimitives.ReadUInt16LittleEndian(d[30..]);
             var commentLength = BinaryPrimitives.ReadUInt16LittleEndian(d[32..]);
             if (d.Length < 46 + nameLength + extraLength + commentLength) throw new InvalidDataException("Damaged ZIP directory.");
@@ -105,7 +115,6 @@ public sealed class ZipRewrite
                 CompressedSize = compressedSize,
                 Size = fileSize,
                 HeaderOffset = headerOffset,
-                DirectoryOffset = offset,
                 VersionMadeBy = BinaryPrimitives.ReadUInt16LittleEndian(d[4..]),
                 InternalAttributes = BinaryPrimitives.ReadUInt16LittleEndian(d[36..]),
                 ExternalAttributes = BinaryPrimitives.ReadUInt32LittleEndian(d[38..]),
@@ -116,6 +125,12 @@ public sealed class ZipRewrite
         }
 
         if (at != directory.Length) throw new InvalidDataException("Damaged ZIP entry count.");
+        long limit = offset;
+        foreach (var entry in entries.OrderByDescending(e => e.HeaderOffset))
+        {
+            entry.DataLimit = limit;
+            limit = entry.HeaderOffset;
+        }
         return entries;
     }
 
@@ -123,6 +138,8 @@ public sealed class ZipRewrite
     public void Copy(Stream source, Entry entry, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Checked(entry.Size);
+        Checked(entry.CompressedSize);
         var header = new byte[30];
         source.Seek(entry.HeaderOffset, SeekOrigin.Begin);
         source.ReadExactly(header);
@@ -132,7 +149,10 @@ public sealed class ZipRewrite
         if (BinaryPrimitives.ReadUInt32LittleEndian(header) != 0x04034b50
             || (flags & 1) != 0 || BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(8)) != entry.Method
             || BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(26)) != name.Length
-            || source.Position + name.Length + extraLength + entry.CompressedSize > entry.DirectoryOffset)
+            || source.Position + name.Length + extraLength + entry.CompressedSize > entry.DataLimit
+            || (flags & 8) == 0 && (BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(14)) != entry.Crc
+                || BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(18)) != entry.CompressedSize
+                || BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(22)) != entry.Size))
             throw new InvalidDataException("Damaged ZIP local header.");
         var localName = new byte[name.Length];
         source.ReadExactly(localName);
