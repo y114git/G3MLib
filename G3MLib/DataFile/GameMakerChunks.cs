@@ -2003,6 +2003,7 @@ public class GameMakerChunkCODE : GameMakerListChunk<GameMakerCode>
             return;
         }
 
+        reader.BytecodeAddresses ??= []; // the counting pass fills it, unless it failed on a damaged file before reaching this chunk
         base.UnserializeChunk(reader);
         reader.BytecodeAddresses = null;
     }

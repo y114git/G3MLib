@@ -1,4 +1,5 @@
 using G3MLib.DataFile;
+using G3MLib.DataFile.Models;
 using G3MLib.Modding.Patching;
 
 namespace G3MLib.Tests;
@@ -54,6 +55,27 @@ public class BufferedWriteTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void ACodeEntryIsReadWhenObjectCountingFailedBeforeIt()
+    {
+        using var memory = new MemoryStream();
+        using (var data = GameMakerData.CreateNew2026LTS())
+        {
+            data.Code.Add(new GameMakerCode { Name = data.Strings.MakeString("gml_Script_one") });
+            GameMakerIO.Write(memory, data);
+        }
+
+        memory.Position = 0;
+        var warnings = new List<string>();
+        using var read = GameMakerIO.Read(memory, (warning, _) => warnings.Add(warning), message =>
+        {
+            if (message == "Counting objects of chunk GEN8") throw new InvalidOperationException("damaged");
+        });
+
+        Assert.Single(read.Code);
+        Assert.NotEmpty(warnings);
     }
 
     [Fact]

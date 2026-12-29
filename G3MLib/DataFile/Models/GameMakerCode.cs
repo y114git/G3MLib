@@ -1712,7 +1712,7 @@ public class GameMakerCode : GameMakerNamedResource, GameMakerObjectWithBlobs, I
             var instructionStartPos = reader.AbsPosition;
             var instructionEndPos = instructionStartPos + Length;
             Instructions.Clear();
-            Instructions.Capacity = checked((int)reader.BytecodeAddresses[(uint)instructionStartPos].InstructionCount);
+            Instructions.Capacity = checked((int)reader.BytecodeAddresses.GetValueOrDefault((uint)instructionStartPos).InstructionCount);
             while (reader.AbsPosition < instructionEndPos)
             {
                 Instructions.Add(reader.ReadGameMakerInstruction());
