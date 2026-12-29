@@ -272,10 +272,8 @@ public sealed partial class ArchivePaths
     private static long? Checksum(string file, IEntry entry)
     {
         if (IsZipFamily(file)) return entry.Crc;
-        // A 7z or RAR entry can omit the checksum. Tar has only a header checksum.
-        if (file.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".rar", StringComparison.OrdinalIgnoreCase))
-            return entry.Crc is > 0 and var crc ? crc : null;
-        return null;
+        // A 7z entry can omit the checksum, tar has none for the data, and the number of a RAR entry can be a keyed or another kind of hash.
+        return file.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) && entry.Crc is > 0 and var crc ? crc : null;
     }
 
     private void CopyBounded(Stream input, string target, long available, long expectedSize, long? expectedCrc)
