@@ -682,7 +682,7 @@ public static partial class ResourceHashService
 				ok = !page.TextureExternal || page.TextureLoaded;
 			}
 		}
-		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex))
+		catch (Exception ex) when (!ModdingCancellation.IsCancellation(ex) && !GameMakerIO.IsOutOfMemory(ex))
 		{
 			LogService.Log($"Texture page {page.Name?.Content} could not be read: {ex.Message}");
 		}
@@ -1332,7 +1332,7 @@ public static partial class ResourceHashService
 					sink.Files[stamp.Path] = stamp;
 				}
 			}
-			catch (Exception ex)
+			catch (Exception ex) when (!GameMakerIO.IsOutOfMemory(ex)) // a missing hash would pass for a changed sound
 			{
 				LogService.Log($"Audio group {groupId} hashing skipped: {ex.Message}");
 			}
