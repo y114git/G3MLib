@@ -83,6 +83,11 @@ public sealed class ZipRewrite
                 throw new InvalidDataException("Cannot update encrypted ZIP files.");
             var nameLength = BinaryPrimitives.ReadUInt16LittleEndian(d[28..]);
             var headerOffset = BinaryPrimitives.ReadUInt32LittleEndian(d[42..]);
+            var compressedSize = BinaryPrimitives.ReadUInt32LittleEndian(d[20..]);
+            var fileSize = BinaryPrimitives.ReadUInt32LittleEndian(d[24..]);
+            // These stand for a number kept in the ZIP64 field, which a copy would drop.
+            if (compressedSize == uint.MaxValue || fileSize == uint.MaxValue || headerOffset == uint.MaxValue)
+                throw new InvalidDataException("Cannot rewrite ZIP64 archives.");
             if (headerOffset + 30L > zip.Length) throw new InvalidDataException("Damaged ZIP directory.");
             var extraLength = BinaryPrimitives.ReadUInt16LittleEndian(d[30..]);
             var commentLength = BinaryPrimitives.ReadUInt16LittleEndian(d[32..]);
@@ -97,8 +102,8 @@ public sealed class ZipRewrite
                 Time = BinaryPrimitives.ReadUInt16LittleEndian(d[12..]),
                 Date = BinaryPrimitives.ReadUInt16LittleEndian(d[14..]),
                 Crc = BinaryPrimitives.ReadUInt32LittleEndian(d[16..]),
-                CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(d[20..]),
-                Size = BinaryPrimitives.ReadUInt32LittleEndian(d[24..]),
+                CompressedSize = compressedSize,
+                Size = fileSize,
                 HeaderOffset = headerOffset,
                 VersionMadeBy = BinaryPrimitives.ReadUInt16LittleEndian(d[4..]),
                 InternalAttributes = BinaryPrimitives.ReadUInt16LittleEndian(d[36..]),

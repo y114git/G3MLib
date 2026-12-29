@@ -22,9 +22,10 @@ public static class ApkPackage
 
     /// <summary>True for APK v1 signature files under META-INF that must be stripped before re-signing.</summary>
     public static bool IsSignature(string name) =>
-        name.StartsWith("META-INF/", StringComparison.Ordinal) && name.IndexOf('/', 9) < 0
-        && (name.EndsWith(".SF", StringComparison.Ordinal) || name.EndsWith(".RSA", StringComparison.Ordinal) || name.EndsWith(".DSA", StringComparison.Ordinal)
-            || name.EndsWith(".EC", StringComparison.Ordinal) || name == "META-INF/MANIFEST.MF");
+        name.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase) && name.IndexOf('/', 9) < 0
+        && (name.EndsWith(".SF", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".RSA", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".DSA", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".EC", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("META-INF/MANIFEST.MF", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Signs an APK file in place using <paramref name="certificatePem"/> (certificate and RSA private key): the JAR signature and
