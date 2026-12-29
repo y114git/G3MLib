@@ -47,7 +47,7 @@ public sealed partial class ArchivePaths : IDisposable
     public Func<string>? SigningKey { get; init; }
     internal Func<string, long>? FreeSpaceProvider { get; init; }
 
-    public bool HasApkOutput => _outputs.Any(o => IsApkFile(o.Archive));
+    public bool HasApkOutput => _outputs.Any(o => o.Apk);
 
     private string Folder()
     {

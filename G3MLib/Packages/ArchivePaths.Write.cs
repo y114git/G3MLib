@@ -13,7 +13,7 @@ namespace G3MLib.Packages;
 public sealed partial class ArchivePaths
 {
     // An archive with changes waiting in Root, and what the file was when they began.
-    private sealed record Staged(string Archive, string Root, (long Length, DateTime Written)? Stamp);
+    private sealed record Staged(string Archive, string Root, (long Length, DateTime Written)? Stamp, bool Apk);
 
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -85,12 +85,14 @@ public sealed partial class ArchivePaths
             _cancellationToken.ThrowIfCancellationRequested();
             var apk = IsApkFile(file);
             file = ActualPath(file);
-            var root = _outputs.Find(o => o.Archive.Equals(file, PathComparison))?.Root;
-            if (root is null)
+            var at = _outputs.FindIndex(o => o.Archive.Equals(file, PathComparison));
+            if (at < 0)
             {
-                root = Folder();
-                _outputs.Add(new(file, root, Stamp(file)));
+                at = _outputs.Count;
+                _outputs.Add(new(file, Folder(), Stamp(file), apk));
             }
+            else if (apk) _outputs[at] = _outputs[at] with { Apk = true };
+            var root = _outputs[at].Root;
             var next = Split(entry, true, nested: true);
             if (asFile && next?.File == entry) next = null;
             var name = next?.File ?? entry;
@@ -164,14 +166,13 @@ public sealed partial class ArchivePaths
 
     private async Task WriteAsync(Staged staged)
     {
-        var (file, root, _) = staged;
+        var (file, root, _, apk) = staged;
         _cancellationToken.ThrowIfCancellationRequested();
         var changes = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .ToDictionary(p => Safe(Path.GetRelativePath(root, p)), StringComparer.Ordinal);
         if (changes.Count == 0) return;
         if (Path.GetDirectoryName(Path.GetFullPath(file)) is { } outDir) Directory.CreateDirectory(outDir);
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        var apk = IsApkFile(file);
         try
         {
             using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.ReadWrite))
@@ -209,6 +210,7 @@ public sealed partial class ArchivePaths
                 await ApkPackage.SignAsync(temp, pem, _cancellationToken).ConfigureAwait(false);
             }
             _cancellationToken.ThrowIfCancellationRequested();
+            if (!OperatingSystem.IsWindows() && File.Exists(file)) File.SetUnixFileMode(temp, File.GetUnixFileMode(file));
             File.Move(temp, file, overwrite: true);
         }
         finally { File.Delete(temp); }
