@@ -9,7 +9,7 @@
 - `PatchCreateResult.Warnings` lists what a new patch could not carry or check, with what to do about it.
 - `XDeltaService` takes a cancellation token when it creates, applies or runs xdelta.
 - `CodeImportGroup.RelinkScriptCalls` and `CompileGroup.RelinkScriptCalls` turn off the linking of earlier calls to a new global function, for a tool that undoes an import by itself.
-- `G3MLib.Packages` adds `ArchivePaths`, `ZipRewrite`, `ApkPackage`, and `KeyPasswordException` for reading paths inside archives (`.zip`, `.apk`, `.apkm`, `.apks`, `.xapk`, `.jar`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.gz`, encrypted archives, and nested archives) with side-file extraction and path/link/free-space safety, atomic write-back into `.zip` and aligned, signed `.apk` files, and APK signing key management (PKCS#12, JKS, PEM, and generated local keys).
+- `G3MLib.Packages` adds `ArchivePaths`, `ZipRewrite`, `ApkPackage`, and `KeyPasswordException` for reading paths inside archives (`.zip`, `.apk`, `.apkm`, `.apks`, `.xapk`, `.jar`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.gz`, encrypted archives, and nested archives) with side-file extraction and path/link/free-space safety, atomic write-back into `.zip` and aligned, signed `.apk` files, and RSA and EC signing key management (PKCS#12, JKS, PEM, and generated local keys).
 
 ### Changed
 

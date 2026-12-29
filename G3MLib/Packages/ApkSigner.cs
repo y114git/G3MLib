@@ -9,6 +9,10 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using Org.BouncyCastle.Asn1;
+using Org.BouncyCastle.Asn1.Cms;
+using Org.BouncyCastle.Asn1.Nist;
+using Org.BouncyCastle.Asn1.X509;
+using Org.BouncyCastle.Asn1.X9;
 using Org.BouncyCastle.Cms;
 using Org.BouncyCastle.Crypto.Operators;
 using Org.BouncyCastle.Security;
@@ -22,19 +26,21 @@ internal static class ApkSigner
 {
     private const int Chunk = 1024 * 1024;
     private const uint RsaPkcs1Sha256 = 0x0103;
+    private const uint EcdsaSha256 = 0x0201;
+    private const uint EcdsaSha512 = 0x0202;
     private const uint SchemeV2 = 0x7109871a;
 
     public static void Sign(string file, string certificatePem, CancellationToken cancellationToken)
     {
-        using var certificate = X509Certificate2.CreateFromPem(certificatePem, certificatePem);
-        using var rsa = certificate.GetRSAPrivateKey() ?? throw new CryptographicException("APK signing requires an RSA key.");
+        using var certificate = ApkPackage.ReadPem(certificatePem);
+        using var key = ApkPackage.SigningKey(certificate);
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".sign";
         try
         {
             using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.ReadWrite))
             {
-                SignJar(file, output, certificate, rsa, cancellationToken);
-                SignWholeFile(output, certificate, rsa, cancellationToken);
+                SignJar(file, output, certificate, key, cancellationToken);
+                SignWholeFile(output, certificate, key, cancellationToken);
             }
 
             File.Move(temp, file, overwrite: true);
@@ -45,7 +51,7 @@ internal static class ApkSigner
         }
     }
 
-    private static void SignJar(string file, Stream output, X509Certificate2 certificate, RSA rsa, CancellationToken cancellationToken)
+    private static void SignJar(string file, Stream output, X509Certificate2 certificate, AsymmetricAlgorithm key, CancellationToken cancellationToken)
     {
         using var source = File.OpenRead(file);
         var entries = ZipRewrite.Read(source, out var comment);
@@ -95,7 +101,8 @@ internal static class ApkSigner
         }
 
         var sf = signature.ToArray();
-        foreach (var (name, bytes) in new[] { ("META-INF/MANIFEST.MF", manifest.ToArray()), ("META-INF/CERT.SF", sf), ("META-INF/CERT.RSA", Pkcs7(sf, certificate, rsa)) })
+        var block = key is RSA ? "META-INF/CERT.RSA" : "META-INF/CERT.EC";
+        foreach (var (name, bytes) in new[] { ("META-INF/MANIFEST.MF", manifest.ToArray()), ("META-INF/CERT.SF", sf), (block, Pkcs7(sf, certificate, key)) })
         {
             using var stream = new MemoryStream(bytes);
             writer.Add(name, stream, stored: false, cancellationToken);
@@ -119,10 +126,21 @@ internal static class ApkSigner
         }
     }
 
-    private static byte[] Pkcs7(byte[] content, X509Certificate2 certificate, RSA rsa)
+    private static byte[] Pkcs7(byte[] content, X509Certificate2 certificate, AsymmetricAlgorithm privateKey)
     {
-        var key = PrivateKeyFactory.CreateKey(rsa.ExportPkcs8PrivateKey());
         var signer = new Org.BouncyCastle.X509.X509CertificateParser().ReadCertificate(certificate.RawData);
+        if (privateKey is ECDsa ec)
+        {
+            // Android's JAR signer writes id-ecPublicKey here and names SHA-256 separately.
+            var digest = new AlgorithmIdentifier(NistObjectIdentifiers.IdSha256, DerNull.Instance);
+            var id = new SignerIdentifier(new IssuerAndSerialNumber(signer.IssuerDN, signer.SerialNumber));
+            var signature = ec.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            var info = new SignerInfo(id, digest, (Asn1Set)null, new AlgorithmIdentifier(X9ObjectIdentifiers.IdECPublicKey, DerNull.Instance), new DerOctetString(signature), null);
+            var data = new SignedData(new DerSet(digest), new ContentInfo(CmsObjectIdentifiers.Data, null), new DerSet(signer.CertificateStructure), null, new DerSet(info));
+            return new ContentInfo(CmsObjectIdentifiers.SignedData, data).GetDerEncoded();
+        }
+
+        var key = PrivateKeyFactory.CreateKey(privateKey.ExportPkcs8PrivateKey());
         var generator = new CmsSignedDataGenerator();
         generator.AddSignerInfoGenerator(new SignerInfoGeneratorBuilder().SetDirectSignature(true).Build(new Asn1SignatureFactory("SHA256WITHRSA", key), signer));
         generator.AddCertificates(CollectionUtilities.CreateStore(new[] { signer }));
@@ -130,7 +148,7 @@ internal static class ApkSigner
     }
 
     // https://source.android.com/docs/security/features/apksigning/v2: the block goes between the entries and the central directory.
-    private static void SignWholeFile(Stream apk, X509Certificate2 certificate, RSA rsa, CancellationToken cancellationToken)
+    private static void SignWholeFile(Stream apk, X509Certificate2 certificate, AsymmetricAlgorithm key, CancellationToken cancellationToken)
     {
         var tail = new byte[(int)Math.Min(apk.Length, 22 + ushort.MaxValue)];
         apk.Seek(-tail.Length, SeekOrigin.End);
@@ -143,6 +161,8 @@ internal static class ApkSigner
         apk.Position = directoryOffset;
         apk.ReadExactly(directory);
 
+        var algorithm = key is RSA ? RsaPkcs1Sha256 : key.KeySize > 256 ? EcdsaSha512 : EcdsaSha256;
+        var hash = algorithm == EcdsaSha512 ? HashAlgorithmName.SHA512 : HashAlgorithmName.SHA256;
         var digests = new List<byte[]>();
         var buffer = new byte[5 + Chunk];
         void Digest(Stream from, long length)
@@ -154,7 +174,7 @@ internal static class ApkSigner
                 buffer[0] = 0xa5;
                 BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(1), size);
                 from.ReadExactly(buffer, 5, size);
-                digests.Add(SHA256.HashData(buffer.AsSpan(0, 5 + size)));
+                digests.Add(CryptographicOperations.HashData(hash, buffer.AsSpan(0, 5 + size)));
             }
         }
 
@@ -162,18 +182,21 @@ internal static class ApkSigner
         Digest(apk, directoryOffset);
         using (var stream = new MemoryStream(directory)) Digest(stream, directory.Length);
         using (var stream = new MemoryStream(record)) Digest(stream, record.Length);
-        var top = new byte[5 + 32 * digests.Count];
+        var digestSize = digests[0].Length;
+        var top = new byte[5 + digestSize * digests.Count];
         top[0] = 0x5a;
         BinaryPrimitives.WriteInt32LittleEndian(top.AsSpan(1), digests.Count);
-        for (var i = 0; i < digests.Count; i++) digests[i].CopyTo(top, 5 + 32 * i);
+        for (var i = 0; i < digests.Count; i++) digests[i].CopyTo(top, 5 + digestSize * i);
 
         var signedData = Join(
-            Prefixed(Prefixed(Join(UInt32(RsaPkcs1Sha256), Prefixed(SHA256.HashData(top))))),
+            Prefixed(Prefixed(Join(UInt32(algorithm), Prefixed(CryptographicOperations.HashData(hash, top))))),
             Prefixed(Prefixed(certificate.RawData)),
             Prefixed([]));
+        var signature = key is RSA rsa ? rsa.SignData(signedData, hash, RSASignaturePadding.Pkcs1)
+            : ((ECDsa)key).SignData(signedData, hash, DSASignatureFormat.Rfc3279DerSequence);
         var signer = Join(
             Prefixed(signedData),
-            Prefixed(Prefixed(Join(UInt32(RsaPkcs1Sha256), Prefixed(rsa.SignData(signedData, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))))),
+            Prefixed(Prefixed(Join(UInt32(algorithm), Prefixed(signature)))),
             Prefixed(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
         var value = Prefixed(Prefixed(signer));
         var pair = Join(UInt64(4 + value.Length), UInt32(SchemeV2), value);

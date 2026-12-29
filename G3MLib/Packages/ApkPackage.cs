@@ -32,7 +32,7 @@ public static class ApkPackage
             || name.Equals("META-INF/MANIFEST.MF", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Signs an APK file in place using <paramref name="certificatePem"/> (certificate and RSA private key): the JAR signature and
+    /// Signs an APK file in place using <paramref name="certificatePem"/> (certificate and RSA or EC private key): the JAR signature and
     /// APK Signature Scheme v2. Only old signature files are replaced, and uncompressed files are aligned.
     /// </summary>
     public static Task SignAsync(string file, string certificatePem, CancellationToken cancellationToken = default) =>
@@ -80,7 +80,7 @@ public static class ApkPackage
     }
 
     /// <summary>
-    /// The user's own signing key, so a build can update an app signed with it: a PKCS#12 keystore (.p12, .pfx, or keytool's default .jks/.keystore since Java 9),
+    /// The user's own RSA or EC signing key, so a build can update an app signed with it: a PKCS#12 keystore (.p12, .pfx, or keytool's default .jks/.keystore since Java 9),
     /// an older JKS keystore, or a PEM file with the certificate and the private key (encrypted when a password is given).
     /// The key named <paramref name="alias"/> is used, or the first one when it is empty. <paramref name="keyPassword"/> is for a JKS key with a password of its own.
     /// </summary>
@@ -89,7 +89,7 @@ public static class ApkPackage
     {
         if (Path.GetExtension(file).Equals(".pem", StringComparison.OrdinalIgnoreCase))
         {
-            using var fromPem = string.IsNullOrEmpty(password) ? X509Certificate2.CreateFromPemFile(file) : X509Certificate2.CreateFromEncryptedPemFile(file, password);
+            using var fromPem = ReadPem(File.ReadAllText(file), password);
             return Pem(fromPem);
         }
 
@@ -159,18 +159,37 @@ public static class ApkPackage
 
     private static string Pem(Org.BouncyCastle.Crypto.AsymmetricKeyParameter key, Org.BouncyCastle.X509.X509Certificate certificate)
     {
-        if (key is not Org.BouncyCastle.Crypto.Parameters.RsaKeyParameters) throw new CryptographicException("APK signing requires an RSA key.");
         using var loaded = X509CertificateLoader.LoadCertificate(certificate.GetEncoded());
-        using var rsa = RSA.Create();
-        rsa.ImportPkcs8PrivateKey(Org.BouncyCastle.Pkcs.PrivateKeyInfoFactory.CreatePrivateKeyInfo(key).GetEncoded(), out _);
-        return Pem(loaded, rsa);
+        using AsymmetricAlgorithm privateKey = key switch
+        {
+            Org.BouncyCastle.Crypto.Parameters.RsaKeyParameters => RSA.Create(),
+            Org.BouncyCastle.Crypto.Parameters.ECPrivateKeyParameters => ECDsa.Create(),
+            _ => throw new CryptographicException(UnsupportedKey)
+        };
+        privateKey.ImportPkcs8PrivateKey(Org.BouncyCastle.Pkcs.PrivateKeyInfoFactory.CreatePrivateKeyInfo(key).GetEncoded(), out _);
+        return Pem(loaded, privateKey);
     }
+
+    private const string UnsupportedKey = "APK signing requires an RSA or EC private key.";
+
+    internal static X509Certificate2 ReadPem(string pem, string? password = null)
+    {
+        using var certificate = X509Certificate2.CreateFromPem(pem);
+        if (certificate.GetKeyAlgorithm() is not ("1.2.840.113549.1.1.1" or "1.2.840.10045.2.1"))
+            throw new CryptographicException(UnsupportedKey);
+        return string.IsNullOrEmpty(password) ? X509Certificate2.CreateFromPem(pem, pem)
+            : X509Certificate2.CreateFromEncryptedPem(pem, pem, password);
+    }
+
+    internal static AsymmetricAlgorithm SigningKey(X509Certificate2 certificate) =>
+        (AsymmetricAlgorithm)certificate.GetRSAPrivateKey() ?? certificate.GetECDsaPrivateKey() ?? throw new CryptographicException(UnsupportedKey);
 
     private static string Pem(X509Certificate2 certificate)
     {
-        using var rsa = certificate.GetRSAPrivateKey() ?? throw new CryptographicException("APK signing requires an RSA key.");
-        return Pem(certificate, rsa);
+        using var key = SigningKey(certificate);
+        return Pem(certificate, key);
     }
 
-    private static string Pem(X509Certificate2 certificate, RSA rsa) => certificate.ExportCertificatePem() + "\n" + rsa.ExportRSAPrivateKeyPem(); // the signer reads PKCS#1 keys only
+    private static string Pem(X509Certificate2 certificate, AsymmetricAlgorithm key) =>
+        certificate.ExportCertificatePem() + "\n" + (key is RSA rsa ? rsa.ExportRSAPrivateKeyPem() : key.ExportPkcs8PrivateKeyPem());
 }
