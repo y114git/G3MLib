@@ -5,6 +5,25 @@ namespace G3MLib.Tests;
 
 public sealed partial class ArchivePathsTests
 {
+    [Fact]
+    public void AnExistingFolderThatLooksLikeAPasswordWins()
+    {
+        using var dir = new TempDir();
+        WriteEntries(dir.File("mod.zip"), ("data.win", "zip"));
+        var folder = dir.File("mod.zip(1)");
+        Directory.CreateDirectory(folder);
+        var inner = Path.Join(folder, "data.win");
+        File.WriteAllText(inner, "folder");
+        using var paths = Open();
+        Assert.Equal(folder, paths.Input(folder, directory: true));
+        Assert.Equal(inner, paths.Input(inner));
+        Assert.Equal(folder + "/new.win", paths.Output(folder + "/new.win"));
+    }
+
+    [Fact]
+    public void ASpaceAfterAPasswordStillEndsItInAList() =>
+        Assert.Equal(["a.zip(p,w)", "b.zip(q)", "c.win"], ArchivePaths.SplitList("a.zip(p,w) , b.zip(q) ,c.win"));
+
     [Theory]
     [InlineData(20)]
     [InlineData(24)]

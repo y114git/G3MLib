@@ -148,12 +148,12 @@ public sealed partial class ArchivePaths : IDisposable
             if (i < path.Length && path[i] is not ('/' or '\\' or '(')) continue;
             var file = path[..i];
             if (!IsArchive(file) || !nested && Directory.Exists(file)) continue;
-            // A whole name such as a.zip(b).zip that exists is a file, not a.zip with a password.
+            // An existing folder such as a.zip(1), or a file such as a.zip(b).zip, is not a.zip with a password.
             if (!nested && i < path.Length && path[i] == '(')
             {
                 var next = path.IndexOfAny(['/', '\\'], i);
                 var whole = next < 0 ? path : path[..next];
-                if (IsArchive(whole) && File.Exists(whole)) continue;
+                if (Directory.Exists(whole) || IsArchive(whole) && File.Exists(whole)) continue;
             }
             if (!nested && !File.Exists(file) && !output)
             {
@@ -183,7 +183,13 @@ public sealed partial class ArchivePaths : IDisposable
     private static int PasswordEnd(string path, int open, bool list)
     {
         for (var i = open + 1; i < path.Length; i++)
-            if (path[i] == ')' && (i + 1 == path.Length || path[i + 1] is '/' or '\\' || list && path[i + 1] == ',')) return i;
+        {
+            if (path[i] != ')') continue;
+            var next = i + 1;
+            if (next < path.Length && path[next] is '/' or '\\') return i;
+            while (list && next < path.Length && char.IsWhiteSpace(path[next])) next++;
+            if (next == path.Length || list && path[next] == ',') return i;
+        }
         return -1;
     }
 
