@@ -16,7 +16,7 @@ namespace G3MLib.Packages;
 
 public sealed partial class ArchivePaths
 {
-    private readonly record struct ExtractPlan(string File, string? Password, string Root, string RootFull, string Wanted, bool Directory, string Prefix, bool IsData);
+    private readonly record struct ExtractPlan(string File, string? Password, string Root, string RootFull, string Wanted, bool Directory, string Prefix, bool IsData, HashSet<string> Duplicates);
 
     private List<string> ListArchiveEntries(string file, string? password) =>
         RunWithPassword(file, password, pw => ReadNames(file, pw));
@@ -79,15 +79,15 @@ public sealed partial class ArchivePaths
         catch (NotImplementedException) { return null; }
     }
 
-    private string? SafeEntryName(string file, IEntry entry)
+    private static bool IsLink(int attributes) => ((uint)attributes & 0xf0000000u) == 0xa0000000u;
+
+    private string? EntryName(string file, IEntry entry)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        if (entry.LinkTarget != null || ((uint)(TryGetAttrib(entry) ?? 0) & 0xf0000000u) == 0xa0000000u)
-            throw new InvalidDataException("Archive links are not supported.");
         if (entry.IsDirectory) return null;
         var key = entry.Key;
         if (string.IsNullOrEmpty(key) && IsSingleGzip(file)) key = Path.GetFileNameWithoutExtension(file);
-        return Safe(key ?? "");
+        return Normal(key ?? "");
     }
 
     private List<string> ReadNames(string file, string? password)
@@ -97,9 +97,7 @@ public sealed partial class ArchivePaths
         var list = new List<string>();
         void Index(IEntry entry)
         {
-            if (SafeEntryName(file, entry) is not { } name) return;
-            if (!seen.Add(name)) throw new InvalidDataException("Duplicate archive entry.");
-            list.Add(name);
+            if (EntryName(file, entry) is { } name && seen.Add(name)) list.Add(name);
         }
 
         if (IsCompressedTar(file))
@@ -142,27 +140,29 @@ public sealed partial class ArchivePaths
         var rootFull = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
         var options = new ReaderOptions { Password = password };
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        void Index(IEntry entry)
+        {
+            if (EntryName(file, entry) is { } name && !names.Add(name)) duplicates.Add(name);
+        }
+
         var compressedTar = IsCompressedTar(file);
         using var source = compressedTar ? null : File.OpenRead(file);
         using var archive = source is null ? null : OpenTypedArchive(file, source, options);
 
         if (archive is not null)
         {
-            foreach (var entry in archive.Entries)
-                if (SafeEntryName(file, entry) is { } name && !names.Add(name))
-                    throw new InvalidDataException("Duplicate archive entry.");
+            foreach (var entry in archive.Entries) Index(entry);
         }
         else
         {
             using var reader = ReaderFactory.OpenReader(file, options);
-            while (reader.MoveToNextEntry())
-                if (SafeEntryName(file, reader.Entry) is { } name && !names.Add(name))
-                    throw new InvalidDataException("Duplicate archive entry.");
+            while (reader.MoveToNextEntry()) Index(reader.Entry);
         }
 
         wanted = ResolveWanted(names, file, wanted, directory, filter);
         var prefix = directory ? (wanted.Length == 0 ? "" : wanted + "/") : wanted[..(wanted.LastIndexOf('/') + 1)];
-        var plan = new ExtractPlan(file, password, root, rootFull, wanted, directory, prefix, IsDataFileName(wanted));
+        var plan = new ExtractPlan(file, password, root, rootFull, wanted, directory, prefix, IsDataFileName(wanted), duplicates);
 
         if (archive is not null)
         {
@@ -183,7 +183,8 @@ public sealed partial class ArchivePaths
 
     private void SaveEntry(ExtractPlan plan, IEntry entry, Func<Stream> open)
     {
-        if (SafeEntryName(plan.File, entry) is not { } name || !ShouldExtract(plan, name)) return;
+        if (EntryName(plan.File, entry) is not { } name || !ShouldExtract(plan, name)) return;
+        CheckEntry(plan, name, entry.LinkTarget != null || IsLink(TryGetAttrib(entry) ?? 0));
         if (entry.IsEncrypted && plan.Password is null) throw new InvalidDataException(PasswordRequired);
         var target = PrepareTarget(plan, name);
         var available = AvailableFreeSpace(plan.Root);
@@ -206,11 +207,10 @@ public sealed partial class ArchivePaths
         foreach (ICSharpCode.SharpZipLib.Zip.ZipEntry entry in zip)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (((uint)entry.ExternalFileAttributes & 0xf0000000u) == 0xa0000000u)
-                throw new InvalidDataException("Archive links are not supported.");
             if (entry.IsDirectory) continue;
-            var name = Safe(entry.Name);
+            var name = Normal(entry.Name);
             if (!ShouldExtract(plan, name)) continue;
+            CheckEntry(plan, name, IsLink(entry.ExternalFileAttributes));
             var target = PrepareTarget(plan, name);
             var available = AvailableFreeSpace(plan.Root);
             if (entry.Size > 0 && entry.Size > available)
@@ -230,6 +230,14 @@ public sealed partial class ArchivePaths
     private static bool ShouldExtract(ExtractPlan plan, string name) =>
         name.StartsWith(plan.Prefix, StringComparison.Ordinal)
         && (plan.Directory || name == plan.Wanted || (plan.IsData && !IsDataFileName(name) && !IsArchive(name)));
+
+    // Only what is about to be written is refused: an archive may hold entries nobody needs that could not be.
+    private static void CheckEntry(ExtractPlan plan, string name, bool link)
+    {
+        if (link) throw new InvalidDataException("Archive links are not supported.");
+        if (plan.Duplicates.Contains(name)) throw new InvalidDataException("Duplicate archive entry.");
+        Safe(name);
+    }
 
     private static string PrepareTarget(ExtractPlan plan, string name)
     {

@@ -6,6 +6,67 @@ namespace G3MLib.Tests;
 
 public sealed partial class ArchivePathsTests
 {
+    [Theory]
+    [InlineData("res/aux.xml")]
+    [InlineData("res/dot.")]
+    [InlineData("res/a:b")]
+    [InlineData("../evil")]
+    public async Task AnUnsafeNameIsRefusedOnlyWhenItWouldBeWritten(string unsafeName)
+    {
+        using var dir = new TempDir();
+        var apk = dir.File("shrunk.apk");
+        WriteEntries(apk, ("assets/game.droid", "old"), (unsafeName, "resource"));
+
+        using (var paths = Signing(dir))
+        {
+            Assert.Contains(unsafeName, paths.ListEntries(apk));
+            Assert.Equal("old", File.ReadAllText(paths.Input(apk)));
+            Assert.Throws<InvalidDataException>(() => paths.Input(apk, directory: true));
+            Assert.Throws<InvalidDataException>(() => paths.Input(apk + "/" + unsafeName));
+            File.WriteAllText(paths.Output(apk + "/assets/game.droid"), "new");
+            await paths.CommitAsync();
+        }
+
+        using var built = ZipFile.OpenRead(apk);
+        Assert.Equal("new", ReadEntry(built, "assets/game.droid"));
+        Assert.Equal("resource", ReadEntry(built, unsafeName));
+    }
+
+    [Fact]
+    public async Task LinksAndDoubledNamesAreRefusedOnlyWhenAskedFor()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("mixed.zip");
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Create))
+        {
+            AddEntry(zip, "game/data.win", "data", CompressionLevel.Optimal);
+            AddEntry(zip, "other/twice", "1", CompressionLevel.Optimal);
+            AddEntry(zip, "other/twice", "2", CompressionLevel.Optimal);
+            var link = zip.CreateEntry("other/link");
+            link.ExternalAttributes = unchecked((int)0xA1FF0000);
+            using var writer = new StreamWriter(link.Open());
+            writer.Write("/etc/passwd");
+        }
+
+        using (var paths = Open())
+        {
+            Assert.Equal("data", File.ReadAllText(paths.Input(file)));
+            Assert.Throws<InvalidDataException>(() => paths.Input(file + "/other/link"));
+            Assert.Throws<InvalidDataException>(() => paths.Input(file + "/other/twice"));
+            File.WriteAllText(paths.Output(file + "/game/data.win"), "new");
+            await paths.CommitAsync();
+        }
+
+        foreach (var name in new[] { "other/link", "other/twice" })
+        {
+            var before = File.ReadAllBytes(file);
+            using var paths = Open();
+            File.WriteAllText(paths.Output(file + "/" + name), "over");
+            await Assert.ThrowsAsync<InvalidDataException>(paths.CommitAsync);
+            Assert.Equal(before, File.ReadAllBytes(file));
+        }
+    }
+
     [Fact]
     public void AnExistingFolderThatLooksLikeAPasswordWins()
     {

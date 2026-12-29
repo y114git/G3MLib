@@ -101,8 +101,7 @@ public sealed partial class ArchivePaths
             if (File.Exists(file))
             {
                 using var stream = File.OpenRead(file);
-                var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Safe(e.Name)).ToList();
-                if (names.Count != names.Distinct().Count()) throw new InvalidDataException("Duplicate archive entry.");
+                var names = ZipRewrite.Read(stream).Where(e => !e.Name.EndsWith('/')).Select(e => Normal(e.Name)).Distinct().ToList();
                 existingNames = new HashSet<string>(names, StringComparer.Ordinal);
                 if (name.Length == 0 && !directory) name = SelectFile(names, file, null);
                 else if (name.Length > 0) name = Spelled(existingNames, name);
@@ -183,21 +182,26 @@ public sealed partial class ArchivePaths
                 {
                     using var original = File.OpenRead(file);
                     var entries = ZipRewrite.Read(original, out comment);
-                    var names = entries.Where(e => !e.Name.EndsWith('/')).Select(e => Safe(e.Name)).ToHashSet(StringComparer.Ordinal);
+                    var names = new HashSet<string>(StringComparer.Ordinal);
+                    var duplicates = entries.Where(e => !e.Name.EndsWith('/') && !names.Add(Normal(e.Name))).Select(e => Normal(e.Name)).ToList();
                     // A file a program or script wrote with another case takes the place of the entry, not a second name beside it.
                     foreach (var written in changes.Keys.ToList())
                     {
                         if (Spelled(names, written) is var spelled && spelled != written && changes.Remove(written, out var source)) changes[spelled] = source;
                     }
 
+                    if (duplicates.Exists(changes.ContainsKey)) throw new InvalidDataException("Duplicate archive entry.");
+
                     foreach (var entry in entries)
                     {
                         _cancellationToken.ThrowIfCancellationRequested();
                         if (apk && ApkPackage.IsSignature(entry.Name)) continue;
-                        if (!entry.Name.EndsWith('/') && changes.Remove(Safe(entry.Name), out var replacement))
-                            writer.Add(entry.Name, replacement, entry.Method == 0, _cancellationToken, entry);
-                        else
+                        if (entry.Name.EndsWith('/') || !changes.Remove(Normal(entry.Name), out var replacement))
                             writer.Copy(original, entry, _cancellationToken);
+                        else if (IsLink((int)entry.ExternalAttributes))
+                            throw new InvalidDataException("Archive links are not supported.");
+                        else
+                            writer.Add(entry.Name, replacement, entry.Method == 0, _cancellationToken, entry);
                     }
                 }
                 foreach (var (name, source) in changes.OrderBy(kv => kv.Key, StringComparer.Ordinal))

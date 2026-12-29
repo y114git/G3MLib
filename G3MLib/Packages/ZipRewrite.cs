@@ -77,8 +77,6 @@ public sealed class ZipRewrite
                 throw new InvalidDataException("Damaged ZIP directory.");
             var flags = BinaryPrimitives.ReadUInt16LittleEndian(d[8..]);
             var method = BinaryPrimitives.ReadUInt16LittleEndian(d[10..]);
-            if ((BinaryPrimitives.ReadUInt32LittleEndian(d[38..]) & 0xf0000000u) == 0xa0000000u)
-                throw new InvalidDataException("Archive links are not supported.");
             if ((flags & 1) != 0 || method == 99)
                 throw new InvalidDataException("Cannot update encrypted ZIP files.");
             var nameLength = BinaryPrimitives.ReadUInt16LittleEndian(d[28..]);

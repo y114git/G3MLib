@@ -242,11 +242,18 @@ public sealed partial class ArchivePaths : IDisposable
         return result.ToString();
     }
 
+    private static string Normal(string name)
+    {
+        name = name.Replace('\\', '/').TrimEnd('/');
+        while (name.StartsWith("./", StringComparison.Ordinal)) name = name[2..];
+        return name;
+    }
+
+    // For a name about to be written or asked for. Other entries of an archive may be called anything.
     private static string Safe(string name)
     {
         if (name.Contains('\0')) throw new InvalidDataException("Unsafe archive path.");
-        name = name.Replace('\\', '/').TrimEnd('/');
-        while (name.StartsWith("./", StringComparison.Ordinal)) name = name[2..];
+        name = Normal(name);
         if (name.Length == 0 || name.Contains(':')) throw new InvalidDataException("Unsafe archive path.");
         foreach (var part in name.Split('/'))
         {
