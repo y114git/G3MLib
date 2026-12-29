@@ -52,6 +52,8 @@ internal static class ApkSigner
         var writer = new ZipRewrite(output);
         var manifest = new MemoryStream();
         var sections = new List<(string Name, byte[] Section)>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var warned = false;
         Header(manifest, "Manifest-Version", "1.0");
         Header(manifest, "Created-By", "G3M");
         manifest.Write("\r\n"u8);
@@ -65,12 +67,18 @@ internal static class ApkSigner
                 if (ApkPackage.IsSignature(entry.Name)) continue;
                 writer.Copy(source, entry, cancellationToken);
                 if (entry.Name.EndsWith('/')) continue;
+                if (!warned && !names.Add(entry.Name))
+                {
+                    ApkPackage.WarnDuplicate(entry.Name);
+                    warned = true;
+                }
                 var section = new MemoryStream();
                 Header(section, "Name", entry.Name);
                 using (var data = packed.Open()) Header(section, "SHA-256-Digest", Convert.ToBase64String(SHA256.HashData(data)));
                 section.Write("\r\n"u8);
-                sections.Add((entry.Name, section.ToArray()));
-                manifest.Write(section.ToArray());
+                var bytes = section.ToArray();
+                sections.Add((entry.Name, bytes));
+                manifest.Write(bytes);
             }
         }
 

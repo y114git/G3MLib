@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using ICSharpCode.SharpZipLib.Checksum;
 using SharpCompress.Archives;
 using SharpCompress.Archives.GZip;
 using SharpCompress.Archives.Rar;
@@ -95,9 +96,16 @@ public sealed partial class ArchivePaths
         var options = new ReaderOptions { Password = password };
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var list = new List<string>();
+        var warned = false;
         void Index(IEntry entry)
         {
-            if (EntryName(file, entry) is { } name && seen.Add(name)) list.Add(name);
+            if (EntryName(file, entry) is not { } name) return;
+            if (seen.Add(name)) list.Add(name);
+            else if (!warned && IsApkFile(file))
+            {
+                ApkPackage.WarnDuplicate(name);
+                warned = true;
+            }
         }
 
         if (IsCompressedTar(file))
@@ -160,6 +168,7 @@ public sealed partial class ArchivePaths
             while (reader.MoveToNextEntry()) Index(reader.Entry);
         }
 
+        if (IsApkFile(file) && duplicates.Count > 0) ApkPackage.WarnDuplicate(duplicates.First());
         wanted = ResolveWanted(names, file, wanted, directory, filter);
         if (wanted.Length > 0) Safe(wanted); // it becomes a path on disk, also when an entry is never written
         var prefix = directory ? (wanted.Length == 0 ? "" : wanted + "/") : wanted[..(wanted.LastIndexOf('/') + 1)];
@@ -203,7 +212,7 @@ public sealed partial class ArchivePaths
         try
         {
             using var input = open();
-            CopyBounded(input, target, available, IsSingleGzip(plan.File) ? -1 : entry.Size);
+            CopyBounded(input, target, available, IsSingleGzip(plan.File) ? -1 : entry.Size, Checksum(plan.File, entry));
         }
         catch (Exception e) when (entry.IsEncrypted && plan.Password is not null && e is not OperationCanceledException && e is not IOException)
         {
@@ -228,7 +237,7 @@ public sealed partial class ArchivePaths
             try
             {
                 using var input = zip.GetInputStream(entry);
-                CopyBounded(input, target, available, entry.Size);
+                CopyBounded(input, target, available, entry.Size, entry.AESKeySize > 0 && entry.Crc == 0 ? null : entry.Crc);
             }
             catch (Exception e) when (e is not OperationCanceledException && e is not IOException)
             {
@@ -260,9 +269,19 @@ public sealed partial class ArchivePaths
         return target;
     }
 
-    private void CopyBounded(Stream input, string target, long available, long expectedSize)
+    private static long? Checksum(string file, IEntry entry)
+    {
+        if (IsZipFamily(file)) return entry.Crc;
+        // A 7z or RAR entry can omit the checksum. Tar has only a header checksum.
+        if (file.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".rar", StringComparison.OrdinalIgnoreCase))
+            return entry.Crc is > 0 and var crc ? crc : null;
+        return null;
+    }
+
+    private void CopyBounded(Stream input, string target, long available, long expectedSize, long? expectedCrc)
     {
         using var output = File.Open(target, FileMode.CreateNew, FileAccess.Write);
+        var crc = expectedCrc is null ? null : new Crc32();
         var buffer = new byte[81920];
         int read;
         while ((read = input.Read(buffer)) > 0)
@@ -272,9 +291,12 @@ public sealed partial class ArchivePaths
                 throw new InvalidDataException("Archive entry exceeds its declared size.");
             if ((available -= read) < 0)
                 throw new IOException("Not enough disk space to extract the archive.");
+            crc?.Update(new ArraySegment<byte>(buffer, 0, read));
             output.Write(buffer, 0, read);
         }
         if (expectedSize >= 0 && output.Length != expectedSize)
             throw new InvalidDataException("Incomplete archive entry.");
+        if (crc is not null && crc.Value != expectedCrc)
+            throw new InvalidDataException("Incorrect archive entry checksum.");
     }
 }

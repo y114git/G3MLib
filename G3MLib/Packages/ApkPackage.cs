@@ -6,11 +6,15 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using G3MLib.Modding.Logging;
 
 namespace G3MLib.Packages;
 
 public static class ApkPackage
 {
+    internal static void WarnDuplicate(string name) =>
+        LogService.Warning($"Duplicate APK entry: {name}. Android 7.1 and older refuse this package.");
+
     private static readonly HashSet<string> UncompressedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".so", ".arsc", ".ogg", ".mp3", ".wav", ".m4a", ".aac", ".mid", ".midi",

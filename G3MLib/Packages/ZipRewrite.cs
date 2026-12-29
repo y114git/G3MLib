@@ -36,6 +36,7 @@ public sealed class ZipRewrite
         public long CompressedSize { get; init; }
         public required long Size { get; init; }
         public long HeaderOffset { get; init; }
+        internal long DirectoryOffset { get; init; } = long.MaxValue;
 
         // What the central directory says besides, kept for a copied or replaced file: the system it came from, its mode and its comment.
         internal ushort VersionMadeBy { get; init; } = 20;
@@ -46,7 +47,7 @@ public sealed class ZipRewrite
         internal byte[]? OldName { get; init; } // the name as stored, when it is not UTF-8
 
         internal byte[] NameBytes => OldName ?? Encoding.UTF8.GetBytes(Name);
-        internal ushort Flags => (ushort)(OldName is null ? 0x800 : 0); // UTF-8 names
+        internal ushort Flags { get; init; } = 0x800; // UTF-8 names and comments
     }
 
     public static List<Entry> Read(Stream zip) => Read(zip, out _);
@@ -95,7 +96,8 @@ public sealed class ZipRewrite
             entries.Add(new Entry
             {
                 Name = (utf8 ? Encoding.UTF8 : new ArchiveEncoding().Default).GetString(name),
-                OldName = utf8 ? null : name,
+                OldName = (flags & 0x800) == 0 || !utf8 ? name : null,
+                Flags = (ushort)(flags & ~8), // sizes go in the header instead of a descriptor
                 Method = method,
                 Time = BinaryPrimitives.ReadUInt16LittleEndian(d[12..]),
                 Date = BinaryPrimitives.ReadUInt16LittleEndian(d[14..]),
@@ -103,6 +105,7 @@ public sealed class ZipRewrite
                 CompressedSize = compressedSize,
                 Size = fileSize,
                 HeaderOffset = headerOffset,
+                DirectoryOffset = offset,
                 VersionMadeBy = BinaryPrimitives.ReadUInt16LittleEndian(d[4..]),
                 InternalAttributes = BinaryPrimitives.ReadUInt16LittleEndian(d[36..]),
                 ExternalAttributes = BinaryPrimitives.ReadUInt32LittleEndian(d[38..]),
@@ -123,8 +126,18 @@ public sealed class ZipRewrite
         var header = new byte[30];
         source.Seek(entry.HeaderOffset, SeekOrigin.Begin);
         source.ReadExactly(header);
-        source.Seek(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(26)), SeekOrigin.Current);
-        var extra = new byte[BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(28))];
+        var name = entry.NameBytes;
+        var extraLength = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(28));
+        var flags = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(6));
+        if (BinaryPrimitives.ReadUInt32LittleEndian(header) != 0x04034b50
+            || (flags & 1) != 0 || BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(8)) != entry.Method
+            || BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(26)) != name.Length
+            || source.Position + name.Length + extraLength + entry.CompressedSize > entry.DirectoryOffset)
+            throw new InvalidDataException("Damaged ZIP local header.");
+        var localName = new byte[name.Length];
+        source.ReadExactly(localName);
+        if (!localName.AsSpan().SequenceEqual(name)) throw new InvalidDataException("Damaged ZIP local header.");
+        var extra = new byte[extraLength];
         source.ReadExactly(extra);
         var offset = WriteHeader(entry, KeptExtra(extra));
         CopyBytes(source, _output, entry.CompressedSize, cancellationToken);
@@ -152,6 +165,7 @@ public sealed class ZipRewrite
             VersionMadeBy = replaced?.VersionMadeBy ?? 20,
             ExternalAttributes = replaced?.ExternalAttributes ?? 0,
             Comment = replaced?.Comment ?? [],
+            Flags = (ushort)((replaced?.Flags ?? 0x800) & 0x800),
             OldName = replaced?.OldName
         };
         var offset = WriteHeader(entry, []);
@@ -286,7 +300,7 @@ public sealed class ZipRewrite
         BinaryPrimitives.WriteUInt32LittleEndian(span[8..], Checked(entry.Size));
     }
 
-    private static uint Checked(long value) => value <= uint.MaxValue ? (uint)value : throw new IOException("Entry too large for ZIP.");
+    private static uint Checked(long value) => value < uint.MaxValue ? (uint)value : throw new IOException("Entry too large for ZIP.");
 
     private static void CopyBytes(Stream from, Stream to, long count, CancellationToken cancellationToken)
     {
