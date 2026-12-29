@@ -235,7 +235,7 @@ public sealed partial class ArchivePaths : IDisposable
             }
             var segment = path[pos..open];
             var close = PasswordEnd(path, open, list: false);
-            if (!IsArchive(segment) || close < 0 && path.IndexOf(").", open, StringComparison.Ordinal) >= 0 && Path.HasExtension(path))
+            if (!IsArchive(segment) || close < 0 && path.IndexOf(").", open, StringComparison.Ordinal) >= 0 && Path.GetExtension(path) is { Length: > 1 } extension && !extension.Any(char.IsWhiteSpace))
             {
                 result.Append(path, pos, open - pos + 1);
                 pos = open + 1;
@@ -333,8 +333,8 @@ public sealed partial class ArchivePaths : IDisposable
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var next = Split(entry, false, nested: true);
-            if (asFile && next?.File == entry) next = null;
             if (next is not null) next = Split(entry, false, nested: true, ListArchiveEntries(file, password));
+            if (asFile && next?.File == entry) next = null;
             var wanted = next?.File ?? entry;
             var extracted = ExtractWithPassword(file, password, wanted, directory && next is null, next is null ? filter : null);
             if (next is null) return extracted;

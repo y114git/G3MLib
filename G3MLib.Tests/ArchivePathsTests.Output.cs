@@ -128,5 +128,19 @@ public sealed partial class ArchivePathsTests
         Assert.Equal(file, paths.Input(file));
         Assert.Equal(file, ArchivePaths.Mask(file));
         Assert.DoesNotContain("private", ArchivePaths.Mask("Unknown argument 'file.zip(private)'."), StringComparison.Ordinal);
+        Assert.DoesNotContain("private", ArchivePaths.Mask("Cannot open file.zip(private). Try again"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnArchiveInAFolderNamedLikeAnArchiveIsTakenAsAFile()
+    {
+        using var dir = new TempDir();
+        var inner = dir.File("inner.zip");
+        Zip(inner, "data.win");
+        var outer = dir.File("outer.zip");
+        using (var zip = ZipFile.Open(outer, ZipArchiveMode.Create)) zip.CreateEntryFromFile(inner, "mods.zip/inner.zip");
+        using var paths = Open();
+        Assert.Equal("inner.zip", Path.GetFileName(paths.Input(outer + "/mods.zip/inner.zip", asFile: true)));
+        Assert.Equal("data.win", Path.GetFileName(paths.Input(outer + "/mods.zip/inner.zip")));
     }
 }
