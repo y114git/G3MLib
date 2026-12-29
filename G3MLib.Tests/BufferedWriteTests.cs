@@ -30,6 +30,33 @@ public class BufferedWriteTests
     }
 
     [Fact]
+    public void ABufferThatRunsOutOfMemoryIsWrittenDirectly()
+    {
+        using var data = GameMakerData.CreateNew2026LTS();
+        using var memory = new MemoryStream();
+        GameMakerIO.Write(memory, data);
+        var path = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}.win");
+        try
+        {
+            var failed = false;
+            using (var file = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
+                GameMakerIO.Write(file, data, message =>
+                {
+                    // Fails once, when the whole file already sits in the buffer.
+                    if (failed || !message.StartsWith("Flushing", StringComparison.Ordinal)) return;
+                    failed = true;
+                    throw new OutOfMemoryException();
+                });
+            Assert.True(failed);
+            Assert.Equal(memory.ToArray(), File.ReadAllBytes(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task PatchOutputKeepsItsExternalAudioGroupsWithoutAnotherParse()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"G3MLibTests-{Guid.NewGuid():N}");
