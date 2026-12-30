@@ -6,8 +6,9 @@ G3MLib includes code derived from UndertaleModLib under GPL-3.0 and
 Underanalyzer under MPL-2.0. MPL-covered source files retain their notices;
 the MPL-2.0 text is in `licenses/MPL-2.0.txt`.
 
-The Android build reads DJW compressed patches with code derived from xdelta
-3.1.0 under Apache-2.0.
+Mobile builds read DJW-compressed xdelta patches with code derived from
+[xdelta 3.1.0](https://github.com/jmacd/xdelta) under Apache-2.0. See
+`licenses/Apache-2.0.txt`.
 
 ## Runtime dependencies
 

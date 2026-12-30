@@ -1,5 +1,5 @@
-This folder contains data for specific games, to improve the modding experience when using certain features.
+GameSpecificData supplies game-specific settings for GML decompilation.
 
-Games are defined in the "Definitions" sub-folder, where they are given conditions to match the game(s) they target. Any JSON files from this folder are loaded automatically, if available.
+Definitions contains JSON files with conditions that match a GameMaker data file. The resolver loads the top-level JSON files from the installed Definitions folder when it exists. Otherwise, it reads definitions embedded in the library.
 
-GML decompiler configs are contained within the "Analyzer" sub-folder, referenced from the original definition files. (These are loaded on-demand.)
+Analyzer contains the decompiler configuration files referenced by the definitions. The resolver loads each configuration when a matching definition needs it. A host can set GameSpecificResolver.EmbeddedDataAssembly to use the resources in that assembly.

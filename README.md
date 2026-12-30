@@ -50,11 +50,11 @@ For concurrent host operations, use `LogService.BeginScope(messageCallback, prog
 
 `G3MProjectService.Export` takes an `IProgress<BatchProgress>` (resources done, total, name of the resource just written) and a `CancellationToken`. A cancelled export leaves the project folder as it was. `G3MProjectService.Update` writes only the resources you name into an existing project folder, with the same files a full export writes for them, so a rename needs the renamed resource and the resources that refer to it, not a full export.
 
-Other APIs added in 1.1.0: `GameMakerIO.ReadAsync` and `WriteAsync` with progress and cancellation; `ReferenceIndex` and `RenameService` for find usages, unreferenced assets and renames with undo; `GmlTokenizer` and compiler diagnostics with spans; `CodeImportGroup` to compile code into a data file with a result per operation; `TexturePageRepacker` and `PageEditor` for texture pages; `FrameExporter` and `AudioGroupFile` for frames and audio groups; `DataLookup` and `DataRepair`; `ScriptRunner` and `ScriptGlobals` for scripts; and readers and writers for GameMaker `.yy` files. A data model that several threads touch is guarded with `ModelLock`; the rules are in its documentation.
+`GameMakerIO.ReadAsync` and `WriteAsync` report progress and accept cancellation. Use `ReferenceIndex` and `RenameService` to find usages and unreferenced assets or rename a resource with undo. Use `CodeImportGroup` to compile changes into a data file with a result for each operation. The [API index](https://github.com/y114git/G3MWiki/blob/main/G3MLib/api-index.md) lists the resource, texture, audio, script and GameMaker `.yy` APIs, along with the rules for sharing a model between threads.
 
 ## Install
 
-G3MLib targets .NET 10.
+G3MLib 1.2.0 targets .NET 10. The Android target requires Android 8 (API 26) or later.
 
 ```shell
 dotnet add package G3MLib
