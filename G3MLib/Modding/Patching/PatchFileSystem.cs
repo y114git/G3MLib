@@ -1,4 +1,3 @@
-using G3MLib.Modding.Internal;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;

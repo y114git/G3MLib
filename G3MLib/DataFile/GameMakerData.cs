@@ -322,15 +322,13 @@ public class GameMakerData : IDisposable
 
     internal object WriteSync { get; } = new();
 
-    private DataAccessGate? _gate;
-
     /// <summary>
     /// The gate a host takes to keep a save from racing with a script or an import on this data. See <see cref="DataAccessGate"/> for what the library locks itself.
     /// </summary>
-    public DataAccessGate Gate => LazyInitializer.EnsureInitialized(ref _gate);
+    public DataAccessGate Gate => LazyInitializer.EnsureInitialized(ref field);
 
     private readonly List<LoadWarning> _loadWarnings = [];
-    private readonly object _loadWarningsLock = new();
+    private readonly Lock _loadWarningsLock = new();
 
     /// <summary>
     /// The warnings the reader raised while this data file was read, in the order they were raised.

@@ -16,7 +16,7 @@ internal sealed class ValidatedDataFiles : IDisposable
 	private static readonly AsyncLocal<ValidatedDataFiles?> s_current = new();
 	private static readonly IDisposable s_nested = new Nested();
 
-	private readonly object _gate = new();
+	private readonly Lock _gate = new();
 	private readonly Dictionary<Stamp, string[]> _files = [];
 
 	/// <summary>Starts a scope for the current operation; a scope that is already open is shared and left to its owner.</summary>

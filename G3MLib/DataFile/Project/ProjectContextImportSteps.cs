@@ -1,6 +1,5 @@
 using System.IO;
 using G3MLib.DataFile.Util;
-using G3MLib.Modding.Internal;
 
 namespace G3MLib.DataFile.Project;
 

@@ -7,7 +7,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using G3MLib.Analyzer.Decompiler;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Compiler;
@@ -790,10 +789,9 @@ public partial class PatchService
 				createdObjects++;
 			}
 		}
-		bool shouldAppend;
 		if (createdObjects > 0)
 		{
-			var handler = new LogInterpolatedStringHandler(61, 1, out shouldAppend);
+			var handler = new LogInterpolatedStringHandler(61, 1, out var shouldAppend);
 			if (shouldAppend)
 			{
 				handler.AppendLiteral("[PatchService] Created ");
@@ -2287,12 +2285,11 @@ public partial class PatchService
 		{
 			LogService.SetOperation("Applying patch");
 			LogService.Progress(0, 100);
-			var totalSw = Stopwatch.StartNew();
 			var patchLoadSw = Stopwatch.StartNew();
 			LogService.Log("[PatchService] Loading .g3mpatch file into memory...");
 			var pfs = await Task.Run(() => PatchFileSystem.LoadFromZip(patchPath, loadExactPayloads: false), cancellationToken).ConfigureAwait(false);
 			patchLoadSw.Stop();
-			return ApplyLoadedPatchInMemory(data, pfs, options, progress, totalSw, patchLoadSw, cancellationToken);
+			return ApplyLoadedPatchInMemory(data, pfs, options, progress, patchLoadSw, cancellationToken);
 		}
 		catch (Exception ex) when (ModdingCancellation.IsCancellation(ex))
 		{
@@ -2329,12 +2326,11 @@ public partial class PatchService
 		{
 			LogService.SetOperation("Applying patch");
 			LogService.Progress(0, 100);
-			var totalSw = Stopwatch.StartNew();
 			var patchLoadSw = Stopwatch.StartNew();
 			LogService.Log("[PatchService] Loading .g3mpatch stream into memory...");
 			var pfs = await Task.Run(() => PatchFileSystem.LoadFromZip(patchStream, loadExactPayloads: false), cancellationToken).ConfigureAwait(false);
 			patchLoadSw.Stop();
-			return ApplyLoadedPatchInMemory(data, pfs, options, progress, totalSw, patchLoadSw, cancellationToken);
+			return ApplyLoadedPatchInMemory(data, pfs, options, progress, patchLoadSw, cancellationToken);
 		}
 		catch (Exception ex) when (ModdingCancellation.IsCancellation(ex))
 		{
@@ -2352,7 +2348,6 @@ public partial class PatchService
 		PatchFileSystem pfs,
 		PatchApplyOptions? options,
 		IProgress<BatchProgress>? progress,
-		Stopwatch totalSw,
 		Stopwatch patchLoadSw,
 		CancellationToken cancellationToken)
 	{
@@ -2370,7 +2365,6 @@ public partial class PatchService
 				logDetailedCodeImport: true,
 				validateBeforeApply: validateBeforeApply,
 				progress: progress,
-				totalSw: totalSw,
 				patchLoadSw: patchLoadSw,
 				out _,
 				out var usedMinimalApply);
@@ -2454,7 +2448,6 @@ public partial class PatchService
 		bool logDetailedCodeImport,
 		bool validateBeforeApply,
 		IProgress<BatchProgress>? progress,
-		Stopwatch totalSw,
 		Stopwatch patchLoadSw,
 		out bool noOp,
 		out bool usedMinimalApply,
@@ -2478,7 +2471,6 @@ public partial class PatchService
 		var ensureScriptsSw = new Stopwatch();
 		var integritySw = new Stopwatch();
 		PatchApplyPreparation? preparation = null;
-		bool shouldAppend;
 		ResourceImportService.SetPatchFileSystem(pfs);
 		try
 		{
@@ -2500,7 +2492,7 @@ public partial class PatchService
 					};
 				}
 			}
-			var handler = new LogInterpolatedStringHandler(37, 1, out shouldAppend);
+			var handler = new LogInterpolatedStringHandler(37, 1, out var shouldAppend);
 			if (shouldAppend)
 			{
 				handler.AppendLiteral("[PatchService] Resources to process: ");
@@ -2570,9 +2562,9 @@ public partial class PatchService
 			ResourceImportService.SetTargetCodeNames(CompleteTargetCodeNames(preparation.VariablesFunctionsContent));
 			(var appliedCount, var failedCount) = ImportPatchResources(data, pfs, manifest, resourceTypesToProcess, preparation, hasCodeEntries, dataPath, outputPath, nonCodeImportSw, codeImportSw, phaseSw, preCodeReorderSw, postSpriteReorderSw, logDetailedCodeImport, progress);
 			finalizeSw.Start();
-			var finalReorder = ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw);
-			appliedCount += finalReorder.Applied ? 1 : 0;
-			failedCount += finalReorder.Failed ? 1 : 0;
+			var (reorderApplied, reorderFailed) = ApplyFinalAssetOrder(preparation, data, pfs, resourceTypesToProcess, scriptOrderOnly, finalReorderSw);
+			appliedCount += reorderApplied ? 1 : 0;
+			failedCount += reorderFailed ? 1 : 0;
 			if (preparation.VariablesFunctionsContent != null && preparation.OriginalGmlForCodeRemap.Count > 0)
 			{
 				var capturedObjectEvents = (preparation.Helpers.ObjectEventsBytes != null) ? Encoding.UTF8.GetString(preparation.Helpers.ObjectEventsBytes) : null;
@@ -2781,7 +2773,6 @@ public partial class PatchService
 					logDetailedCodeImport: true,
 					validateBeforeApply: false,
 					progress: null,
-					totalSw: totalSw,
 					patchLoadSw: patchLoadSw,
 					out var noOp,
 					out var usedMinimalApply);
@@ -2976,7 +2967,6 @@ public partial class PatchService
 		}
 		try
 		{
-			var totalSw = Stopwatch.StartNew();
 			var patchLoadSw = Stopwatch.StartNew();
 			LogService.Log("[PatchService] Loading .g3mpatch file into memory for in-memory apply...");
 			var pfs = await Task.Run(() => PatchFileSystem.LoadFromZip(patchPath, loadExactPayloads: false)).ConfigureAwait(false);
@@ -3008,7 +2998,6 @@ public partial class PatchService
 					logDetailedCodeImport: false,
 					validateBeforeApply: false,
 					progress: null,
-					totalSw: totalSw,
 					patchLoadSw: patchLoadSw,
 					out _,
 					out _,

@@ -1,11 +1,8 @@
-using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using ICSharpCode.SharpZipLib.Checksum;
 using SharpCompress.Common;
 

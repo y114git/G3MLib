@@ -3,7 +3,6 @@ using System.IO;
 using System.Text;
 using G3MLib.DataFile.Legacy;
 using G3MLib.DataFile.Util;
-using G3MLib.Modding.Logging;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
 using Microsoft.CodeAnalysis.Scripting;

@@ -3,7 +3,6 @@ using G3MLib.Analyzer.Decompiler;
 using G3MLib.DataFile.Decompiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Scripting;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.DataFile.Project;
 

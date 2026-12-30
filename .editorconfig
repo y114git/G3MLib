@@ -175,3 +175,32 @@ dotnet_diagnostic.CA1062.severity = none
 # These tests exercise the model lock and the thread model, so blocking on tasks is what they test.
 [G3MLib.Tests/ThreadModelTests.cs]
 dotnet_diagnostic.xUnit1031.severity = none
+
+# Simulate the out-of-memory exception that triggers writing directly to disk.
+[G3MLib.Tests/BufferedWriteTests.cs]
+dotnet_diagnostic.CA2201.severity = none
+
+[*.cs]
+# Formatting: the long lines are wrapped by hand, so applying these would rewrite most files for layout alone.
+dotnet_diagnostic.IDE0055.severity = none
+# The silent preferences above are a matter of taste here: parentheses that show the grouping, and explicit types where they help the reader.
+dotnet_diagnostic.IDE0047.severity = none
+dotnet_diagnostic.IDE0048.severity = none
+dotnet_diagnostic.IDE0007.severity = none
+dotnet_diagnostic.IDE0008.severity = none
+# A braced using block ends the lifetime where it says, and flattening it re-indents whole methods.
+dotnet_diagnostic.IDE0063.severity = none
+# ToList() says which type is built; a spread inside brackets hides it.
+dotnet_diagnostic.IDE0305.severity = none
+
+# The built-in variable tables give every setter the same delegate shape, whether it reads the value or not.
+[**/DataFile/Compiler/BuiltinList.cs]
+dotnet_diagnostic.IDE0060.severity = none
+
+# The tests write JSON as ordinary strings; marking each as JSON adds only comments.
+[G3MLib.Tests/**.cs]
+dotnet_diagnostic.JSON002.severity = none
+
+# The three magic bytes are read one by one; a pattern would read a single byte.
+[**/DataFile/Util/Bz2Decoder.cs]
+dotnet_diagnostic.IDE0078.severity = none

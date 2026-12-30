@@ -1,15 +1,10 @@
 using System.Globalization;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
-using G3MLib.DataFile.Util;
-using G3MLib.Modding.Resources;
-using ImageMagick;
 
 namespace G3MLib.Modding.Diffing;
 

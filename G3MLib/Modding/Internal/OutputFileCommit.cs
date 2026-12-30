@@ -27,7 +27,7 @@ internal static class OutputFileCommit
 				{
 					// Recorded first: Replace can fail after it already moved the destination to the backup path.
 					committed.Add((destination, backup));
-					File.Replace(source, destination, backup);
+					AtomicFile.ReplaceWhenFree(source, destination, backup);
 				}
 			}
 		}

@@ -216,7 +216,7 @@ public static partial class ResourceImportService
 			}
 			foreach (var (finalPath, stagedPath) in _stagedFiles)
 			{
-				G3MLib.Modding.Internal.AtomicFile.Write(finalPath, output =>
+				AtomicFile.Write(finalPath, output =>
 				{
 					using var input = File.OpenRead(stagedPath);
 					input.CopyTo(output);
@@ -1870,7 +1870,7 @@ public static partial class ResourceImportService
 		return BatchRun.RunImport(progress, cancellationToken, delegate
 		{
 			HashSet<string> ran = new(StringComparer.Ordinal);
-			foreach (var type in G3MLib.Modding.Internal.ResourceTypeRegistry.ImportOrder)
+			foreach (var type in ResourceTypeRegistry.ImportOrder)
 			{
 				if (only.TryGetValue(type, out var names))
 				{
@@ -5806,10 +5806,7 @@ public static partial class ResourceImportService
 		{
 			return;
 		}
-		if (room.InstanceCreationOrderIDs == null)
-		{
-			var instanceIDList = room.InstanceCreationOrderIDs = new GameMakerRoom.InstanceIDList();
-		}
+		room.InstanceCreationOrderIDs ??= new GameMakerRoom.InstanceIDList();
 		room.InstanceCreationOrderIDs.InstanceIDs.Clear();
 		foreach (var idElm in icoElm.EnumerateArray())
 		{
@@ -6477,7 +6474,7 @@ public static partial class ResourceImportService
 		}
 		if (lElm.TryGetProperty("assetsData", out var adElm) && adElm.ValueKind == JsonValueKind.Object)
 		{
-			ReadRoomAssetLegacyTiles(data, lookup, adElm, assetsData);
+			ReadRoomAssetLegacyTiles(lookup, adElm, assetsData);
 			ReadRoomAssetSprites(data, lookup, adElm, assetsData);
 			ReadRoomAssetSequences(data, lookup, adElm, assetsData);
 			if (assetsData.NineSlices != null && adElm.TryGetProperty("nineSlices", out var nsElm) && nsElm.ValueKind == JsonValueKind.Array)
@@ -6621,7 +6618,7 @@ public static partial class ResourceImportService
 		return elm.TryGetProperty(propertyName, out var nElm) && nElm.ValueKind == JsonValueKind.Number ? (float)nElm.GetDouble() : 0f;
 	}
 
-	private static void ReadRoomAssetLegacyTiles(GameMakerData data, RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
+	private static void ReadRoomAssetLegacyTiles(RoomImportLookup lookup, JsonElement adElm, GameMakerRoom.Layer.LayerAssetsData assetsData)
 	{
 		if (adElm.TryGetProperty("legacyTiles", out var ltElm2) && ltElm2.ValueKind == JsonValueKind.Array)
 		{

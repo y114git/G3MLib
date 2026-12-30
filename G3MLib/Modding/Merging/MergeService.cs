@@ -1046,7 +1046,7 @@ public static partial class MergeService
 					{
 						try
 						{
-							var merged = TryThreeWayJsonMerge(filePath, originalData, existingData, fileData, options.UsePropertyMerge);
+							var merged = TryThreeWayJsonMerge(filePath, originalData, existingData, fileData);
 							if (merged != null || options.UsePropertyMerge)
 							{
 								merged ??= JsonDeepMerge(existingData, fileData);
@@ -3956,8 +3956,7 @@ public static partial class MergeService
 		string filePath,
 		GameMakerData originalData,
 		byte[] existingBytes,
-		byte[] incomingBytes,
-		bool propertyMerge)
+		byte[] incomingBytes)
 	{
 		if (IsGameObjectJsonPath(filePath) &&
 			(TryGetExportedJsonName(existingBytes, out var objectName) || TryGetExportedJsonName(incomingBytes, out objectName)))

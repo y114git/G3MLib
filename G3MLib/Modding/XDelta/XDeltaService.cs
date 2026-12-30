@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.Modding.XDelta;
 

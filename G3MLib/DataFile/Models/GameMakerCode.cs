@@ -576,7 +576,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
 
             case InstructionType.BreakInstruction:
                 {
-                    SerializeBreakInstruction(writer, bytecode14);
+                    SerializeBreakInstruction(writer);
                     break;
                 }
 
@@ -675,7 +675,7 @@ public class GameMakerInstruction : GameMakerObject, IGMInstruction
         }
     }
 
-    private void SerializeBreakInstruction(GameMakerWriter writer, bool bytecode14)
+    private void SerializeBreakInstruction(GameMakerWriter writer)
     {
         // Write first word
         writer.Write(_firstWord);

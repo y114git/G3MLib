@@ -125,7 +125,7 @@ public static class G3MCacheService
 		}
 		if (analysis?.Content is { } content)
 		{
-			Resources.ResourceHashService.Remember(new Resources.ResourceHashSet { Hashes = analysis.ResourceHashes, Content = content, ExternalFiles = analysis.ExternalFiles ?? [] });
+			ResourceHashService.Remember(new ResourceHashSet { Hashes = analysis.ResourceHashes, Content = content, ExternalFiles = analysis.ExternalFiles ?? [] });
 		}
 		return analysis;
 	}
@@ -159,7 +159,7 @@ public static class G3MCacheService
 	public static async Task WriteDataCacheAsync(string sourcePath, DataFileInfo dataInfo, Dictionary<string, Dictionary<string, string>> resourceHashes, Dictionary<string, Dictionary<string, int>> resourceNameCounts, Dictionary<string, IReadOnlyList<string>> orderSensitiveNames, G3MCacheOptions? options, G3MDataInfoSnapshot? infoSnapshot = null)
 	{
 		// The content checks travel with the hashes they were made with (see ResourceHashService.SetOf).
-		var hashSet = Resources.ResourceHashService.SetOf(resourceHashes);
+		var hashSet = ResourceHashService.SetOf(resourceHashes);
 		var content = hashSet?.Content;
 		var externalFiles = hashSet?.ExternalFiles;
 		ArgumentNullException.ThrowIfNull(dataInfo);
@@ -378,7 +378,7 @@ public static class G3MCacheService
 		return stamps;
 	}
 
-	private static bool ExternalFileMatches(Resources.ExternalFile file)
+	private static bool ExternalFileMatches(ExternalFile file)
 	{
 		try
 		{

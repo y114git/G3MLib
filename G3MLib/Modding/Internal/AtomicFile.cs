@@ -99,7 +99,7 @@ internal static class AtomicFile
 		if (OperatingSystem.IsWindows() && File.Exists(path))
 		{
 			// Replace keeps the target's attributes, unlike a move
-			File.Replace(temp, path, null);
+			ReplaceWhenFree(temp, path, null);
 		}
 		else
 		{
@@ -110,6 +110,24 @@ internal static class AtomicFile
 			}
 
 			File.Move(temp, path, overwrite: true);
+		}
+	}
+
+	/// <summary><see cref="File.Replace(string, string, string)"/> that waits up to two seconds for a virus scan, an indexer or a sync client to let go of a file.</summary>
+	internal static void ReplaceWhenFree(string source, string destination, string? backup)
+	{
+		for (var attempt = 0; ; attempt++)
+		{
+			try
+			{
+				File.Replace(source, destination, backup);
+				return;
+			}
+			// A sharing violation or a file that cannot be replaced yet: Windows changed nothing in both cases
+			catch (IOException error) when (attempt < 20 && OperatingSystem.IsWindows() && (error.HResult & 0xFFFF) is 32 or 1175)
+			{
+				Thread.Sleep(100);
+			}
 		}
 	}
 

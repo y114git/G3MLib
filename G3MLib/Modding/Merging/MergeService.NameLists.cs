@@ -2,8 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using G3MLib.DataFile;
-using G3MLib.DataFile.Models;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.Modding.Merging;
 

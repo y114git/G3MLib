@@ -4,7 +4,6 @@ using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Project.SerializableAssets;
 using G3MLib.DataFile.Util;
-using G3MLib.Modding.Internal;
 
 namespace G3MLib.DataFile.Project;
 

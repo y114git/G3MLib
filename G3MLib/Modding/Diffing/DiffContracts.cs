@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using G3MLib.Modding.Resources;
 
 namespace G3MLib.Modding.Diffing;
 

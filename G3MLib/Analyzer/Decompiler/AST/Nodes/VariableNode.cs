@@ -167,10 +167,7 @@ public class VariableNode(IGMVariable variable, VariableType referenceType, IExp
         }
 
         // Clean up array indices
-        if (ArrayIndices is not null)
-        {
-            ArrayIndices.ReplaceEach(cleaner, static (n, a) => n.Clean(a));
-        }
+        ArrayIndices?.ReplaceEach(cleaner, static (n, a) => n.Clean(a));
 
         // Determine if Left needs to be grouped
         if (Left is IMultiExpressionNode or UnaryNode)
@@ -226,10 +223,7 @@ public class VariableNode(IGMVariable variable, VariableType referenceType, IExp
     {
         ArgumentNullException.ThrowIfNull(cleaner);
         Left = Left.PostClean(cleaner);
-        if (ArrayIndices is not null)
-        {
-            ArrayIndices.ReplaceEach(cleaner, static (n, a) => n.PostClean(a));
-        }
+        ArrayIndices?.ReplaceEach(cleaner, static (n, a) => n.PostClean(a));
 
         if (cleaner.Context.Settings.CleanupLocalVarDeclarations &&
             Left is Int16Node { Value: (int)InstanceType.Local } or InstanceTypeNode { InstanceType: InstanceType.Local })

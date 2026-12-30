@@ -35,7 +35,7 @@ public sealed class G3MCacheManifest
 
 	/// <summary>Texture group, audio group and streamed sound files the cached hashes were made from, as they were before they were read.</summary>
 	[JsonPropertyName("externalFiles")]
-	public List<Resources.ExternalFile>? ExternalFiles { get; set; }
+	public List<ExternalFile>? ExternalFiles { get; set; }
 }
 
 public sealed class G3MCacheAudioGroupStamp

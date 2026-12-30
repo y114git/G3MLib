@@ -6,8 +6,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using G3MLib.DataFile.Compiler;
-using G3MLib.Modding.Internal;
 
 namespace G3MLib.DataFile.Project;
 

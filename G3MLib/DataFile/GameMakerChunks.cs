@@ -520,7 +520,7 @@ public class GameMakerChunkEXTN : GameMakerListChunk<GameMakerExtension>
         productIdData = [];
         if (GameMakerExtension.ProductDataEligible(reader.gameMakerData))
         {
-            foreach (var listItem in List)
+            foreach (var _ in List)
             {
                 productIdData.Add(reader.ReadBytes(16));
             }
@@ -1014,7 +1014,7 @@ public class GameMakerChunkBGND : GameMakerAlignUpdatedListChunk<GameMakerBackgr
                 var frameLengthHigh = reader.ReadUInt32();
                 reader.AbsPosition = bgPtr + 17 * 4;
                 var newFrameLengthHigh = reader.ReadUInt32();
-                var spriteIsPlausible = frameLengthHigh == uint.MaxValue || frameLengthHigh is > 0 and < 100_000;
+                var spriteIsPlausible = frameLengthHigh is uint.MaxValue or > 0 and < 100_000;
                 if (spriteIsPlausible && newFrameLengthHigh == 0)
                 {
                     reader.gameMakerData.SetGMS2Version(2024, 14, 1);

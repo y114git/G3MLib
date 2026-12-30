@@ -19,7 +19,7 @@ public static class Disassembler
     // every entry of a large data file quadratic.
     private sealed record VariablePositions(int Version, Dictionary<GameMakerVariable, int> Positions);
 
-    private static readonly ConditionalWeakTable<IList<GameMakerVariable>, VariablePositions> VariablePositionCache = new();
+    private static readonly ConditionalWeakTable<IList<GameMakerVariable>, VariablePositions> VariablePositionCache = [];
 
     private static int IndexOfVariable(IList<GameMakerVariable> vars, GameMakerVariable variable)
     {

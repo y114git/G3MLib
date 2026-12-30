@@ -48,7 +48,7 @@ public static partial class ResourceHashService
 	}
 
 	// The content checks travel with their hash dictionary, so hashes handed on (from a cache or a shared original) keep them without new parameters.
-	private static readonly ConditionalWeakTable<Dictionary<string, Dictionary<string, string>>, ResourceHashSet> Sets = new();
+	private static readonly ConditionalWeakTable<Dictionary<string, Dictionary<string, string>>, ResourceHashSet> Sets = [];
 
 	internal static ResourceHashSet? SetOf(Dictionary<string, Dictionary<string, string>> hashes) => Sets.TryGetValue(hashes, out var set) ? set : null;
 

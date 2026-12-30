@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using G3MLib.Analyzer;
 using G3MLib.DataFile.Models;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.DataFile.References;
 

@@ -17,8 +17,6 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
 
     private byte[] _data = [];
     private AudioSpill? _spill;
-    private long _spillOffset;
-    private int _spillLength;
 
     /// <summary>
     /// The audio data of the embedded audio entry.
@@ -38,14 +36,14 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
     }
 
     /// <summary>The number of bytes in <see cref="Data"/>, without reading them into memory.</summary>
-    public int DataLength => Volatile.Read(ref _spill) is not null ? _spillLength : _data?.Length ?? 0;
+    public int DataLength => Volatile.Read(ref _spill) is not null ? SpillLength : _data?.Length ?? 0;
 
     /// <summary>The bytes, without keeping them in memory when they still wait in a temporary file (hashing or exporting every entry once).</summary>
     internal byte[] ReadDataWithoutKeeping() => Volatile.Read(ref _spill) is { } spill ? spill.Copy(this) ?? Data : Data;
 
-    internal long SpillOffset => _spillOffset;
+    internal long SpillOffset { get; private set; }
 
-    internal int SpillLength => _spillLength;
+    internal int SpillLength { get; private set; }
 
     /// <summary>Whether the bytes still wait in a temporary file.</summary>
     internal bool IsSpilled => Volatile.Read(ref _spill) is not null;
@@ -54,8 +52,8 @@ public class GameMakerEmbeddedAudio : GameMakerNamedResource, PaddedObject, IDis
 
     internal void SetSpilled(AudioSpill spill, long offset, int length)
     {
-        _spillOffset = offset;
-        _spillLength = length;
+        SpillOffset = offset;
+        SpillLength = length;
         _data = [];
         Volatile.Write(ref _spill, spill);
     }

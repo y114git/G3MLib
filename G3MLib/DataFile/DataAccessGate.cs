@@ -7,8 +7,8 @@ namespace G3MLib.DataFile;
 /// and two bulk changes do not interleave. Any number of readers can hold it together; a writer holds it alone. Waiting writers go before new readers.
 /// </summary>
 /// <remarks>
-/// The library takes it as a writer in <see cref="Scripting.ScriptRunner.RunAsync"/> and <see cref="Modding.Resources.ResourceImportService"/>, and as a reader in
-/// <see cref="GameMakerIO"/> writes, <see cref="Modding.Resources.ResourceExportService.ExportTypes(GameMakerData, string, string, IEnumerable{string})"/> and
+/// The library takes it as a writer in <see cref="Scripting.ScriptRunner.RunAsync"/> and <see cref="ResourceImportService"/>, and as a reader in
+/// <see cref="GameMakerIO"/> writes, <see cref="ResourceExportService.ExportTypes(GameMakerData, string, string, IEnumerable{string})"/> and
 /// <see cref="Project.G3MProjectService.Export"/>. Nothing else uses it, so a host that never takes the gate only pays for an uncontended lock.
 /// A scope is shared by the code that runs under it, including tasks it starts, so a script that saves the data does not wait on itself.
 /// A reader cannot become a writer: asking for write inside a read scope throws <see cref="InvalidOperationException"/> instead of deadlocking.

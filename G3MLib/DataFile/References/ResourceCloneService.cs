@@ -154,7 +154,6 @@ public static class ResourceCloneService
         private readonly ModelCloner _cloner;
         // Built once per run: the data file only offers linear searches, and a room can bring thousands of code entries
         private Dictionary<string, GameMakerString>? _strings;
-        private Dictionary<string, GameMakerCodeLocals>? _locals;
         private HashSet<string>? _usedNames;
         private HashSet<string>? _codeNames;
         private readonly List<GameMakerCode> _sharedCode = [];
@@ -444,18 +443,18 @@ public static class ResourceCloneService
         {
             get
             {
-                if (_locals is null)
+                if (field is null)
                 {
-                    _locals = new(StringComparer.Ordinal);
+                    field = new(StringComparer.Ordinal);
                     foreach (var locals in _data.CodeLocals ?? [])
                     {
                         if (locals?.Name?.Content is { } key)
                         {
-                            _locals.TryAdd(key, locals);
+                            field.TryAdd(key, locals);
                         }
                     }
                 }
-                return _locals;
+                return field;
             }
         }
 
@@ -534,10 +533,7 @@ public static class ResourceCloneService
             }
             foreach (var tile in room.Tiles ?? [])
             {
-                if (tile is not null)
-                {
-                    tile.InstanceID = ++info.LastTile;
-                }
+                tile?.InstanceID = ++info.LastTile;
             }
             if (room.InstanceCreationOrderIDs is { } order)
             {
@@ -549,7 +545,7 @@ public static class ResourceCloneService
                     }
                 }
             }
-            Add((IList)info.RoomOrder, new GameMakerResourceById<GameMakerRoom, GameMakerChunkROOM> { Resource = room });
+            Add(info.RoomOrder, new GameMakerResourceById<GameMakerRoom, GameMakerChunkROOM> { Resource = room });
             set = (info.LastObj, info.LastTile);
         }
 

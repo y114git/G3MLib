@@ -1,13 +1,9 @@
-using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using System.Threading;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.Cms;
 using Org.BouncyCastle.Asn1.Nist;
@@ -143,7 +139,7 @@ internal static class ApkSigner
         var key = PrivateKeyFactory.CreateKey(privateKey.ExportPkcs8PrivateKey());
         var generator = new CmsSignedDataGenerator();
         generator.AddSignerInfoGenerator(new SignerInfoGeneratorBuilder().SetDirectSignature(true).Build(new Asn1SignatureFactory("SHA256WITHRSA", key), signer));
-        generator.AddCertificates(CollectionUtilities.CreateStore(new[] { signer }));
+        generator.AddCertificates(CollectionUtilities.CreateStore([signer]));
         return generator.Generate(new CmsProcessableByteArray(content), encapsulate: false).GetEncoded(Asn1Encodable.Der);
     }
 

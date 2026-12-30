@@ -31,14 +31,13 @@ public class AdaptiveBinaryReader : IBinaryReader
 {
     private readonly FileBinaryReader fileBinaryReader;
     private readonly BufferBinaryReader bufferBinaryReader;
-    private bool isUsingBufferReader;
     private bool isCurrChunkTooLarge;
     private IBinaryReader CurrentReader
     {
         get; set
         {
             field = value;
-            isUsingBufferReader = value is BufferBinaryReader;
+            IsChunkBuffered = value is BufferBinaryReader;
         }
     }
 
@@ -46,7 +45,7 @@ public class AdaptiveBinaryReader : IBinaryReader
     /// Whether the reader works inside one chunk buffer. <see cref="Length"/> is always the length of the whole stream; in buffered mode
     /// <see cref="Position"/> is relative to the buffer and <see cref="AbsPosition"/> is the file position. <see cref="ChunkEnd"/> gives the absolute chunk boundary.
     /// </summary>
-    protected bool IsChunkBuffered => isUsingBufferReader;
+    protected bool IsChunkBuffered { get; private set; }
 
     /// <summary>Absolute start of the chunk being read; only valid while <see cref="IsChunkBuffered"/>.</summary>
     protected long ChunkStart => bufferBinaryReader.ChunkStartPosition;
@@ -65,14 +64,14 @@ public class AdaptiveBinaryReader : IBinaryReader
     {
         get
         {
-            if (isUsingBufferReader)
+            if (IsChunkBuffered)
                 return bufferBinaryReader.Position;
             else
                 return Stream.Position;
         }
         set
         {
-            if (isUsingBufferReader)
+            if (IsChunkBuffered)
                 bufferBinaryReader.Position = value;
             else
                 fileBinaryReader.Position = value;
@@ -82,14 +81,14 @@ public class AdaptiveBinaryReader : IBinaryReader
     {
         get
         {
-            if (isUsingBufferReader)
+            if (IsChunkBuffered)
                 return bufferBinaryReader.ChunkStartPosition + bufferBinaryReader.Position - 8;
             else
                 return Stream.Position;
         }
         set
         {
-            if (isUsingBufferReader)
+            if (IsChunkBuffered)
             {
                 if (value < 0 || value > Length)
                     throw new IOException("Reading out of bounds.");
@@ -155,119 +154,119 @@ public class AdaptiveBinaryReader : IBinaryReader
 
     public byte ReadByte()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadByte();
         else
             return fileBinaryReader.ReadByte();
     }
     internal void ReadExactly(Span<byte> destination)
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             bufferBinaryReader.ReadExactly(destination);
         else
             fileBinaryReader.ReadExactly(destination);
     }
     public virtual bool ReadBoolean()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadBoolean();
         else
             return fileBinaryReader.ReadBoolean();
     }
     public string ReadChars(int count)
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadChars(count);
         else
             return fileBinaryReader.ReadChars(count);
     }
     public byte[] ReadBytes(int count)
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadBytes(count);
         else
             return fileBinaryReader.ReadBytes(count);
     }
     public short ReadInt16()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadInt16();
         else
             return fileBinaryReader.ReadInt16();
     }
     public ushort ReadUInt16()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadUInt16();
         else
             return fileBinaryReader.ReadUInt16();
     }
     public int ReadInt24()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadInt24();
         else
             return fileBinaryReader.ReadInt24();
     }
     public uint ReadUInt24()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadUInt24();
         else
             return fileBinaryReader.ReadUInt24();
     }
     public int ReadInt32()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadInt32();
         else
             return fileBinaryReader.ReadInt32();
     }
     public uint ReadUInt32()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadUInt32();
         else
             return fileBinaryReader.ReadUInt32();
     }
     public float ReadSingle()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadSingle();
         else
             return fileBinaryReader.ReadSingle();
     }
     public double ReadDouble()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadDouble();
         else
             return fileBinaryReader.ReadDouble();
     }
     public long ReadInt64()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadInt64();
         else
             return fileBinaryReader.ReadInt64();
     }
     public ulong ReadUInt64()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadUInt64();
         else
             return fileBinaryReader.ReadUInt64();
     }
     public string ReadGMString()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             return bufferBinaryReader.ReadGMString();
         else
             return fileBinaryReader.ReadGMString();
     }
     public void SkipGMString()
     {
-        if (isUsingBufferReader)
+        if (IsChunkBuffered)
             bufferBinaryReader.SkipGMString();
         else
             fileBinaryReader.SkipGMString();

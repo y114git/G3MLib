@@ -5,7 +5,6 @@ using System.Reflection;
 using G3MLib.DataFile.Compiler;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Util;
-using G3MLib.Modding.Internal;
 
 namespace G3MLib.DataFile;
 
@@ -443,7 +442,7 @@ public class GameMakerReader : AdaptiveBinaryReader
 
         var formOffset = AbsPosition;
         ThrowIfNotFormHeader();
-        var name = ReadChars(4);
+        ReadChars(4);
         var length = ReadUInt32();
         if (length > Length - Position)
             throw new IOException(DataFileErrors.Truncated);

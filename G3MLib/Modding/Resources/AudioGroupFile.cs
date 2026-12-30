@@ -2,7 +2,6 @@ using System.IO;
 using System.Text;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
-using G3MLib.Modding.Internal;
 
 namespace G3MLib.Modding.Resources;
 

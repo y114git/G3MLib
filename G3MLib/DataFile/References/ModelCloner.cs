@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Reflection;
-using G3MLib.DataFile.Models;
 
 namespace G3MLib.DataFile.References;
 
@@ -31,7 +30,7 @@ internal sealed class ModelCloner(HashSet<object> shared, Func<object, bool> isO
             // A struct is copied by value, but a model reference inside it still points at the source
             return HoldsModel(type) ? CloneStruct(value, type) : value;
         }
-        if (value is string || value is Type || value is Delegate)
+        if (value is string or Type or Delegate)
         {
             return value;
         }

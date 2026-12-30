@@ -1,10 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
-using System.Threading;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.Packages;
 

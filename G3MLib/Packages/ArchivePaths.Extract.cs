@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using ICSharpCode.SharpZipLib.Checksum;
 using SharpCompress.Archives;
 using SharpCompress.Archives.GZip;
@@ -239,7 +235,7 @@ public sealed partial class ArchivePaths
                 using var input = zip.GetInputStream(entry);
                 CopyBounded(input, target, available, entry.Size, entry.AESKeySize > 0 && entry.Crc == 0 ? null : entry.Crc);
             }
-            catch (Exception e) when (e is not OperationCanceledException && e is not IOException)
+            catch (Exception e) when (e is not OperationCanceledException and not IOException)
             {
                 throw new InvalidDataException("Incorrect archive password.", e);
             }

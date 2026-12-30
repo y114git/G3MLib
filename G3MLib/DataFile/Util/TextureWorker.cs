@@ -2,7 +2,6 @@ using ImageMagick;
 using System.Collections.Concurrent;
 using System.IO;
 using G3MLib.DataFile.Models;
-using G3MLib.Modding.Logging;
 
 namespace G3MLib.DataFile.Util;
 
