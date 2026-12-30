@@ -14,6 +14,9 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    env:
+      # Some Windows runners have parts of the Android workload, which would switch the Android build on.
+      G3MLibAndroid: false
     strategy:
       fail-fast: false
       matrix:
