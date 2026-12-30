@@ -4,7 +4,9 @@ using System.Text;
 using G3MLib.DataFile.Legacy;
 using G3MLib.DataFile.Util;
 using Microsoft.CodeAnalysis;
+#if !MOBILE
 using Microsoft.CodeAnalysis.CSharp.Scripting;
+#endif
 using Microsoft.CodeAnalysis.Scripting;
 
 namespace G3MLib.DataFile.Scripting;

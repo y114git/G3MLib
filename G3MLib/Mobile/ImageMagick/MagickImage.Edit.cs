@@ -1,4 +1,3 @@
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace ImageMagick;
@@ -20,7 +19,7 @@ public partial class MagickImage
 
         var (w, h) = (checked((int)width), checked((int)height));
         var pixels = new byte[checked(w * h * 4)];
-        var source = MemoryMarshal.Cast<byte, uint>(_rgba);
+        var source = MemoryMarshal.Cast<byte, uint>(Rgba);
         var target = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
         // The columns of the area that lie on the picture
         var from = (int)Math.Clamp(-(long)x, 0, w);
@@ -51,7 +50,7 @@ public partial class MagickImage
         {
             srcWidth = other.Columns;
             srcHeight = other.Rows;
-            srcRgba = other._rgba;
+            srcRgba = other.Rgba;
         }
         else
         {
@@ -73,7 +72,7 @@ public partial class MagickImage
         for (var row = 0; row < copyHeight; row++)
         {
             var source = srcRgba.AsSpan(((srcStartY + row) * srcWidth + srcStartX) * 4, copyWidth * 4);
-            var target = _rgba.AsSpan(((dstStartY + row) * Columns + dstStartX) * 4, copyWidth * 4);
+            var target = Rgba.AsSpan(((dstStartY + row) * Columns + dstStartX) * 4, copyWidth * 4);
             Draw(source, target, compose);
         }
     }
@@ -105,7 +104,7 @@ public partial class MagickImage
         var (w, h, pixels) = SliceArea(geometry.X, geometry.Y, geometry.Width, geometry.Height);
         Columns = w;
         Rows = h;
-        _rgba = pixels;
+        Rgba = pixels;
     }
 
     public void Crop(uint width, uint height) => Crop(new MagickGeometry(width, height));
@@ -156,7 +155,7 @@ public partial class MagickImage
             return;
         }
 
-        (Columns, Rows, _rgba) = (1, 1, [255, 255, 255, 0]);
+        (Columns, Rows, Rgba) = (1, 1, [255, 255, 255, 0]);
     }
 
     public void Border(uint size)
@@ -164,7 +163,7 @@ public partial class MagickImage
         var (width, height) = ValidateSize(Width + 2 * size, Height + 2 * size);
         using var framed = new MagickImage(BorderColor ?? MagickColors.Transparent, (uint)width, (uint)height);
         framed.Composite(this, (int)size, (int)size, Compose);
-        (Columns, Rows, _rgba) = (width, height, framed._rgba);
+        (Columns, Rows, Rgba) = (width, height, framed.Rgba);
     }
 
     // A picture has no offset on a larger canvas here.
@@ -191,13 +190,13 @@ public partial class MagickImage
         var copyHeight = Math.Min(Rows - srcStartY, newHeight - dstStartY);
         for (var row = 0; copyWidth > 0 && row < copyHeight; row++)
         {
-            var source = _rgba.AsSpan(((srcStartY + row) * Columns + srcStartX) * 4, copyWidth * 4);
+            var source = Rgba.AsSpan(((srcStartY + row) * Columns + srcStartX) * 4, copyWidth * 4);
             Draw(source, result.AsSpan(((dstStartY + row) * newWidth + dstStartX) * 4, copyWidth * 4), Compose);
         }
 
         Columns = newWidth;
         Rows = newHeight;
-        _rgba = result;
+        Rgba = result;
     }
 
     // Like Magick.NET, the size is a box to fit in: the picture keeps its proportions.
@@ -208,10 +207,10 @@ public partial class MagickImage
         if (newWidth == Columns && newHeight == Rows)
             return;
 
-        _rgba = method switch
+        Rgba = method switch
         {
-            PixelInterpolateMethod.Bilinear => Resampler.Bilinear(_rgba, Columns, Rows, newWidth, newHeight),
-            PixelInterpolateMethod.Nearest => Resampler.Nearest(_rgba, Columns, Rows, newWidth, newHeight),
+            PixelInterpolateMethod.Bilinear => Resampler.Bilinear(Rgba, Columns, Rows, newWidth, newHeight),
+            PixelInterpolateMethod.Nearest => Resampler.Nearest(Rgba, Columns, Rows, newWidth, newHeight),
             _ => throw new NotSupportedException($"Interpolation method '{method}' is not available on Android."),
         };
         Columns = newWidth;
@@ -227,7 +226,7 @@ public partial class MagickImage
         if (newWidth == Columns && newHeight == Rows)
             return;
 
-        _rgba = Resampler.Resize(_rgba, Columns, Rows, newWidth, newHeight);
+        Rgba = Resampler.Resize(Rgba, Columns, Rows, newWidth, newHeight);
         Columns = newWidth;
         Rows = newHeight;
     }
@@ -272,8 +271,8 @@ public partial class MagickImage
 
         var left = Math.Max(0, x);
         var top = Math.Max(0, y);
-        var right = (int)Math.Min(Columns, (long)x + width);
-        var bottom = (int)Math.Min(Rows, (long)y + height);
+        var right = (int)Math.Min(Columns, x + width);
+        var bottom = (int)Math.Min(Rows, y + height);
         var sliceWidth = right - left;
         var sliceHeight = bottom - top;
         if (sliceWidth <= 0 || sliceHeight <= 0)
@@ -283,7 +282,7 @@ public partial class MagickImage
         for (var row = 0; row < sliceHeight; row++)
         {
             Buffer.BlockCopy(
-                _rgba, ((top + row) * Columns + left) * 4,
+                Rgba, ((top + row) * Columns + left) * 4,
                 result, row * sliceWidth * 4,
                 sliceWidth * 4);
         }
@@ -293,7 +292,7 @@ public partial class MagickImage
     // All fully clear pixels count as the same color.
     private uint PixelAt(int x, int y)
     {
-        var pixel = MemoryMarshal.Read<uint>(_rgba.AsSpan((y * Columns + x) * 4));
+        var pixel = MemoryMarshal.Read<uint>(Rgba.AsSpan((y * Columns + x) * 4));
         return pixel >> 24 == 0 ? 0 : pixel;
     }
 

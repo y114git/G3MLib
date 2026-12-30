@@ -220,9 +220,8 @@ internal static class PictureCodec
         fixed (byte* ptr = rgba)
         {
             using var pixmap = new SKPixmap(info, (IntPtr)ptr, width * 4);
-            using var encoded = pixmap.Encode(format, quality);
-            if (encoded is null)
-                throw new MagickException($"The picture could not be encoded as {format}.");
+            using var encoded = pixmap.Encode(format, quality)
+                ?? throw new MagickException($"The picture could not be encoded as {format}.");
             return encoded.ToArray();
         }
     }

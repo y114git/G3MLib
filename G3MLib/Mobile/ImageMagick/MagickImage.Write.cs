@@ -7,8 +7,8 @@ public partial class MagickImage
     public byte[] ToByteArray() => ToByteArray(Format);
 
     public byte[] ToByteArray(MagickFormat format) => format == MagickFormat.Gif && Columns > 0
-        ? GifEncoder.Encode([(Columns, Rows, _rgba, this)])
-        : PictureCodec.Encode(Columns, Rows, _rgba, format);
+        ? GifEncoder.Encode([(Columns, Rows, Rgba, this)])
+        : PictureCodec.Encode(Columns, Rows, Rgba, format);
 
     /// <summary>Writes the picture in the format of the file's extension, or in its own format when the extension names none.</summary>
     public void Write(string fileName)

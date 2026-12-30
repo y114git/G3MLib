@@ -26,8 +26,14 @@ public sealed class ResourceHashPositionTests
         var item = new GameMakerTexturePageItem
         {
             Name = data.Strings.MakeString("PageItem 0"),
-            SourceX = frameX, SourceY = 0, SourceWidth = 4, SourceHeight = 4,
-            TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4,
+            SourceX = frameX,
+            SourceY = 0,
+            SourceWidth = 4,
+            SourceHeight = 4,
+            TargetWidth = 4,
+            TargetHeight = 4,
+            BoundingWidth = 4,
+            BoundingHeight = 4,
             TexturePage = page,
         };
         data.TexturePageItems.Add(item);

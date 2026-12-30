@@ -6,7 +6,6 @@ namespace ImageMagick;
 public partial class MagickImage : IMagickImage<byte>
 {
     private readonly MagickSettings _settings = new();
-    private byte[] _rgba = [];
 
     public MagickImage()
     {
@@ -19,14 +18,14 @@ public partial class MagickImage : IMagickImage<byte>
         {
             Columns = other.Columns;
             Rows = other.Rows;
-            _rgba = (byte[])other._rgba.Clone();
+            Rgba = (byte[])other.Rgba.Clone();
         }
         else
         {
             Columns = checked((int)image.Width);
             Rows = checked((int)image.Height);
             using var pixels = image.GetPixels();
-            _rgba = pixels.ToByteArray(PixelMapping.RGBA) ?? new byte[Columns * Rows * 4];
+            Rgba = pixels.ToByteArray(PixelMapping.RGBA) ?? new byte[Columns * Rows * 4];
         }
 
         CopyMetadataFrom(image);
@@ -38,12 +37,12 @@ public partial class MagickImage : IMagickImage<byte>
         var (w, h) = ValidateSize(width, height);
         Columns = w;
         Rows = h;
-        _rgba = new byte[w * h * 4];
-        Fill(_rgba, color);
+        Rgba = new byte[w * h * 4];
+        Fill(Rgba, color);
     }
 
     public MagickImage(byte[] data)
-        : this(data, (IMagickReadSettings<byte>?)null)
+        : this(data, null)
     {
     }
 
@@ -53,7 +52,7 @@ public partial class MagickImage : IMagickImage<byte>
         var (width, height, rgba, format) = PictureCodec.Decode(data, readSettings);
         Columns = width;
         Rows = height;
-        _rgba = rgba;
+        Rgba = rgba;
         Format = format;
         ApplyReadSettings(readSettings);
     }
@@ -75,7 +74,7 @@ public partial class MagickImage : IMagickImage<byte>
         var (width, height, rgba, format) = PictureCodec.Decode(bytes, readSettings);
         Columns = width;
         Rows = height;
-        _rgba = rgba;
+        Rgba = rgba;
         Format = format;
         ApplyReadSettings(readSettings);
     }
@@ -84,7 +83,7 @@ public partial class MagickImage : IMagickImage<byte>
     {
         Columns = width;
         Rows = height;
-        _rgba = rgba;
+        Rgba = rgba;
         Format = format;
     }
 
@@ -92,7 +91,7 @@ public partial class MagickImage : IMagickImage<byte>
 
     internal int Rows { get; private set; }
 
-    internal byte[] Rgba => _rgba;
+    internal byte[] Rgba { get; private set; } = [];
 
     public uint AnimationDelay { get; set; }
 
@@ -129,7 +128,7 @@ public partial class MagickImage : IMagickImage<byte>
     public IUnsafePixelCollection<byte> GetPixelsUnsafe() => new PixelCollection(this);
     public void Dispose()
     {
-        _rgba = [];
+        Rgba = [];
         Columns = 0;
         Rows = 0;
         GC.SuppressFinalize(this);

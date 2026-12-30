@@ -31,7 +31,7 @@ public static class GitVersion
         }
         catch (Exception ex) when (ex is IOException or ArgumentException)
         {
-         // the embedded version text is optional, UnknownVersion is returned instead
+            // the embedded version text is optional, UnknownVersion is returned instead
         }
 
         return UnknownVersion;

@@ -1,5 +1,3 @@
-using System.IO;
-
 namespace ImageMagick;
 
 public partial class MagickImage
@@ -38,7 +36,7 @@ public partial class MagickImage
 
         Columns = width;
         Rows = height;
-        _rgba = pixels;
+        Rgba = pixels;
         // Real Magick.NET leaves ReadPixels in MIFF rather than raw RGBA/BGRA; Unknown makes a default write emit PNG instead of raw bytes.
         Format = MagickFormat.Unknown;
     }

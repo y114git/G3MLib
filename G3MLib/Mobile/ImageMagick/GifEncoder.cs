@@ -23,13 +23,13 @@ internal static class GifEncoder
         writer.Write("GIF89a"u8);
         writer.Write((ushort)width);
         writer.Write((ushort)height);
-        writer.Write([(byte)0x70, (byte)0, (byte)0]); // 8 bits per color, no shared palette
+        writer.Write([0x70, 0, 0]); // 8 bits per color, no shared palette
         var runs = frames[0].Image.AnimationIterations;
         if (frames.Count > 1 && runs != 1)
         {
-            writer.Write([(byte)0x21, (byte)0xFF, (byte)11]);
+            writer.Write([0x21, 0xFF, 11]);
             writer.Write("NETSCAPE2.0"u8);
-            writer.Write([(byte)3, (byte)1]);
+            writer.Write([3, 1]);
             // The file counts the repeats after the first run; 0 repeats forever
             writer.Write((ushort)Math.Min(ushort.MaxValue, Math.Max(1, runs) - 1));
             writer.Write((byte)0);
@@ -38,9 +38,9 @@ internal static class GifEncoder
         foreach (var (frameWidth, frameHeight, rgba, image) in frames)
         {
             var (palette, indexes) = Quantize(rgba);
-            writer.Write([(byte)0x21, (byte)0xF9, (byte)4, (byte)((int)image.GifDisposeMethod << 2 | 1)]);
+            writer.Write([0x21, 0xF9, 4, (byte)((int)image.GifDisposeMethod << 2 | 1)]);
             writer.Write((ushort)Math.Min(ushort.MaxValue, image.AnimationDelay));
-            writer.Write([(byte)0, (byte)0, (byte)0x2C]); // index 0 is the clear color
+            writer.Write([0, 0, 0x2C]); // index 0 is the clear color
             writer.Write(0); // at the top left corner
             writer.Write((ushort)frameWidth);
             writer.Write((ushort)frameHeight);

@@ -41,7 +41,7 @@ internal sealed class PixelCollection(MagickImage image) : IUnsafePixelCollectio
     public ReadOnlySpan<byte> GetReadOnlyArea(int x, int y, uint width, uint height)
     {
         var columns = image.Columns;
-        if (x < 0 || y < 0 || (long)x + width > columns || (long)y + height > image.Rows)
+        if (x < 0 || y < 0 || x + width > columns || y + height > image.Rows)
             throw new MagickException("The area is outside the picture.");
         if (x == 0 && width == columns)
             return image.Rgba.AsSpan(y * columns * 4, (int)height * columns * 4);
