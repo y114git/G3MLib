@@ -35,6 +35,7 @@
 - A room whose asset layer lacks one of its lists stays readable after saving.
 - Scripts can use `dynamic`. Before, they did not compile.
 - A failed or cancelled xdelta run leaves no partial file.
+- Saving waits up to two seconds when a virus scan or a sync client holds the old file, instead of failing at once.
 
 ## [1.1.10] - 2026-12-11
 
