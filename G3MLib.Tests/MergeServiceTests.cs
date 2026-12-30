@@ -452,9 +452,9 @@ public sealed class MergeServiceTests
             Assert.True(applied.Success, applied.Error);
 
             using var result = Read(second);
-            Assert.Equal(0, result.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX);
-            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture!.SourceX);
-            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture!.SourceX);
+            Assert.Equal(0, result.Sprites.ByName("spr_base").Textures[0].Texture.SourceX);
+            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture.SourceX);
+            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture.SourceX);
             Assert.Equal(3, result.TexturePageItems.Count);
         }
         finally
@@ -482,7 +482,7 @@ public sealed class MergeServiceTests
             using (var data = Read(original))
             {
                 var gone = data.Sprites.ByName("spr_gone");
-                data.TexturePageItems.Remove(gone.Textures[0].Texture!);
+                data.TexturePageItems.Remove(gone.Textures[0].Texture);
                 data.Sprites.Remove(gone);
                 AddSpriteWithFrame(data, "spr_new", 2);
                 expectedItems = data.TexturePageItems.Count;
@@ -497,7 +497,7 @@ public sealed class MergeServiceTests
 
             using var result = Read(output);
             Assert.Null(result.Sprites.ByName("spr_gone"));
-            Assert.Equal(2, result.Sprites.ByName("spr_new").Textures[0].Texture!.SourceX);
+            Assert.Equal(2, result.Sprites.ByName("spr_new").Textures[0].Texture.SourceX);
             Assert.Equal(expectedItems, result.TexturePageItems.Count);
         }
         finally
@@ -594,8 +594,8 @@ public sealed class MergeServiceTests
             Assert.True(applied.Success, applied.Error);
 
             using var result = Read(second);
-            Assert.Equal(1, result.Backgrounds.ByName("bg_first").Texture!.SourceX);
-            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture!.SourceX);
+            Assert.Equal(1, result.Backgrounds.ByName("bg_first").Texture.SourceX);
+            Assert.Equal(2, result.Sprites.ByName("spr_second").Textures[0].Texture.SourceX);
         }
         finally
         {
@@ -823,7 +823,7 @@ public sealed class MergeServiceTests
                 Write(original, data);
             }
             // Each patch draws into the shared page: the first for its new sprite, the second for its own
-            byte[] Redraw(GameMakerData data, byte value)
+            static byte[] Redraw(GameMakerData data, byte value)
             {
                 var image = new GMImage(4, 4);
                 image.GetData().AsSpan().Fill(value);
@@ -856,13 +856,13 @@ public sealed class MergeServiceTests
             var second = Path.Combine(directory, "seq2.win");
             Assert.True((await PatchService.ApplyPatchAsync(original, patches[0], first, cancellationToken: TestContext.Current.CancellationToken)).Success);
             using (var afterFirst = Read(first))
-                Assert.Equal(firstPixels, afterFirst.Sprites.ByName("spr_first").Textures[0].Texture!.TexturePage!.TextureData.Image.GetData());
+                Assert.Equal(firstPixels, afterFirst.Sprites.ByName("spr_first").Textures[0].Texture.TexturePage.TextureData.Image.GetData());
             var applied = await PatchService.ApplyPatchAsync(first, patches[1], second, verifyModifiedHash: false, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(applied.Success, applied.Error);
 
             using var result = Read(second);
-            Assert.Equal(firstPixels, result.Sprites.ByName("spr_first").Textures[0].Texture!.TexturePage!.TextureData.Image.GetData());
-            Assert.Equal(secondPixels, result.Sprites.ByName("spr_second").Textures[0].Texture!.TexturePage!.TextureData.Image.GetData());
+            Assert.Equal(firstPixels, result.Sprites.ByName("spr_first").Textures[0].Texture.TexturePage.TextureData.Image.GetData());
+            Assert.Equal(secondPixels, result.Sprites.ByName("spr_second").Textures[0].Texture.TexturePage.TextureData.Image.GetData());
         }
         finally
         {
@@ -898,7 +898,7 @@ public sealed class MergeServiceTests
             using (var data = Read(original))
             {
                 var page = data.EmbeddedTextures[0];
-                (page.TextureExternal, page.TextureData, page.TextureWidth, page.TextureHeight, page.IndexInGroup, page.ExternalBlockSize) = (true, null!, 64, 32, 2, 900);
+                (page.TextureExternal, page.TextureData, page.TextureWidth, page.TextureHeight, page.IndexInGroup, page.ExternalBlockSize) = (true, null, 64, 32, 2, 900);
                 AddSpriteWithFrame(data, "spr_second", 2);
                 Write(secondMod, data);
             }
@@ -917,10 +917,10 @@ public sealed class MergeServiceTests
             Assert.True(applied.Success, applied.Error);
 
             using var result = Read(second);
-            var firstPage = result.Sprites.ByName("spr_first").Textures[0].Texture!.TexturePage!;
+            var firstPage = result.Sprites.ByName("spr_first").Textures[0].Texture.TexturePage;
             Assert.False(firstPage.TextureExternal);
             Assert.Equal(firstPixels, firstPage.TextureData.Image.GetData());
-            Assert.True(result.Sprites.ByName("spr_second").Textures[0].Texture!.TexturePage!.TextureExternal);
+            Assert.True(result.Sprites.ByName("spr_second").Textures[0].Texture.TexturePage.TextureExternal);
         }
         finally
         {
@@ -986,7 +986,7 @@ public sealed class MergeServiceTests
             var secondMod = Path.Combine(directory, "second.win");
             using (var data = Read(original))
             {
-                data.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX = 3;
+                data.Sprites.ByName("spr_base").Textures[0].Texture.SourceX = 3;
                 Write(secondMod, data);
             }
             var patches = new List<string>();
@@ -1004,8 +1004,8 @@ public sealed class MergeServiceTests
             Assert.True(applied.Success, applied.Error);
 
             using var result = Read(second);
-            Assert.Equal(3, result.Sprites.ByName("spr_base").Textures[0].Texture!.SourceX);
-            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture!.SourceX);
+            Assert.Equal(3, result.Sprites.ByName("spr_base").Textures[0].Texture.SourceX);
+            Assert.Equal(1, result.Sprites.ByName("spr_first").Textures[0].Texture.SourceX);
         }
         finally
         {
@@ -1351,7 +1351,7 @@ public sealed class MergeServiceTests
     public void TextureSlotsLeaveAnExternalPageThePatchOnlyDescribesInPlace()
     {
         using var data = GameMakerData.CreateNew2026LTS();
-        data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = null!, TextureWidth = 64, TextureHeight = 32 });
+        data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = null, TextureWidth = 64, TextureHeight = 32 });
         AddSpriteWithFrame(data, "spr_earlier", 0);
         var pfs = new PatchFileSystem();
         pfs.AddTextFile("Helpers/asset_order.txt", "@@sprites@@\nspr_patch\n");

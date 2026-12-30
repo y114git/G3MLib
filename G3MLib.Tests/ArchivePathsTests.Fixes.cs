@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.IO.Compression;
 using G3MLib.Packages;
 
@@ -98,9 +97,9 @@ public sealed partial class ArchivePathsTests
 
         using var built = ZipFile.OpenRead(file);
         Assert.Equal("about the archive", built.Comment);
-        Assert.Equal(mode, built.GetEntry("bin/game")!.ExternalAttributes);
-        Assert.Equal("the program", built.GetEntry("bin/game")!.Comment);
-        Assert.Equal(mode, built.GetEntry("data.win")!.ExternalAttributes);
+        Assert.Equal(mode, built.GetEntry("bin/game").ExternalAttributes);
+        Assert.Equal("the program", built.GetEntry("bin/game").Comment);
+        Assert.Equal(mode, built.GetEntry("data.win").ExternalAttributes);
     }
 
     [Fact]
@@ -129,8 +128,8 @@ public sealed partial class ArchivePathsTests
         using var stream = File.OpenRead(file);
         var entries = ZipRewrite.Read(stream);
         Assert.Equal(3, entries.Count);
-        Assert.Equal(0x82, entries[0].OldName![3]);
-        Assert.Equal(0x82, entries[1].OldName![1]);
+        Assert.Equal(0x82, entries[0].OldName[3]);
+        Assert.Equal(0x82, entries[1].OldName[1]);
         Assert.Equal(0, entries[2].Method);
     }
 

@@ -38,7 +38,7 @@ public sealed class ResourceCloneServiceTests
     {
         using var data = Load(fixture);
         var before = Save(data);
-        var validBefore = G3MLib.Modding.Integrity.DataIntegrityService.ValidateOnly(data).Errors.Count;
+        var validBefore = Modding.Integrity.DataIntegrityService.ValidateOnly(data).Errors.Count;
         List<ResourceClone> clones = [];
         var number = 0;
         foreach (var resource in Clonable(data).ToList())
@@ -55,7 +55,7 @@ public sealed class ResourceCloneServiceTests
         }
         Assert.NotEmpty(clones);
 
-        Assert.Equal(validBefore, G3MLib.Modding.Integrity.DataIntegrityService.ValidateOnly(data).Errors.Count);
+        Assert.Equal(validBefore, Modding.Integrity.DataIntegrityService.ValidateOnly(data).Errors.Count);
         var withClones = Save(data);
         using (MemoryStream stream = new(withClones))
         {

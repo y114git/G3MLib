@@ -20,7 +20,7 @@ public sealed class ContentCheckTests
 
     private static void Write(string path, GameMakerData data)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
         using var stream = File.Create(path);
         GameMakerIO.Write(stream, data);
     }
@@ -61,7 +61,7 @@ public sealed class ContentCheckTests
     // A page the data file keeps in a texture group file that is not there.
     private static GameMakerEmbeddedTexture MissingPage(GameMakerData data)
     {
-        var page = new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 1"), TextureExternal = true, TextureData = null!, TextureWidth = 8, TextureHeight = 4, IndexInGroup = 1, ExternalBlockSize = 100 };
+        var page = new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 1"), TextureExternal = true, TextureData = null, TextureWidth = 8, TextureHeight = 4, IndexInGroup = 1, ExternalBlockSize = 100 };
         data.EmbeddedTextures.Add(page);
         return page;
     }
@@ -100,7 +100,7 @@ public sealed class ContentCheckTests
         var result = await DiffService.CompareAsync(first, second, report, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
-        var sprites = result.ByType!["Sprites"];
+        var sprites = result.ByType["Sprites"];
         Assert.Equal((1, 1), (sprites.Changed, sprites.NotCompared));
         Assert.Equal(1, result.TotalNotCompared);
         Assert.Contains(result.Warnings, w => w.Contains("not compared", StringComparison.Ordinal));
@@ -135,9 +135,9 @@ public sealed class ContentCheckTests
 
         var ct = TestContext.Current.CancellationToken;
         var paintedDiff = await DiffService.CompareAsync(original, repainted, Path.Combine(dir.Path, "painted.md"), cancellationToken: ct);
-        Assert.Equal(1, paintedDiff.ByType!["Backgrounds"].Changed);
+        Assert.Equal(1, paintedDiff.ByType["Backgrounds"].Changed);
         var movedDiff = await DiffService.CompareAsync(original, moved, Path.Combine(dir.Path, "moved.md"), cancellationToken: ct);
-        Assert.False(movedDiff.ByType!.ContainsKey("Backgrounds"));
+        Assert.False(movedDiff.ByType.ContainsKey("Backgrounds"));
 
         var patch = Path.Combine(dir.Path, "paint.g3mpatch");
         Assert.True((await PatchService.CreatePatchAsync(original, repainted, patch, cancellationToken: ct)).Success);
@@ -209,7 +209,7 @@ public sealed class ContentCheckTests
             data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("mus_a"), Type = data.Strings.MakeString(".ogg"), File = data.Strings.MakeString("mus_a.ogg"), AudioID = -1, Flags = GameMakerSound.AudioEntryFlags.Regular, AudioGroup = data.AudioGroups[0] });
             Write(first, data);
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(second)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(second));
         File.Copy(first, second);
         var ct = TestContext.Current.CancellationToken;
         await File.WriteAllBytesAsync(Path.Combine(dir.Path, "v1", "mus_a.ogg"), [1, 2, 3], ct);
@@ -218,14 +218,14 @@ public sealed class ContentCheckTests
 
         var report = Path.Combine(dir.Path, "diff.md");
         var changed = await DiffService.CompareAsync(first, second, report, DiffReportMode.Standard, cache, ct);
-        Assert.Equal(1, changed.ByType!["Sounds"].Changed);
+        Assert.Equal(1, changed.ByType["Sounds"].Changed);
         Assert.Contains("Pictures and audio kept in files next to them can still differ", await File.ReadAllTextAsync(report, ct), StringComparison.Ordinal);
         Assert.NotNull(G3MCacheService.TryReadDataCache(second, cache));
 
         File.Delete(Path.Combine(dir.Path, "v2", "mus_a.ogg"));
         Assert.Null(G3MCacheService.TryReadDataCache(second, cache));
         var missing = await DiffService.CompareAsync(first, second, report, DiffReportMode.Standard, cache, ct);
-        Assert.Equal((0, 1), (missing.ByType!["Sounds"].Changed, missing.ByType["Sounds"].NotCompared));
+        Assert.Equal((0, 1), (missing.ByType["Sounds"].Changed, missing.ByType["Sounds"].NotCompared));
         Assert.Contains("mus_a.ogg` (missing)", await File.ReadAllTextAsync(report, ct), StringComparison.Ordinal);
     }
 
@@ -246,7 +246,7 @@ public sealed class ContentCheckTests
             Write(second, data);
         }
         var result = await DiffService.CompareAsync(first, second, Path.Combine(dir.Path, "diff.md"), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal((1, 0), (result.ByType!["Sprites"].Changed, result.ByType["Sprites"].NotCompared));
+        Assert.Equal((1, 0), (result.ByType["Sprites"].Changed, result.ByType["Sprites"].NotCompared));
     }
 
     // A streamed sound may belong to an audio group and may name its file without .ogg; the game then plays the .ogg file.
@@ -263,7 +263,7 @@ public sealed class ContentCheckTests
             data.Sounds.Add(new GameMakerSound { Name = data.Strings.MakeString("mus_g"), Type = data.Strings.MakeString(".ogg"), File = data.Strings.MakeString("mus_g"), AudioID = -1, GroupID = 1, Flags = GameMakerSound.AudioEntryFlags.Regular, AudioGroup = data.AudioGroups[1] });
             Write(first, data);
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(second)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(second));
         File.Copy(first, second);
         var ct = TestContext.Current.CancellationToken;
         await File.WriteAllBytesAsync(Path.Combine(dir.Path, "v1", "mus_g.ogg"), [1, 2, 3], ct);
@@ -272,14 +272,14 @@ public sealed class ContentCheckTests
         var report = Path.Combine(dir.Path, "diff.md");
 
         var changed = await DiffService.CompareAsync(first, second, report, DiffReportMode.Standard, cache, ct);
-        Assert.Equal((1, 0), (changed.ByType!["Sounds"].Changed, changed.ByType["Sounds"].NotCompared));
+        Assert.Equal((1, 0), (changed.ByType["Sounds"].Changed, changed.ByType["Sounds"].NotCompared));
         Assert.NotNull(G3MCacheService.TryReadDataCache(second, cache));
 
         // The bare name now exists, so the game plays it instead of mus_g.ogg.
         await File.WriteAllBytesAsync(Path.Combine(dir.Path, "v2", "mus_g"), [1, 2, 3], ct);
         Assert.Null(G3MCacheService.TryReadDataCache(second, cache));
         var same = await DiffService.CompareAsync(first, second, report, DiffReportMode.Standard, cache, ct);
-        Assert.False(same.ByType!.ContainsKey("Sounds"));
+        Assert.False(same.ByType.ContainsKey("Sounds"));
     }
 
     private sealed class TempDirectory : IDisposable

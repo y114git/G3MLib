@@ -26,7 +26,7 @@ public sealed class ProjectSoundImportTests
             export.Export(clearMarkedAssets: true);
 
             var soundJson = Directory.EnumerateFiles(directory, "snd_new.json", SearchOption.AllDirectories).Single();
-            var json = JsonNode.Parse(File.ReadAllText(soundJson))!;
+            var json = JsonNode.Parse(File.ReadAllText(soundJson));
             json["GroupID"] = 2;
             File.WriteAllText(soundJson, json.ToJsonString());
             File.WriteAllBytes(Path.ChangeExtension(soundJson, ".ogg"), [1, 2, 3]);

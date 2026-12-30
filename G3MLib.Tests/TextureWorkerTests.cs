@@ -46,7 +46,7 @@ public sealed class TextureWorkerTests
 
         Assert.Equal((width, height), (area.Width, area.Height));
         using var read = area.GetPixels();
-        Assert.Equal(expected, string.Concat(Enumerable.Range(0, (int)(width * height)).Select(i => read.GetPixel(i % (int)width, i / (int)width)!.ToColor()!.R)));
+        Assert.Equal(expected, string.Concat(Enumerable.Range(0, (int)(width * height)).Select(i => read.GetPixel(i % (int)width, i / (int)width).ToColor().R)));
     }
 
     [Fact]

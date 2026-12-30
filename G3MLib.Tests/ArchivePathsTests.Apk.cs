@@ -56,7 +56,7 @@ public sealed partial class ArchivePathsTests
         using var dsa = DSA.Create(2048);
         var subject = new CertificateRequest(new X500DistinguishedName("CN=Mine"), new PublicKey(dsa), HashAlgorithmName.SHA256);
         var signer = X509SignatureGenerator.CreateForRSA(issuer, RSASignaturePadding.Pkcs1);
-        using var certificate = subject.Create(new X500DistinguishedName("CN=Issuer"), signer, now, now.AddDays(1), new byte[] { 1 });
+        using var certificate = subject.Create(new X500DistinguishedName("CN=Issuer"), signer, now, now.AddDays(1), [1]);
         var path = dir.File("mine.pem");
         File.WriteAllText(path, certificate.ExportCertificatePem() + "\n" + dsa.ExportPkcs8PrivateKeyPem());
         var error = Assert.Throws<CryptographicException>(() => ApkPackage.KeyPem(path, null));
@@ -140,9 +140,9 @@ public sealed partial class ArchivePathsTests
     {
         var apksigner = FindApksigner();
         Assert.SkipWhen(apksigner is null, "apksigner was not found.");
-        var start = new ProcessStartInfo(apksigner!) { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(apksigner) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in (string[])["verify", "--min-sdk-version", minSdk, "--max-sdk-version", maxSdk, apk]) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
+        using var process = Process.Start(start);
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         await process.WaitForExitAsync(TestContext.Current.CancellationToken);

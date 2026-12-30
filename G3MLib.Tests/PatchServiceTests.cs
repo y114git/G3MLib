@@ -44,7 +44,7 @@ public class PatchServiceTests
             }
             var created = await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(created.Success, created.Error);
-            using (var archive = System.IO.Compression.ZipFile.Open(patch, System.IO.Compression.ZipArchiveMode.Update))
+            using (var archive = ZipFile.Open(patch, ZipArchiveMode.Update))
             {
                 var entry = archive.GetEntry("g3mpatch.json");
                 System.Text.Json.Nodes.JsonObject manifest;
@@ -53,10 +53,10 @@ public class PatchServiceTests
                 Assert.Equal("G3MLib", manifest["library"]["name"].GetValue<string>());
                 Assert.Equal(Modding.ModdingMetadata.LibraryVersion, manifest["library"]["version"].GetValue<string>());
                 manifest.Remove("library");
-                Assert.Null(System.Text.Json.JsonSerializer.Deserialize<G3MPatchManifest>(manifest.ToJsonString()).Library);
+                Assert.Null(JsonSerializer.Deserialize<G3MPatchManifest>(manifest.ToJsonString()).Library);
                 entry.Delete();
                 using var output = archive.CreateEntry("g3mpatch.json").Open();
-                System.Text.Json.JsonSerializer.Serialize(output, manifest);
+                JsonSerializer.Serialize(output, manifest);
             }
             var applied = await PatchService.ApplyPatchAsync(original, patch, Path.Combine(directory, "applied.win"), cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(applied.Success, applied.Error);
@@ -66,9 +66,9 @@ public class PatchServiceTests
                 UseSequentialMerge = sequential
             }, TestContext.Current.CancellationToken);
             Assert.True(result.Success, result.Error);
-            using var mergedArchive = System.IO.Compression.ZipFile.OpenRead(merged);
+            using var mergedArchive = ZipFile.OpenRead(merged);
             using var manifestStream = mergedArchive.GetEntry("g3mpatch.json").Open();
-            var mergedManifest = System.Text.Json.JsonSerializer.Deserialize<G3MPatchManifest>(manifestStream);
+            var mergedManifest = JsonSerializer.Deserialize<G3MPatchManifest>(manifestStream);
             Assert.Equal("G3MLib", mergedManifest.Library.Name);
             Assert.Equal(Modding.ModdingMetadata.LibraryVersion, mergedManifest.Library.Version);
         }
@@ -956,7 +956,7 @@ public class PatchServiceTests
 
             using var modZip = ZipFile.OpenRead(modZipPath);
             using var data = Read(originalPath);
-            using var entryStream = modZip.GetEntry("patches/mod.g3mpatch")!.Open();
+            using var entryStream = modZip.GetEntry("patches/mod.g3mpatch").Open();
             var applyResult = await PatchService.ApplyPatchAsync(data, entryStream, null, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(applyResult.Success, applyResult.Error);
@@ -1406,11 +1406,11 @@ public class PatchServiceTests
 
             using (var archive = ZipFile.Open(patchPath, ZipArchiveMode.Update))
             {
-                var manifestEntry = archive.GetEntry("g3mpatch.json")!;
+                var manifestEntry = archive.GetEntry("g3mpatch.json");
                 G3MPatchManifest manifest;
                 using (var stream = manifestEntry.Open())
-                    manifest = JsonSerializer.Deserialize<G3MPatchManifest>(stream)!;
-                manifest.Modified!.Md5 = "00000000000000000000000000000000";
+                    manifest = JsonSerializer.Deserialize<G3MPatchManifest>(stream);
+                manifest.Modified.Md5 = "00000000000000000000000000000000";
                 manifestEntry.Delete();
                 using (var writer = new StreamWriter(archive.CreateEntry("g3mpatch.json").Open(), Encoding.UTF8))
                     writer.Write(JsonSerializer.Serialize(manifest));
@@ -1659,7 +1659,7 @@ public class PatchServiceTests
         GameMakerExtension extension => int.Parse(extension.ClassName.Content, CultureInfo.InvariantCulture),
         GameMakerSprite sprite => (int)sprite.Width,
         GameMakerGameObject gameObject => gameObject.Depth,
-        GameMakerParticleSystemEmitter emitter => (int)emitter.EmitCount,
+        GameMakerParticleSystemEmitter emitter => emitter.EmitCount,
         GameMakerAudioGroup group => int.Parse(group.Path.Content, CultureInfo.InvariantCulture),
         _ => int.Parse(((GameMakerFilterEffect)resource).Value.Content, CultureInfo.InvariantCulture)
     };
@@ -1826,7 +1826,7 @@ public class PatchServiceTests
             var exported = Path.Combine(directory, "export");
             using (var data = Read(modified))
                 ResourceExportService.ExportTypes(data, exported, modified, [type], TestContext.Current.CancellationToken);
-            foreach (var (target, only, expected) in new[] { ("r1R2", (string)null, "r3R0"), ("R2", null, "r3R0"), ("R2r1", null, "r3R0"), ("r1R2", UpperName, "r1R0"), ("r1R2", LowerName, "r3R2") })
+            foreach (var (target, only, expected) in new[] { ("r1R2", null, "r3R0"), ("R2", null, "r3R0"), ("R2r1", null, "r3R0"), ("r1R2", UpperName, "r1R0"), ("r1R2", LowerName, "r3R2") })
             {
                 using var data = Read(WriteCaseOnlyPair(directory, "target.win", type, target));
                 var folder = Path.Combine(exported, type);
@@ -2316,7 +2316,7 @@ public class PatchServiceTests
     private static IList ListOf(GameMakerData data, string type) => type switch
     {
         "Tilesets" or "Backgrounds" => (IList)data.Backgrounds,
-        _ => (IList)typeof(GameMakerData).GetProperty(type)!.GetValue(data)!
+        _ => (IList)typeof(GameMakerData).GetProperty(type).GetValue(data)
     };
 
     [Theory]

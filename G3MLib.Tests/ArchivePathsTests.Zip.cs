@@ -65,7 +65,7 @@ public sealed partial class ArchivePathsTests
         File.WriteAllText(paths.Output(file + "/data.win"), "new");
         await paths.CommitAsync(TestContext.Current.CancellationToken);
         using var built = ZipFile.Open(file, ZipArchiveMode.Read, Encoding.Latin1);
-        Assert.Equal("café", built.GetEntry("keep")!.Comment);
+        Assert.Equal("café", built.GetEntry("keep").Comment);
     }
 
     [Fact]

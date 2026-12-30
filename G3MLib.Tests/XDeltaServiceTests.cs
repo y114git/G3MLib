@@ -26,7 +26,7 @@ public sealed class XDeltaServiceTests
         var missingExecutable = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         var service = new XDeltaService(missingExecutable, TimeSpan.FromSeconds(1));
 
-        var result = await service.CreatePatchAsync("original.win", "modified.win", "output.xdelta");
+        var result = await service.CreatePatchAsync("original.win", "modified.win", "output.xdelta", TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal($"xdelta executable not found: {missingExecutable}", result.Error);
@@ -52,8 +52,8 @@ public sealed class XDeltaServiceTests
             await File.WriteAllTextAsync(input, "changed", token);
             var service = new XDeltaService(tool, TimeSpan.FromSeconds(15));
             Task<XDeltaResult> Run() => create
-                ? service.CreatePatchAsync(original, input, output)
-                : service.ApplyPatchAsync(original, input, output);
+                ? service.CreatePatchAsync(original, input, output, token)
+                : service.ApplyPatchAsync(original, input, output, token);
 
             var result = await Run();
             Assert.True(result.Success, result.Error);
@@ -114,8 +114,8 @@ public sealed class XDeltaServiceTests
 
             var service = new XDeltaService(Environment.ProcessPath, TimeSpan.FromSeconds(1));
             var result = apply
-                ? await service.ApplyPatchAsync(original, other, Path.Combine(blockedDirectory, "output.win"))
-                : await service.CreatePatchAsync(original, other, Path.Combine(blockedDirectory, "output.xdelta"));
+                ? await service.ApplyPatchAsync(original, other, Path.Combine(blockedDirectory, "output.win"), TestContext.Current.CancellationToken)
+                : await service.CreatePatchAsync(original, other, Path.Combine(blockedDirectory, "output.xdelta"), TestContext.Current.CancellationToken);
 
             Assert.False(result.Success);
             Assert.NotNull(result.Error);

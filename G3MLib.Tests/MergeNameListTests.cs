@@ -81,7 +81,7 @@ public class MergeNameListTests
     {
         string[] list = ["a", "b", "c"];
         Assert.Equal(list, Merge(list, list, list));
-        Assert.Empty(Merge([], [], [])!);
+        Assert.Empty(Merge([], [], []));
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public class MergeNameListTests
         var merged = MergeService.TryNameListMerge("GlobalScripts/global_scripts.json", data,
             Encoding.UTF8.GetBytes("""{"globalInitScripts":["x"],"gameEndScripts":["e1"],"extra":1}"""),
             Encoding.UTF8.GetBytes("""{"globalInitScripts":["y"],"gameEndScripts":["e2"],"extra":2}"""));
-        using var doc = JsonDocument.Parse(merged!);
+        using var doc = JsonDocument.Parse(merged);
         Assert.Equal(["x", "y"], doc.RootElement.GetProperty("globalInitScripts").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(["e1", "e2"], doc.RootElement.GetProperty("gameEndScripts").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(2, doc.RootElement.GetProperty("extra").GetInt32());
@@ -108,15 +108,15 @@ public class MergeNameListTests
     {
         using var data = GameMakerData.CreateNew2026LTS();
         var flags = MergeService.TryNameListMerge("FeatureFlags/feature_flags.json", data, """["a"]"""u8.ToArray(), """["b"]"""u8.ToArray());
-        Assert.Equal(["a", "b"], JsonSerializer.Deserialize<string[]>(flags!));
+        Assert.Equal(["a", "b"], JsonSerializer.Deserialize<string[]>(flags));
 
         byte[] bom = [0xEF, 0xBB, 0xBF];
         var withBom = MergeService.TryNameListMerge("FeatureFlags/feature_flags.json", data, [.. bom, .. """["a"]"""u8], """["b"]"""u8.ToArray());
-        Assert.Equal(["a", "b"], JsonSerializer.Deserialize<string[]>(withBom!));
+        Assert.Equal(["a", "b"], JsonSerializer.Deserialize<string[]>(withBom));
 
         var tags = MergeService.TryNameListMerge("Tags/tags.json", data,
             """{"tags":["one"],"assetTags":[]}"""u8.ToArray(), """{"tags":["two"],"assetTags":[{"assetId":1}]}"""u8.ToArray());
-        using var doc = JsonDocument.Parse(tags!);
+        using var doc = JsonDocument.Parse(tags);
         Assert.Equal(["one", "two"], doc.RootElement.GetProperty("tags").EnumerateArray().Select(e => e.GetString()));
         Assert.Single(doc.RootElement.GetProperty("assetTags").EnumerateArray());
     }
@@ -300,7 +300,7 @@ public class OldStyleArchiveNameTests
         data.Code.Add(new GameMakerCode { Name = data.Strings.MakeString(literal) });
         data.Code.Add(new GameMakerCode { Name = data.Strings.MakeString("gml_Script_plain") });
 
-        var descriptors = G3MLib.Modding.Resources.CodeEntryArchiveIdentity.DescribeEntries(data);
+        var descriptors = Modding.Resources.CodeEntryArchiveIdentity.DescribeEntries(data);
 
         var hashShaped = descriptors.Single(d => d.LogicalName == literal);
         Assert.Equal(literal, hashShaped.LegacyArchiveKey);
@@ -322,6 +322,6 @@ public class OldStyleArchiveNameTests
 
 internal static class ResourceExportServiceNames
 {
-    public static string Current(string name) => G3MLib.Modding.Resources.ResourceExportService.SafeName(name);
-    public static string Legacy(string name) => G3MLib.Modding.Resources.ResourceExportService.LegacySafeName(name);
+    public static string Current(string name) => Modding.Resources.ResourceExportService.SafeName(name);
+    public static string Legacy(string name) => Modding.Resources.ResourceExportService.LegacySafeName(name);
 }

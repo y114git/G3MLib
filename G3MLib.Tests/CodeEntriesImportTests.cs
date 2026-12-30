@@ -1,5 +1,4 @@
 using G3MLib.DataFile;
-using G3MLib.DataFile.Compiler;
 using G3MLib.Modding.Resources;
 
 namespace G3MLib.Tests;

@@ -262,7 +262,7 @@ public sealed class ScriptGlobalsTests : IDisposable
         var result = await ScriptRunner.RunAsync(WriteScript("ui.csx", source), new ScriptGlobals(), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
-        Assert.Equal(needsWindows, result.Error!.StartsWith("This script opens its own window", StringComparison.Ordinal));
+        Assert.Equal(needsWindows, result.Error.StartsWith("This script opens its own window", StringComparison.Ordinal));
         Assert.Equal(!needsWindows, result.Error.StartsWith("Compilation error:", StringComparison.Ordinal));
     }
     [Fact]

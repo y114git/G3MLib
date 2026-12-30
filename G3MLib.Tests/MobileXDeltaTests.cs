@@ -44,7 +44,7 @@ public sealed class MobileXDeltaTests : IDisposable
     [InlineData("none")]
     public async Task PatchesOfXdeltaApply(string compression)
     {
-        var result = await new XDeltaService().ApplyPatchAsync(_original, Patch(compression), _output);
+        var result = await new XDeltaService().ApplyPatchAsync(_original, Patch(compression), _output, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(File.ReadAllBytes(_modified), File.ReadAllBytes(_output));
@@ -54,10 +54,10 @@ public sealed class MobileXDeltaTests : IDisposable
     public async Task CreatedPatchApplies()
     {
         var patch = Path.Combine(_root, "patch");
-        var created = await new XDeltaService().CreatePatchAsync(_original, _modified, patch);
+        var created = await new XDeltaService().CreatePatchAsync(_original, _modified, patch, TestContext.Current.CancellationToken);
         Assert.True(created.Success, created.Error);
 
-        var applied = await new XDeltaService().ApplyPatchAsync(_original, patch, _output);
+        var applied = await new XDeltaService().ApplyPatchAsync(_original, patch, _output, TestContext.Current.CancellationToken);
 
         Assert.True(applied.Success, applied.Error);
         Assert.Equal(File.ReadAllBytes(_modified), File.ReadAllBytes(_output));
@@ -78,14 +78,14 @@ public sealed class MobileXDeltaTests : IDisposable
             else copy[random.Next(60, copy.Length)] ^= (byte)(1 << random.Next(8));
             File.WriteAllBytes(damaged, copy);
 
-            var result = await new XDeltaService().ApplyPatchAsync(_original, damaged, _output);
+            var result = await new XDeltaService().ApplyPatchAsync(_original, damaged, _output, TestContext.Current.CancellationToken);
 
             Assert.False(result.Success);
             Assert.False(string.IsNullOrEmpty(result.Error));
             Assert.False(File.Exists(_output));
         }
 
-        var other = await new XDeltaService().ApplyPatchAsync(_modified, Patch(compression), _output);
+        var other = await new XDeltaService().ApplyPatchAsync(_modified, Patch(compression), _output, TestContext.Current.CancellationToken);
         Assert.False(other.Success);
         Assert.False(File.Exists(_output));
     }
@@ -97,7 +97,7 @@ public sealed class MobileXDeltaTests : IDisposable
         // One window whose first section is packed with LZMA and states 2 GB
         File.WriteAllBytes(patch, [0xD6, 0xC3, 0xC4, 0, 1, 2, 0, 11, 16, 1, 5, 0, 0, 0x87, 0xFF, 0xFF, 0xFF, 0x47]);
 
-        var result = await new XDeltaService().ApplyPatchAsync(_original, patch, _output);
+        var result = await new XDeltaService().ApplyPatchAsync(_original, patch, _output, TestContext.Current.CancellationToken);
 
         Assert.Equal("Failed to apply patch: corrupt patch.", result.Error);
         Assert.False(File.Exists(_output));
@@ -111,7 +111,7 @@ public sealed class MobileXDeltaTests : IDisposable
         File.WriteAllText(_output, "keep");
         XDeltaService service = new();
 
-        var result = create ? await service.CreatePatchAsync(_original, _modified, _output) : await service.ApplyPatchAsync(_original, Patch("lzma"), _output);
+        var result = create ? await service.CreatePatchAsync(_original, _modified, _output, TestContext.Current.CancellationToken) : await service.ApplyPatchAsync(_original, Patch("lzma"), _output, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal("keep", File.ReadAllText(_output));

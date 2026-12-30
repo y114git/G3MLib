@@ -265,9 +265,9 @@ public sealed class RoomLayerPatchTests
         var entry = archive.Entries.Single(e => e.FullName.EndsWith($"Rooms/{roomName}/room.json", StringComparison.Ordinal));
         JsonObject room;
         using (var stream = entry.Open())
-            room = JsonNode.Parse(stream)!.AsObject();
-        foreach (var layer in room["layers"]!.AsArray())
-            editLayer(layer!.AsObject());
+            room = JsonNode.Parse(stream).AsObject();
+        foreach (var layer in room["layers"].AsArray())
+            editLayer(layer.AsObject());
         var name = entry.FullName;
         entry.Delete();
         using var output = archive.CreateEntry(name).Open();
@@ -306,7 +306,7 @@ public sealed class RoomLayerPatchTests
                     instances.Instances.Add(instance);
                     room.Layers.Add(new GameMakerRoom.Layer { LayerName = data.Strings.MakeString("Instances"), LayerId = 10, LayerType = GameMakerRoom.LayerType.Instances, Data = instances });
                     var assets = EmptyAssets(data);
-                    assets.ParticleSystems!.Add(new GameMakerRoom.ParticleSystemInstance { Name = data.Strings.MakeString("particle_1"), InstanceID = 8388700, ParticleSystem = data.ParticleSystems[0], ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF });
+                    assets.ParticleSystems.Add(new GameMakerRoom.ParticleSystemInstance { Name = data.Strings.MakeString("particle_1"), InstanceID = 8388700, ParticleSystem = data.ParticleSystems[0], ScaleX = 1, ScaleY = 1, Color = 0xFFFFFFFF });
                     room.Layers.Add(AssetLayer(data, 11, "Assets_1", assets));
                     data.GeneralInfo.LastObj = 100501;
                     data.LastParticleSystemInstanceID = 8388700;

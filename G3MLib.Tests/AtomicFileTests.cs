@@ -33,7 +33,7 @@ public sealed class AtomicFileTests
             Assert.Throws<DirectoryNotFoundException>(() => AtomicFile.Write(path, stream => stream.WriteByte(1)));
             AtomicFile.Write(path, stream => stream.WriteByte(1), createDirectory: true);
             AtomicFile.Write(path, stream => stream.Write([2, 3]));
-            Assert.Equal([2, (byte)3], File.ReadAllBytes(path));
+            Assert.Equal([2, 3], File.ReadAllBytes(path));
             Assert.Equal([path], Directory.GetFiles(Path.Combine(directory, "sub")));
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -60,7 +60,7 @@ public sealed class AtomicFileTests
     [Fact]
     public void RootPathWithoutParentFolderThrowsClearly()
     {
-        var root = Path.GetPathRoot(Path.GetTempPath())!;
+        var root = Path.GetPathRoot(Path.GetTempPath());
         Assert.Throws<ArgumentException>(() => AtomicFile.Write(root, _ => { }));
     }
 
@@ -80,7 +80,7 @@ public sealed class AtomicFileTests
             Assert.Equal("original", File.ReadAllText(path));
             Assert.Equal([path], Directory.GetFiles(directory));
 
-            await AtomicFile.WriteAsync(path, stream => stream.WriteAsync(new byte[] { 9 }, TestContext.Current.CancellationToken).AsTask());
+            await AtomicFile.WriteAsync(path, stream => stream.WriteAsync("\t"u8.ToArray(), TestContext.Current.CancellationToken).AsTask());
             Assert.Equal([(byte)9], File.ReadAllBytes(path));
             Assert.Equal([path], Directory.GetFiles(directory));
         }
@@ -114,7 +114,7 @@ public sealed class AtomicFileTests
                 secondDone.Set();
                 await first;
             }
-            Assert.Equal([(byte)1, 1], File.ReadAllBytes(path));
+            Assert.Equal([1, 1], File.ReadAllBytes(path));
             Assert.Equal([path], Directory.GetFiles(directory));
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -168,6 +168,26 @@ public sealed class AtomicFileTests
             File.SetLastWriteTimeUtc(late, DateTime.UtcNow.AddDays(-2));
             AtomicFile.Write(path, stream => stream.WriteByte(2));
             Assert.True(File.Exists(late));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task AWriteWaitsForAProgramThatHoldsTheFileForAMoment()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-atomic-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "out.dat");
+            File.WriteAllText(path, "original");
+            Task write;
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                write = Task.Run(() => AtomicFile.Write(path, stream => stream.WriteByte(1)), TestContext.Current.CancellationToken);
+                await Task.Delay(500, TestContext.Current.CancellationToken);
+            }
+            await write;
+            Assert.Equal([(byte)1], File.ReadAllBytes(path));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

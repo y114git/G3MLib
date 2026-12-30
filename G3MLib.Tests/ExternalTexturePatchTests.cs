@@ -48,7 +48,7 @@ public sealed class ExternalTexturePatchTests
                 page.TextureHeight = 1024;
                 page.IndexInGroup = 3;
                 page.ExternalBlockSize = 5000;
-                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 2"), TextureExternal = true, TextureData = null!, TextureWidth = 512, TextureHeight = 256, IndexInGroup = 4, ExternalBlockSize = 700 });
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 2"), TextureExternal = true, TextureData = null, TextureWidth = 512, TextureHeight = 256, IndexInGroup = 4, ExternalBlockSize = 700 });
                 data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[2], SourceWidth = 4, SourceHeight = 4, TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4 });
                 Write(modified, data);
             }
@@ -81,7 +81,7 @@ public sealed class ExternalTexturePatchTests
             var original = Path.Combine(directory, "original.win");
             using (var data = GameMakerData.CreateNew2026LTS())
             {
-                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = null!, TextureWidth = 64, TextureHeight = 32, IndexInGroup = 2, ExternalBlockSize = 900 });
+                data.EmbeddedTextures.Add(new GameMakerEmbeddedTexture { Name = data.Strings.MakeString("Texture 0"), TextureExternal = true, TextureData = null, TextureWidth = 64, TextureHeight = 32, IndexInGroup = 2, ExternalBlockSize = 900 });
                 data.TexturePageItems.Add(new GameMakerTexturePageItem { TexturePage = data.EmbeddedTextures[0], SourceWidth = 4, SourceHeight = 4, TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4 });
                 Write(original, data);
             }
@@ -95,7 +95,7 @@ public sealed class ExternalTexturePatchTests
             Assert.True((await PatchService.CreatePatchAsync(original, modified, patch, cancellationToken: TestContext.Current.CancellationToken)).Success);
             using (var zip = System.IO.Compression.ZipFile.Open(patch, System.IO.Compression.ZipArchiveMode.Update))
             {
-                var entry = zip.GetEntry("EmbeddedTextures/texture_0000/texture_0000.json")!;
+                var entry = zip.GetEntry("EmbeddedTextures/texture_0000/texture_0000.json");
                 entry.Delete();
                 using var writer = new StreamWriter(zip.CreateEntry("EmbeddedTextures/texture_0000/texture_0000.json").Open());
                 writer.Write("{\"index\": 0, \"name\": \"Texture 0\", \"scaled\": 1, \"generatedMips\": 0, \"format\": \"RawBgra\"}");

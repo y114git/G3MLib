@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using G3MLib.DataFile;
 using G3MLib.DataFile.Models;
 using G3MLib.DataFile.Project;
@@ -159,7 +158,7 @@ public sealed class ProjectAndImportFixTests : IDisposable
             ["Sprites"] = new HashSet<string> { "spr_tg_new" },
             ["TextureGroupInfo"] = new HashSet<string> { "tg_new" },
             ["CodeEntries"] = new HashSet<string> { "gml_GlobalScript_init_new" },
-            ["GlobalScripts"] = null!
+            ["GlobalScripts"] = null
         };
         var results = ResourceImportService.Import(target, exportDir, only, null, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(results, r => r.Kind == ResultKind.Failed);

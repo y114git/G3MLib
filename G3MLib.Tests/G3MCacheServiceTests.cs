@@ -86,7 +86,7 @@ public sealed class G3MCacheServiceTests
         try
         {
             await File.WriteAllBytesAsync(sourcePath, [0], TestContext.Current.CancellationToken);
-            Directory.CreateDirectory(Path.GetDirectoryName(audioGroupPath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(audioGroupPath));
             await File.WriteAllBytesAsync(audioGroupPath, [1, 2, 3], TestContext.Current.CancellationToken);
 
             var options = G3MCacheOptions.FromDirectory(Path.Combine(directory, "cache"));

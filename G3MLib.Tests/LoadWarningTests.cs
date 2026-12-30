@@ -60,9 +60,9 @@ public sealed class LoadWarningTests
         Assert.Equal(data.FORM.Chunks["ZZZZ"].Offset + 8, warning.Offset);
         Assert.True(data.MayLoseDataOnSave);
 
-        var forwarded = Assert.Single(handled);
-        Assert.Contains("ZZZZ", forwarded.Warning, StringComparison.Ordinal);
-        Assert.False(forwarded.Important);
+        var (message, important) = Assert.Single(handled);
+        Assert.Contains("ZZZZ", message, StringComparison.Ordinal);
+        Assert.False(important);
     }
 
     [Fact]

@@ -28,7 +28,7 @@ public sealed class ResourceHashPositionTests
             Name = data.Strings.MakeString("PageItem 0"),
             SourceX = frameX, SourceY = 0, SourceWidth = 4, SourceHeight = 4,
             TargetWidth = 4, TargetHeight = 4, BoundingWidth = 4, BoundingHeight = 4,
-            TexturePage = page!,
+            TexturePage = page,
         };
         data.TexturePageItems.Add(item);
         var sprite = new GameMakerSprite { Name = data.Strings.MakeString("spr_a"), Width = 4, Height = 4, MarginRight = 3, MarginBottom = 3 };

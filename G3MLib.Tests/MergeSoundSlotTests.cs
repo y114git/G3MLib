@@ -72,10 +72,10 @@ public sealed class MergeSoundSlotTests
             Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output, UseSequentialMerge = sequential }, TestContext.Current.CancellationToken)).Success);
 
             using var merged = Read(output);
-            Assert.Equal(Audio(10), merged.Sounds.ByName("snd_a").AudioFile!.Data);
-            Assert.Equal(Audio(20), merged.Sounds.ByName("snd_b").AudioFile!.Data);
-            Assert.Equal(Audio(100), merged.Sounds.ByName("snd_first").AudioFile!.Data);
-            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_second").AudioFile!.Data);
+            Assert.Equal(Audio(10), merged.Sounds.ByName("snd_a").AudioFile.Data);
+            Assert.Equal(Audio(20), merged.Sounds.ByName("snd_b").AudioFile.Data);
+            Assert.Equal(Audio(100), merged.Sounds.ByName("snd_first").AudioFile.Data);
+            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_second").AudioFile.Data);
             Assert.Equal(4, merged.Sounds.Select(s => s.AudioID).Distinct().Count());
         }
         finally
@@ -131,8 +131,8 @@ public sealed class MergeSoundSlotTests
             Assert.True(result.Success, result.Error);
             Assert.Equal(0, result.TotalConflicts);
             using var merged = Read(output);
-            Assert.Equal(Audio(100), merged.Sounds.ByName("snd_first").AudioFile!.Data);
-            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_second").AudioFile!.Data);
+            Assert.Equal(Audio(100), merged.Sounds.ByName("snd_first").AudioFile.Data);
+            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_second").AudioFile.Data);
         }
         finally
         {
@@ -230,7 +230,7 @@ public sealed class MergeSoundSlotTests
             Assert.True((await MergeService.MergePatchesAsync(original, patches, new MergeOptions { ApplyPath = output }, TestContext.Current.CancellationToken)).Success);
 
             using var merged = Read(output);
-            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_same").AudioFile!.Data);
+            Assert.Equal(Audio(200), merged.Sounds.ByName("snd_same").AudioFile.Data);
         }
         finally
         {

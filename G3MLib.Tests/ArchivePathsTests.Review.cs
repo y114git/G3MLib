@@ -106,7 +106,7 @@ public sealed partial class ArchivePathsTests
         File.WriteAllBytes(file, Convert.FromBase64String("N3q8ryccAAQazXMc0wAAAAAAAAAWAAAAAAAAAHcC2PoBABdzb2xpZCBkYXRhb25ldHdvc2tpcGxhc3QA4AEZAK9dAACBMweuD8/Hr2gP1GpefeXX3Qg9eTikvyId0jYIAPQBkZcmdcLuBl4xokLumTtvP6zPsiJUNIIpoIzdPIZgc3l5F1CuTUhhc+FVCGD9VjgIDjtVCnWi+Q0UUHQupcDhsJVQHYJ1GEKEbUyCHuCDiesZ54mB1FuS5PN7yPJeAnYiugayKxQBacYDj2mc73UnpPN3J+GLUNIuBS4fnAApFapFFT+ZYVlDdoJsQucAAAAAFwYcAQmAtwAHCwEAASEhARgMgRoAAA=="));
         using var paths = Open();
         var data = paths.Input(file);
-        var folder = Path.GetDirectoryName(data)!;
+        var folder = Path.GetDirectoryName(data);
         Assert.Equal("solid data", File.ReadAllText(data));
         Assert.Equal("one", File.ReadAllText(Path.Join(folder, "audiogroup1.dat")));
         Assert.Equal("two", File.ReadAllText(Path.Join(folder, "audiogroup2.dat")));

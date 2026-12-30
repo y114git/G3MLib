@@ -44,7 +44,7 @@ public sealed partial class ArchivePathsTests
         }
 
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ApkPackage.KeyPem(dir.File("mine.p12"), "wrong"));
-        foreach (byte[] noKey in (byte[][])[[], [1, 2, 3, 4], [0x30, 3, 2, 1, 3], [0x30, 0x82, 1, 0, 2, 1, 3], File.ReadAllBytes(dir.File("mine.p12"))[..200], System.Text.Encoding.UTF8.GetBytes("not a keystore at all")])
+        foreach (byte[] noKey in (byte[][])[[], [1, 2, 3, 4], [0x30, 3, 2, 1, 3], [0x30, 0x82, 1, 0, 2, 1, 3], File.ReadAllBytes(dir.File("mine.p12"))[..200], Encoding.UTF8.GetBytes("not a keystore at all")])
         {
             File.WriteAllBytes(dir.File("broken.p12"), noKey);
             Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ApkPackage.KeyPem(dir.File("broken.p12"), "pw"));
@@ -382,7 +382,7 @@ public sealed partial class ArchivePathsTests
         // Extract inner.zip itself to inspect its central directory directly
         var innerOut = dir.File("inner_check.zip");
         using (var outerZip = ZipFile.OpenRead(file))
-            outerZip.GetEntry("inner.zip")!.ExtractToFile(innerOut);
+            outerZip.GetEntry("inner.zip").ExtractToFile(innerOut);
         List<ZipRewrite.Entry> after;
         using (var s = File.OpenRead(innerOut)) after = ZipRewrite.Read(s);
         Assert.Equal(["keep_stored.bin", "data.win", "keep_deflated.txt"], after.Select(e => e.Name));
@@ -456,8 +456,8 @@ public sealed partial class ArchivePathsTests
             Assert.Equal("so-bytes", ReadEntry(built, "lib/arm64-v8a/libgame.so"));
             Assert.NotEqual("old-rsa", ReadEntry(built, "META-INF/CERT.RSA"));
             Assert.Contains(built.Entries, e => e.FullName.StartsWith("META-INF/", StringComparison.Ordinal) && e.FullName.EndsWith(".RSA", StringComparison.Ordinal));
-            Assert.Equal(200, built.GetEntry("assets/new.ogg")!.CompressedLength);
-            Assert.True(built.GetEntry("assets/notes.txt")!.CompressedLength < 200);
+            Assert.Equal(200, built.GetEntry("assets/new.ogg").CompressedLength);
+            Assert.True(built.GetEntry("assets/notes.txt").CompressedLength < 200);
         }
         Assert.Equal(0, DataOffset(apk, "lib/arm64-v8a/libgame.so") % 16384);
         Assert.Equal(0, DataOffset(apk, "assets/game.droid") % 4);
@@ -474,7 +474,7 @@ public sealed partial class ArchivePathsTests
                 UseShellExecute = false,
             };
 
-            using var process = Process.Start(psi)!;
+            using var process = Process.Start(psi);
             var stdout = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
             var stderr = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
@@ -629,7 +629,7 @@ public sealed partial class ArchivePathsTests
         File.SetLastWriteTimeUtc(file, written); // the damage, not the check for changes, must stop it
         await Assert.ThrowsAsync<InvalidDataException>(paths.CommitAsync);
         Assert.Equal(damaged, File.ReadAllBytes(file));
-        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(file)!, "*.tmp"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(file), "*.tmp"));
     }
 
     [Fact]
@@ -655,7 +655,7 @@ public sealed partial class ArchivePathsTests
 
     private static string ReadEntry(ZipArchive zip, string name)
     {
-        using var reader = new StreamReader(zip.GetEntry(name)!.Open());
+        using var reader = new StreamReader(zip.GetEntry(name).Open());
         return reader.ReadToEnd();
     }
 

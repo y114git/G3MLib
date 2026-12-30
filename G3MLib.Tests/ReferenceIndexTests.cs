@@ -57,7 +57,7 @@ public class ReferenceIndexTests
         var index = ReferenceIndex.Build(data, TestContext.Current.CancellationToken);
         var room = data.Rooms.First(r => index.FindUsages(r).Any(u => u.InstructionOffset < 0));
         var uses = index.FindUsages(room).Where(u => u.InstructionOffset < 0).ToList();
-        List<int?> Counts() => [.. uses.Select(u => (u.Holder.GetType().GetProperty(u.Member)!.GetValue(u.Holder) as System.Collections.IList)?.Count)];
+        List<int?> Counts() => [.. uses.Select(u => (u.Holder.GetType().GetProperty(u.Member).GetValue(u.Holder) as System.Collections.IList)?.Count)];
         var counts = Counts();
 
         var cleared = index.ClearUsages(room);

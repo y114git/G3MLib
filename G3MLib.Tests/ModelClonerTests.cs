@@ -9,10 +9,10 @@ public sealed class ModelClonerTests
     [Fact]
     public void DictionaryValuesAreCopiedNotShared()
     {
-        var tags = new GameMakerTags { AssetTags = new Dictionary<int, GameMakerSimpleListString> { [7] = new() } };
+        var tags = new GameMakerTags { AssetTags = new Dictionary<int, GameMakerSimpleListString> { [7] = [] } };
         var cloner = new ModelCloner([], _ => false, (_, _) => { }, (_, _) => { });
 
-        var copy = (GameMakerTags)cloner.CloneValue(tags)!;
+        var copy = (GameMakerTags)cloner.CloneValue(tags);
 
         Assert.NotSame(tags.AssetTags, copy.AssetTags);
         Assert.NotSame(tags.AssetTags[7], copy.AssetTags[7]);
