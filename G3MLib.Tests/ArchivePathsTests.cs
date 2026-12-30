@@ -44,6 +44,11 @@ public sealed partial class ArchivePathsTests
         }
 
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ApkPackage.KeyPem(dir.File("mine.p12"), "wrong"));
+        foreach (byte[] noKey in (byte[][])[[], [1, 2, 3, 4], [0x30, 3, 2, 1, 3], [0x30, 0x82, 1, 0, 2, 1, 3], File.ReadAllBytes(dir.File("mine.p12"))[..200], System.Text.Encoding.UTF8.GetBytes("not a keystore at all")])
+        {
+            File.WriteAllBytes(dir.File("broken.p12"), noKey);
+            Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => ApkPackage.KeyPem(dir.File("broken.p12"), "pw"));
+        }
     }
 
     [Fact]

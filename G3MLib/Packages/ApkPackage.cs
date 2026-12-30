@@ -110,19 +110,27 @@ public static class ApkPackage
             }
         }
 
-        if (alias.Length > 0)
+        if (alias.Length == 0)
         {
-            var named = new Org.BouncyCastle.Pkcs.Pkcs12StoreBuilder().Build();
-            Load(file, stream => named.Load(stream, (password ?? "").ToCharArray()));
-            var name = Pick(named.Aliases.Where(named.IsKeyEntry), alias);
-            return Pem(named.GetKey(name).Key, named.GetCertificate(name).Certificate);
+            try
+            {
+                using var fromStore = X509CertificateLoader.LoadPkcs12FromFile(file, password, X509KeyStorageFlags.Exportable);
+                return Pem(fromStore);
+            }
+            catch (CryptographicException)
+            {
+                // On Android it cannot read the RC2 encryption many keystores use, and calls the password wrong. The reader below can.
+            }
         }
 
-        using var fromStore = X509CertificateLoader.LoadPkcs12FromFile(file, password, X509KeyStorageFlags.Exportable);
-        return Pem(fromStore);
+        var named = new Org.BouncyCastle.Pkcs.Pkcs12StoreBuilder().Build();
+        Load(file, stream => named.Load(stream, (password ?? "").ToCharArray()));
+        var key = Pick(named.Aliases.Where(named.IsKeyEntry), alias);
+        return Pem(named.GetKey(key).Key, named.GetCertificate(key).Certificate);
     }
 
-    // These stores report a wrong password as an IOException; callers ask for the password again on a CryptographicException, as the other key files give.
+    // These stores report a wrong password as an IOException and a damaged file as almost anything; callers ask for the password again on a CryptographicException,
+    // as the other key files give.
     private static void Load(string file, Action<Stream> load)
     {
         using var stream = File.OpenRead(file);
@@ -130,7 +138,7 @@ public static class ApkPackage
         {
             load(stream);
         }
-        catch (IOException e)
+        catch (Exception e)
         {
             throw new CryptographicException(e.Message, e);
         }
