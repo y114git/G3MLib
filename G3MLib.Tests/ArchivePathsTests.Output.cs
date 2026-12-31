@@ -36,6 +36,8 @@ public sealed partial class ArchivePathsTests
             paths.Rename(file + "/keep.txt", "Keep.txt");
             File.WriteAllText(paths.Output(file + "/data.win"), "replaced");
             File.WriteAllText(paths.Output(file + "/new.txt"), "added");
+            Assert.Throws<InvalidDataException>(() => paths.Remove(file + "/data.win"));
+            Assert.Throws<InvalidDataException>(() => paths.Rename(file + "/data.win", "other.win"));
             await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 

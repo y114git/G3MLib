@@ -243,11 +243,15 @@ public sealed partial class ArchivePaths
         var selected = staged.Entries.Where(e =>
             e.Name.Equals(source, StringComparison.OrdinalIgnoreCase) || e.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (selected.Length == 0) throw new FileNotFoundException("The archive entry does not exist.");
+        // A write to the old name that was asked for earlier would bring the entry back.
+        if (staged.Targets.Any(name => name.Equals(source, StringComparison.OrdinalIgnoreCase) || name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"The archive entry is already being written: {source}");
         var selectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folder = selected.Any(e => e.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         var outside = names.Except(selected.Select(e => e.Name), StringComparer.Ordinal)
             .Where(name => !staged.Removed.Contains(name))
             .Select(name => staged.Renamed.GetValueOrDefault(name, name))
+            .Concat(staged.Targets)
             .Concat(Directory.EnumerateFiles(staged.Root, "*", SearchOption.AllDirectories).Select(file => Safe(Path.GetRelativePath(staged.Root, file))))
             .ToArray();
         if (folder && destination is not null && destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

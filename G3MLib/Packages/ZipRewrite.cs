@@ -241,7 +241,7 @@ public sealed class ZipRewrite
             WriteSizes(d.AsSpan(16), entry);
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(28), checked((ushort)name.Length));
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(30), (ushort)entry.Extra.Length);
-            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(32), (ushort)entry.Comment.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(32), checked((ushort)entry.Comment.Length));
             BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(36), entry.InternalAttributes);
             BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(38), entry.ExternalAttributes);
             BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(42), Checked(offset));
