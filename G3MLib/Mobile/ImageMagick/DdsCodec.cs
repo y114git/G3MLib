@@ -136,6 +136,12 @@ internal static class DdsCodec
     // A block holds 16 RGBA pixels (64 bytes). Alpha is fitted between its smallest and largest value, color between the farthest pair of visible pixels.
     private static void EncodeBlock(ReadOnlySpan<byte> pixels, Span<byte> block)
     {
+        EncodeAlpha(pixels, block);
+        EncodeColor(pixels, block);
+    }
+
+    private static void EncodeAlpha(ReadOnlySpan<byte> pixels, Span<byte> block)
+    {
         int minAlpha = 255, maxAlpha = 0;
         for (var i = 0; i < 16; i++)
         {
@@ -155,7 +161,10 @@ internal static class DdsCodec
             alphaBits |= (ulong)Nearest(alphas, pixels[i * 4 + 3]) << (3 * i);
         for (var i = 0; i < 6; i++)
             block[2 + i] = (byte)(alphaBits >> (8 * i));
+    }
 
+    private static void EncodeColor(ReadOnlySpan<byte> pixels, Span<byte> block)
+    {
         // Clear pixels say nothing about the color, so they stay out of the fit unless the whole block is clear.
         var anyVisible = false;
         for (var i = 0; i < 16; i++)

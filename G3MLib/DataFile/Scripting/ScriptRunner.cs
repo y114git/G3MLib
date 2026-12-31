@@ -156,12 +156,7 @@ public static class ScriptRunner
                 try
                 {
                     // Roslyn has no synchronous run and MainThreadAction takes a synchronous Action: the script must end before the gate is released
-#if MOBILE
-                    token.ThrowIfCancellationRequested();
-                    script(globals).GetAwaiter().GetResult();
-#else
                     script.RunAsync(globals, token).GetAwaiter().GetResult();
-#endif
                 }
                 finally
                 {
@@ -254,6 +249,15 @@ public static class ScriptRunner
 }
 
 #if MOBILE
+internal static class MobileScriptExtensions
+{
+    internal static Task<object> RunAsync(this Func<ScriptGlobals, Task<object>> script, ScriptGlobals globals, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return script(globals);
+    }
+}
+
 /// <summary>Resolves <c>#r</c> like the default resolver, and the libraries of the app and the framework from memory, because an Android app has no files of them.</summary>
 internal sealed class InMemoryMetadataResolver(MetadataReferenceResolver inner) : MetadataReferenceResolver
 {
