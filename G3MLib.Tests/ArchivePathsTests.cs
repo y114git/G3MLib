@@ -414,7 +414,7 @@ public sealed partial class ArchivePathsTests
             Assert.Equal("created", File.ReadAllText(paths.Input(newZip)));
 
         using var check = new ArchivePaths(TestContext.Current.CancellationToken);
-        foreach (var ext in new[] { ".7z", ".rar", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".gz", ".jar", ".apkm", ".xapk", ".apks" })
+        foreach (var ext in new[] { ".rar", ".tar.xz", ".gz" })
             Assert.Throws<InvalidDataException>(() => check.Output(dir.File("out" + ext) + "/data.win"));
         Assert.Throws<FileNotFoundException>(() => check.Output(dir.File("missing.apk") + "/assets/game.droid"));
         Assert.Throws<InvalidDataException>(() => check.Output(dir.File("missing.zip")));
@@ -430,6 +430,7 @@ public sealed partial class ArchivePathsTests
         {
             AddEntry(zip, "AndroidManifest.xml", "manifest-bytes", CompressionLevel.Optimal);
             AddEntry(zip, "assets/game.droid", "old-droid", CompressionLevel.NoCompression);
+            AddEntry(zip, "classes2.dex", "dex", CompressionLevel.Optimal);
             AddEntry(zip, "lib/arm64-v8a/libgame.so", "so-bytes", CompressionLevel.NoCompression);
             AddEntry(zip, "META-INF/MANIFEST.MF", "old-manifest", CompressionLevel.Optimal);
             AddEntry(zip, "META-INF/CERT.SF", "old-sf", CompressionLevel.Optimal);
@@ -447,19 +448,22 @@ public sealed partial class ArchivePathsTests
             File.WriteAllText(target, "new-droid");
             File.WriteAllText(Path.Join(Path.GetDirectoryName(target), "new.ogg"), new string('z', 200));
             File.WriteAllText(Path.Join(Path.GetDirectoryName(target), "notes.txt"), new string('z', 200));
+            paths.Remove(apk + "/classes2.dex");
+            paths.Rename(apk + "/lib/arm64-v8a/libgame.so", "lib/arm64-v8a/libnew.so");
             await paths.CommitAsync(TestContext.Current.CancellationToken);
         }
 
         using (var built = ZipFile.OpenRead(apk))
         {
             Assert.Equal("new-droid", ReadEntry(built, "assets/game.droid"));
-            Assert.Equal("so-bytes", ReadEntry(built, "lib/arm64-v8a/libgame.so"));
+            Assert.Equal("so-bytes", ReadEntry(built, "lib/arm64-v8a/libnew.so"));
+            Assert.Null(built.GetEntry("classes2.dex"));
             Assert.NotEqual("old-rsa", ReadEntry(built, "META-INF/CERT.RSA"));
             Assert.Contains(built.Entries, e => e.FullName.StartsWith("META-INF/", StringComparison.Ordinal) && e.FullName.EndsWith(".RSA", StringComparison.Ordinal));
             Assert.Equal(200, built.GetEntry("assets/new.ogg").CompressedLength);
             Assert.True(built.GetEntry("assets/notes.txt").CompressedLength < 200);
         }
-        Assert.Equal(0, DataOffset(apk, "lib/arm64-v8a/libgame.so") % 16384);
+        Assert.Equal(0, DataOffset(apk, "lib/arm64-v8a/libnew.so") % 16384);
         Assert.Equal(0, DataOffset(apk, "assets/game.droid") % 4);
 
         var apksigner = FindApksigner();

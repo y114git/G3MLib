@@ -99,7 +99,7 @@ public sealed partial class ArchivePathsTests
 
     // Made with py7zr, one solid block: a/data.win, a/audiogroup1.dat, a/audiogroup2.dat, other/skip.txt, a/z.txt.
     [Fact]
-    public void ReadsSeveralFilesOfASolidSevenZip()
+    public async Task ReadsAndEditsSeveralFilesOfASolidSevenZip()
     {
         using var dir = new TempDir();
         var file = dir.File("solid.7z");
@@ -111,6 +111,14 @@ public sealed partial class ArchivePathsTests
         Assert.Equal("one", File.ReadAllText(Path.Join(folder, "audiogroup1.dat")));
         Assert.Equal("two", File.ReadAllText(Path.Join(folder, "audiogroup2.dat")));
         Assert.Equal("last", File.ReadAllText(Path.Join(folder, "z.txt")));
+        paths.Remove(file + "/a/audiogroup1.dat");
+        paths.Rename(file + "/a/z.txt", "other/z.txt");
+        await paths.CommitAsync(TestContext.Current.CancellationToken);
+
+        using var edited = Open();
+        Assert.Equal(["a/audiogroup2.dat", "a/data.win", "other/skip.txt", "other/z.txt"], edited.ListEntries(file).Order(StringComparer.Ordinal));
+        Assert.Equal("skip", File.ReadAllText(edited.Input(file + "/other/skip.txt")));
+        Assert.Equal("last", File.ReadAllText(edited.Input(file + "/other/z.txt")));
     }
 
     [Theory]

@@ -18,6 +18,15 @@ public static class ApkPackage
     /// <summary>True for extensions that Android build tools keep uncompressed so the system can map or stream them directly.</summary>
     public static bool IsUncompressedExtension(string path) => UncompressedExtensions.Contains(Path.GetExtension(path));
 
+    /// <summary>True for root APK entries whose modification can prevent Android from running the app.</summary>
+    public static bool IsRuntimeEntry(string path)
+    {
+        if (path.Equals("AndroidManifest.xml", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("resources.arsc", StringComparison.OrdinalIgnoreCase)) return true;
+        return !path.Contains('/') && !path.Contains('\\') && path.StartsWith("classes", StringComparison.OrdinalIgnoreCase) &&
+            path.EndsWith(".dex", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>True for APK v1 signature files under META-INF that must be stripped before re-signing.</summary>
     public static bool IsSignature(string name) =>
         name.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase) && name.IndexOf('/', 9) < 0

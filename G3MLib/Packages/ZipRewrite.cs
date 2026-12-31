@@ -133,6 +133,20 @@ public sealed class ZipRewrite
 
     /// <summary>Copies an entry of <paramref name="source"/> as it is stored there, without unpacking it.</summary>
     public void Copy(Stream source, Entry entry, CancellationToken cancellationToken = default)
+        => Copy(source, entry, cancellationToken, null);
+
+    internal static Entry Renamed(Entry entry, string name) => entry with
+    {
+        Name = name,
+        OldName = null,
+        Flags = (ushort)(entry.Flags | 0x800),
+        Extra = KeptExtra(entry.Extra, renamed: true),
+        Comment = (entry.Flags & 0x800) == 0
+            ? Encoding.UTF8.GetBytes(new ArchiveEncoding().Default.GetString(entry.Comment))
+            : entry.Comment
+    };
+
+    internal void Copy(Stream source, Entry entry, CancellationToken cancellationToken, string? nameOverride)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Checked(entry.Size);
@@ -156,7 +170,8 @@ public sealed class ZipRewrite
         if (!localName.AsSpan().SequenceEqual(name)) throw new InvalidDataException("Damaged ZIP local header.");
         var extra = new byte[extraLength];
         source.ReadExactly(extra);
-        var offset = WriteHeader(entry, KeptExtra(extra));
+        if (nameOverride is not null) entry = Renamed(entry, nameOverride);
+        var offset = WriteHeader(entry, KeptExtra(extra, nameOverride is not null));
         CopyBytes(source, _output, entry.CompressedSize, cancellationToken);
         _written.Add((entry, offset));
     }
@@ -280,7 +295,7 @@ public sealed class ZipRewrite
     }
 
     // Extra fields without the alignment padding, which is made anew, and without what is not a field at all.
-    private static byte[] KeptExtra(ReadOnlySpan<byte> extra)
+    private static byte[] KeptExtra(ReadOnlySpan<byte> extra, bool renamed = false)
     {
         var kept = new List<byte>(extra.Length);
         while (extra.Length >= 4)
@@ -288,7 +303,7 @@ public sealed class ZipRewrite
             var id = BinaryPrimitives.ReadUInt16LittleEndian(extra);
             var length = 4 + BinaryPrimitives.ReadUInt16LittleEndian(extra[2..]);
             if (length > extra.Length) break;
-            if (id is not (0 or 1 or 0xD935)) kept.AddRange(extra[..length]);
+            if (id is not (0 or 1 or 0xD935) && (!renamed || id is not (0x7075 or 0x6375))) kept.AddRange(extra[..length]);
             extra = extra[length..];
         }
 

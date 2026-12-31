@@ -13,13 +13,13 @@ namespace G3MLib.Packages;
 
 public sealed partial class ArchivePaths
 {
-    private readonly record struct ExtractPlan(string File, string? Password, string Root, string RootFull, string Wanted, bool Directory, string Prefix, bool IsData, HashSet<string> Duplicates);
+    private readonly record struct ExtractPlan(string File, string? Password, string Root, string RootFull, string Wanted, bool Directory, string Prefix, bool IsData, HashSet<string> Duplicates, bool WholeApk);
 
     private List<string> ListArchiveEntries(string file, string? password) =>
         RunWithPassword(file, password, pw => ReadNames(file, pw));
 
-    private string ExtractWithPassword(string file, string? password, string wanted, bool directory, Func<string, bool>? filter) =>
-        RunWithPassword(file, password, pw => Extract(file, pw, wanted, directory, filter));
+    private string ExtractWithPassword(string file, string? password, string wanted, bool directory, Func<string, bool>? filter, Action<string>? packageRoot = null) =>
+        RunWithPassword(file, password, pw => Extract(file, pw, wanted, directory, filter, packageRoot));
 
     private T RunWithPassword<T>(string file, string? password, Func<string?, T> action)
     {
@@ -138,7 +138,7 @@ public sealed partial class ArchivePaths
         return wanted.Length == 0 ? SelectFile(names, file, filter) : Match(names, wanted) ?? throw new FileNotFoundException("Archive entry not found.");
     }
 
-    private string Extract(string file, string? password, string wanted, bool directory, Func<string, bool>? filter)
+    private string Extract(string file, string? password, string wanted, bool directory, Func<string, bool>? filter, Action<string>? packageRoot = null)
     {
         var root = Folder();
         var rootFull = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
@@ -168,7 +168,9 @@ public sealed partial class ArchivePaths
         wanted = ResolveWanted(names, file, wanted, directory, filter);
         if (wanted.Length > 0) Safe(wanted); // it becomes a path on disk, also when an entry is never written
         var prefix = directory ? (wanted.Length == 0 ? "" : wanted + "/") : wanted[..(wanted.LastIndexOf('/') + 1)];
-        var plan = new ExtractPlan(file, password, root, rootFull, wanted, directory, prefix, IsDataFileName(wanted), duplicates);
+        var wholeApk = packageRoot is not null && IsDataFileName(wanted);
+        if (wholeApk) packageRoot!(root);
+        var plan = new ExtractPlan(file, password, root, rootFull, wanted, directory, prefix, IsDataFileName(wanted), duplicates, wholeApk);
 
         if (archive is not null)
         {
@@ -243,8 +245,22 @@ public sealed partial class ArchivePaths
     }
 
     private static bool ShouldExtract(ExtractPlan plan, string name) =>
+        plan.WholeApk ? name == plan.Wanted || (!IsDataFileName(name) && !ApkPackage.IsSignature(name) && (name.StartsWith(plan.Prefix, StringComparison.Ordinal) || FitsOnDisk(plan, name))) :
         name.StartsWith(plan.Prefix, StringComparison.Ordinal)
         && (plan.Directory || name == plan.Wanted || (plan.IsData && !IsDataFileName(name) && !IsArchive(name)));
+
+    // Android build tools give resources names that differ only by case, and the game opens without those files: they stay in the package only.
+    private static bool FitsOnDisk(ExtractPlan plan, string name)
+    {
+        try
+        {
+            return !plan.Duplicates.Contains(name) && !File.Exists(Path.Join(plan.Root, Safe(name)));
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
 
     // Only what is about to be written is refused: an archive may hold entries nobody needs that could not be.
     private static void CheckEntry(ExtractPlan plan, string name, bool link)

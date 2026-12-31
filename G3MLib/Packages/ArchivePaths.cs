@@ -5,7 +5,7 @@ namespace G3MLib.Packages;
 
 /// <summary>
 /// Resolves archive and APK paths for one operation: extracts only the needed files and side files to a temporary folder,
-/// writes modified ZIP and APK outputs atomically on <see cref="CommitAsync()"/>, and removes temporary files on <see cref="Dispose"/>.
+/// writes modified archives atomically on <see cref="CommitAsync()"/>, and removes temporary files on <see cref="Dispose"/>.
 /// <para>
 /// Inline passwords follow the archive file in parentheses, e.g. <c>pack.zip(password)/data.win</c>.
 /// The password ends at the first <c>)</c> at the end of the path or immediately followed by <c>/</c> or <c>\</c>,
@@ -73,7 +73,7 @@ public sealed partial class ArchivePaths : IDisposable
         !string.IsNullOrEmpty(path) && SupportedExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 
     public static bool IsWritableArchive(string path) =>
-        !string.IsNullOrEmpty(path) && (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || IsApkFile(path));
+        !string.IsNullOrEmpty(path) && (IsZipFamily(path) || IsWritableTar(path) || IsSevenZip(path));
 
     /// <summary>True when <paramref name="path"/> is an existing <c>.zip</c> file on disk containing a root <c>g3mpatch.json</c> manifest.</summary>
     public static bool IsG3MPatchZip(string path)
@@ -321,6 +321,17 @@ public sealed partial class ArchivePaths : IDisposable
     /// the data file inside it, unless <paramref name="asFile"/> takes the archive itself.
     /// </summary>
     public string Input(string path, bool directory = false, Func<string, bool>? filter = null, bool asFile = false)
+        => ResolveInput(path, directory, filter, asFile, null);
+
+    /// <summary>Extracts the data file and, when it is in an APK, the rest of that package. Returns its extracted root separately.</summary>
+    public (string File, string? PackageRoot) InputWithPackageRoot(string path)
+    {
+        string? root = null;
+        var file = ResolveInput(path, false, null, false, folder => root = folder);
+        return (file, root);
+    }
+
+    private string ResolveInput(string path, bool directory, Func<string, bool>? filter, bool asFile, Action<string>? packageRoot)
     {
         if (Split(path, false) is not { } part || asFile && part.File == path) return path;
         var (file, password, entry) = part;
@@ -331,7 +342,8 @@ public sealed partial class ArchivePaths : IDisposable
             if (next is not null) next = Split(entry, false, nested: true, ListArchiveEntries(file, password));
             if (asFile && next?.File == entry) next = null;
             var wanted = next?.File ?? entry;
-            var extracted = ExtractWithPassword(file, password, wanted, directory && next is null, next is null ? filter : null);
+            var extracted = ExtractWithPassword(file, password, wanted, directory && next is null, next is null ? filter : null,
+                next is null && IsApkFile(file) ? packageRoot : null);
             if (next is null) return extracted;
             (file, password, entry) = (extracted, next.Value.Password, next.Value.Entry);
         }

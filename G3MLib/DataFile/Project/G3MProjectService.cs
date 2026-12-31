@@ -74,9 +74,11 @@ public static class G3MProjectService
     /// </summary>
     public const string FileExtension = ".g3mproj";
 
-    // Modding resource type, project folder. Texture page items are left out: they are derived from sprites and fonts.
-    // Strings, variables, functions and UI layers come from ProjectDataTypes.
-    private static readonly (string Type, string Folder)[] ResourceFolders =
+    /// <summary>
+    /// The modding resource types a project holds and the folder of each.
+    /// Texture page items are left out: they are derived from sprites and fonts.
+    /// </summary>
+    public static IReadOnlyList<(string Type, string Folder)> ResourceFolders { get; } =
     [
         ("Sprites", "sprites"), ("Backgrounds", "backgrounds"), ("Fonts", "fonts"), ("Sounds", "sounds"),
         ("Paths", "paths"), ("Tilesets", "tilesets"), ("Shaders", "shaders"), ("Timelines", "timelines"),
@@ -192,14 +194,14 @@ public static class G3MProjectService
             Directory.CreateDirectory(staging);
             // Types only read the model and write to their own staging folder, so they run side by side;
             // warnings are collected per type and added in type order to keep the output deterministic.
-            var typeWarnings = new string[ResourceFolders.Length];
+            var typeWarnings = new string[ResourceFolders.Count];
             // Most of the time goes into file writes that block on the file system, so the pool is allowed more threads than cores.
             ExportText.NormalizeForProject = true;
             ThreadPool.GetMinThreads(out previousMinWorkers, out var minIo);
             ThreadPool.SetMinThreads(Math.Max(previousMinWorkers, Environment.ProcessorCount * 6), minIo);
             // Inside a batch run an item that fails is reported as a Failed result and the rest of its type goes on.
             var items = BatchRun.Run(staging, progress, cancellationToken, () =>
-                Parallel.For(0, ResourceFolders.Length, new ParallelOptions { CancellationToken = cancellationToken }, i =>
+                Parallel.For(0, ResourceFolders.Count, new ParallelOptions { CancellationToken = cancellationToken }, i =>
                 {
                     var type = ResourceFolders[i].Type;
                     HashSet<string>? filter = null;
@@ -239,7 +241,7 @@ public static class G3MProjectService
             List<string> mergedTargets = [];
             try
             {
-                foreach (var i in Enumerable.Range(0, ResourceFolders.Length))
+                foreach (var i in Enumerable.Range(0, ResourceFolders.Count))
                 {
                     (var type, var folder) = ResourceFolders[i];
                     var target = Path.Join(projectDirectory, folder);
