@@ -56,7 +56,7 @@ For concurrent host operations, use `LogService.BeginScope(messageCallback, prog
 
 ## Install
 
-G3MLib 1.2.0 targets .NET 10. The Android target requires Android 8 (API 26) or later.
+G3MLib 1.2.1 targets .NET 10. The Android target requires Android 8 (API 26) or later.
 
 ```shell
 dotnet add package G3MLib

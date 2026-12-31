@@ -121,6 +121,64 @@ public sealed class RoomLayerPatchTests
         return Read(output);
     }
 
+    [Fact]
+    public async Task NewRoomAndInstanceCodeSurvivesPatchWithoutALocalsTable()
+    {
+        var directory = Directory.CreateTempSubdirectory("g3mlib-roomcode-").FullName;
+        try
+        {
+            var original = Path.Combine(directory, "original.win");
+            var modified = Path.Combine(directory, "modified.win");
+            using (var data = NewData(lts: false))
+            {
+                data.GameObjects.Add(new GameMakerGameObject { Name = data.Strings.MakeString("obj_probe") });
+                Write(original, data);
+            }
+            using (var data = Read(original))
+            {
+                Assert.Null(data.CodeLocals);
+                GameMakerCode AddCode(string name)
+                {
+                    var code = new GameMakerCode { Name = data.Strings.MakeString(name) };
+                    data.Code.Add(code);
+                    return code;
+                }
+
+                data.Rooms.Add(new GameMakerRoom
+                {
+                    Name = data.Strings.MakeString("rm_new"),
+                    Caption = data.Strings.MakeString(""),
+                    CreationCodeId = AddCode("gml_Room_rm_new_Create")
+                });
+                var instance = new GameMakerRoom.GameObject
+                {
+                    InstanceID = 100500,
+                    ObjectDefinition = data.GameObjects.ByName("obj_probe"),
+                    CreationCode = AddCode("gml_RoomCC_room0_0_Create"),
+                    PreCreateCode = AddCode("gml_RoomCC_room0_0_PreCreate")
+                };
+                var room = data.Rooms.ByName("room0");
+                room.GameObjects.Add(instance);
+                room.Layers.Add(new GameMakerRoom.Layer
+                {
+                    LayerName = data.Strings.MakeString("Instances"), LayerId = 10,
+                    LayerType = GameMakerRoom.LayerType.Instances,
+                    Data = new GameMakerRoom.Layer.LayerInstancesData { Instances = [instance] }
+                });
+                Write(modified, data);
+            }
+            using var applied = await CreateAndApplyAsync(directory, original, modified);
+            var added = Assert.Single(applied.Rooms.ByName("room0").GameObjects);
+            Assert.Same(applied.Code.Single(c => c.Name.Content == "gml_Room_rm_new_Create"), applied.Rooms.ByName("rm_new").CreationCodeId);
+            Assert.Same(applied.Code.Single(c => c.Name.Content == "gml_RoomCC_room0_0_Create"), added.CreationCode);
+            Assert.Same(applied.Code.Single(c => c.Name.Content == "gml_RoomCC_room0_0_PreCreate"), added.PreCreateCode);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

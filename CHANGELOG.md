@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.1] - 2026-12-31
+
+### Fixed
+
+- Patches that add creation code to rooms or instances could fail to apply in games without a code locals table.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

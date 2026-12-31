@@ -5822,24 +5822,9 @@ public static partial class ResourceImportService
 		if (d.TryGetProperty("creationCodeId", out var ccElm) && ccElm.ValueKind == JsonValueKind.String)
 		{
 			var cn = ccElm.GetString() ?? "";
-			if (cn.Length > 0 && data.Code != null)
+			if (cn.Length > 0)
 			{
-				if (!lookup.Code.TryGetValue(cn, out var code))
-				{
-					code = new GameMakerCode
-					{
-						Name = MakeRoomString(data, lookup, cn)
-					};
-					data.Code.Add(code);
-					lookup.Code[cn] = code;
-					var cl = new GameMakerCodeLocals
-					{
-						Name = code.Name
-					};
-					data.CodeLocals.Add(cl);
-					code.LocalsCount = 0u;
-				}
-				room.CreationCodeId = code;
+				room.CreationCodeId = EnsureCodeEntry(data, cn, lookup);
 			}
 		}
 	}
@@ -6830,11 +6815,7 @@ public static partial class ResourceImportService
 			};
 			data.Code.Add(code);
 			lookup.Code[codeName] = code;
-			var cl = new GameMakerCodeLocals
-			{
-				Name = code.Name
-			};
-			data.CodeLocals.Add(cl);
+			data.CodeLocals?.Add(new GameMakerCodeLocals { Name = code.Name });
 			code.LocalsCount = 0u;
 		}
 		return code;
